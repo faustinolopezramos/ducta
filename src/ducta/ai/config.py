@@ -67,6 +67,9 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MAX_ATTEMPTS = 20
 MAX_TIMEOUT_SECONDS = 86_400.0
 MAX_CONTEXT_TOKENS = 10_000_000
+#: Bounds of ``max_output_tokens`` (the most a single answer may take).
+MIN_OUTPUT_TOKENS = 256
+MAX_OUTPUT_TOKENS = 200_000
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"}
 
@@ -91,6 +94,11 @@ def config_path() -> Path:
     return state.user_dir("ai.toml")
 
 
+def output_limit_hint() -> str:
+    """What to do about an answer cut off by the output limit, for messages."""
+    return f"raise max_output_tokens in {config_path()}"
+
+
 @dataclass
 class AIConfig:
     provider: str
@@ -101,6 +109,10 @@ class AIConfig:
     timeout_seconds: float = 300.0
     max_attempts: int = 3
     context_tokens: int = 16384
+    #: The most tokens one answer may take (``max_tokens``; Ollama: ``num_predict``).
+    #: ``None``: the server's own default (Anthropic: 64000) — a reasoning model
+    #: behind an OpenAI-compatible server often stops at 4096, cut off mid-answer.
+    max_output_tokens: Optional[int] = None
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
@@ -168,6 +180,13 @@ class AIConfig:
             raise AIConfigError(f"timeout_seconds must be between 0 and {MAX_TIMEOUT_SECONDS:,}")
         if not 1 <= self.context_tokens <= MAX_CONTEXT_TOKENS:
             raise AIConfigError(f"context_tokens must be between 1 and {MAX_CONTEXT_TOKENS:,}")
+        if self.max_output_tokens is not None and not (
+            MIN_OUTPUT_TOKENS <= self.max_output_tokens <= MAX_OUTPUT_TOKENS
+        ):
+            raise AIConfigError(
+                f"max_output_tokens must be between {MIN_OUTPUT_TOKENS} and "
+                f"{MAX_OUTPUT_TOKENS:,}"
+            )
         return self
 
     def require_model(self) -> str:
@@ -211,6 +230,11 @@ def _from_mapping(data: Dict[str, Any]) -> AIConfig:
             timeout_seconds=float(data.get("timeout_seconds", 300.0)),
             max_attempts=int(data.get("max_attempts", 3)),
             context_tokens=int(data.get("context_tokens", 16384)),
+            max_output_tokens=(
+                int(data["max_output_tokens"])
+                if data.get("max_output_tokens") is not None
+                else None
+            ),
             extra={k: v for k, v in data.items() if k not in known},
         )
     except (TypeError, ValueError) as e:
@@ -260,13 +284,19 @@ def save_config(config: AIConfig, path: Optional[Path] = None) -> Path:
 
     config.validate()
     path = path or config_path()
-    from ducta.ai.fsutil import atomic_write_text
+    from ducta.ai.store import atomic_write_text
 
     return atomic_write_text(path, tomli_w.dumps(config.to_toml_dict()))
 
 
 _PER_PROVIDER = ("model", "base_url", "api_key_env", "effort")
-_FIELDS = (*_PER_PROVIDER, "timeout_seconds", "max_attempts", "context_tokens")
+_FIELDS = (
+    *_PER_PROVIDER,
+    "timeout_seconds",
+    "max_attempts",
+    "context_tokens",
+    "max_output_tokens",
+)
 
 
 def update_config(

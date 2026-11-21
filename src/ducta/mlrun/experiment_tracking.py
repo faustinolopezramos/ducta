@@ -318,7 +318,7 @@ class ExperimentTracker:
 
         self._register_instance()
 
-        logger.info(
+        logger.debug(
             f"ExperimentTracker initialized at {tracking_path} (max_active_runs={max_active_runs})"
         )
 

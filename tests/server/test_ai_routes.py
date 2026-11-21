@@ -17,6 +17,31 @@ from ducta_server.models.auth import User
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai"))
 from test_builder import FIXED_MODULE, GOOD, FakeProvider, _project  # noqa: E402
 
+#: `ducta ai new` (a "new" job) drafts an intent (ADR-0002): the model writes no code.
+INTENT = """```yaml file=intents/order_totals.intent.yaml
+intent: 1
+want: Order totals per order.
+from: [clean]
+produces: silver.sales.order_totals
+grain: [order_id]
+columns:
+  order_id: {type: string, not_null: true}
+  amount:   {type: double}
+examples:
+  - name: one row per order
+    given:
+      clean:
+        - {order_id: a, amount: 2.0}
+        - {order_id: a, amount: 3.0}
+    expect:
+      - {order_id: a, amount: 5.0}
+```
+```yaml catalog
+silver.sales.order_totals:
+  description: Order totals
+```
+"""
+
 
 def _client(role: str = "developer") -> TestClient:
     app = create_app()
@@ -125,9 +150,9 @@ def _configure(home):
     (home / "ai.toml").write_text('provider = "ollama"\nmodel = "fake"\n')
 
 
-def test_a_job_drafts_a_pipeline_that_is_then_applied(home, project, monkeypatch):
+def test_a_job_drafts_an_intent_that_is_then_applied(home, project, monkeypatch):
     _configure(home)
-    _use(monkeypatch, GOOD)
+    _use(monkeypatch, INTENT)
     client = _client()
     src = {"source": str(project)}
     r = client.post("/api/projects/proj/ai/jobs", params=src, json={"request": "totals per order"})
@@ -142,16 +167,18 @@ def test_a_job_drafts_a_pipeline_that_is_then_applied(home, project, monkeypatch
     draft = client.get(f"/api/projects/proj/ai/drafts/{job['draft_id']}", params=src).json()
     changes = {f["path"]: f["change"] for f in draft["file_contents"]}
     assert changes == {
-        "pipelines/silver.totals.yaml": "added",
-        "src/totals.py": "added",
+        "intents/order_totals.intent.yaml": "added",
         "catalog.yaml": "modified",
     }
-    assert "+++ b/src/totals.py" in draft["diff"]
-    assert not (project / "src" / "totals.py").exists()
+    assert draft["kind"] == "intent_spec" and draft["target"] == "order_totals"
+    assert "+++ b/intents/order_totals.intent.yaml" in draft["diff"]
+    intent_file = project / "intents" / "order_totals.intent.yaml"
+    assert not intent_file.exists()
 
     r = client.post(f"/api/projects/proj/ai/drafts/{job['draft_id']}/apply", params=src, json={})
     assert r.status_code == 200, r.text
-    assert (project / "src" / "totals.py").exists()
+    assert intent_file.exists()
+    assert not (project / "pipelines" / "order_totals.yaml").exists()  # compiled later
     r = client.post(f"/api/projects/proj/ai/drafts/{job['draft_id']}/apply", params=src, json={})
     assert r.status_code == 409
 
@@ -177,7 +204,7 @@ def test_a_fix_job_takes_the_pipeline_and_a_note(home, project, monkeypatch):
 
 def test_an_invalid_draft_is_not_applied_without_force(home, project, monkeypatch):
     _configure(home)
-    bad = GOOD.replace("def totals(orders, **kwargs):", "def totals(df):")
+    bad = INTENT.replace("from: [clean]", "from: [no_such_dataset]")
     _use(monkeypatch, bad, bad, bad)
     client = _client()
     src = {"source": str(project)}
@@ -261,7 +288,7 @@ def test_a_failed_runs_errors_become_text_for_the_model():
 
 def test_a_revise_job_asks_for_changes_to_a_draft(home, project, monkeypatch):
     _configure(home)
-    provider = _use(monkeypatch, GOOD, GOOD.replace("Order totals", "Daily order totals"))
+    provider = _use(monkeypatch, INTENT, INTENT.replace("Order totals per order", "Per day"))
     client = _client()
     src = {"source": str(project)}
     first = _wait(
@@ -291,6 +318,18 @@ def test_a_revise_job_asks_for_changes_to_a_draft(home, project, monkeypatch):
 
 
 # ── hardening (review 2026-10-11) ────────────────────────────────────────────
+
+
+def test_the_answer_limit_is_set_shown_and_bounded(home):
+    """Review 2026-11-19: an OpenAI-compatible server's default cut reviews off."""
+    admin = _client("admin")
+    r = admin.put(
+        "/api/ai/settings", json={"provider": "ollama", "model": "m", "max_output_tokens": 8192}
+    )
+    assert r.status_code == 200 and r.json()["max_output_tokens"] == 8192
+    assert "max_output_tokens = 8192" in (home / "ai.toml").read_text()
+    r = admin.put("/api/ai/settings", json={"provider": "ollama", "max_output_tokens": 10})
+    assert r.status_code == 422
 
 
 def test_saving_from_the_ui_keeps_settings_it_does_not_show(home):

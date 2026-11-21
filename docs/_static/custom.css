@@ -1,20 +1,25 @@
 /* ============================================================================
    Ducta — capa de marca sobre Furo
 
-   Furo aporta el layout; la paleta vive en conf.py y aplica el tema
-   "Blueprint / Deep Petrol" (idéntico al Design System de Ducta Web UI).
-   Soporte completo para modo claro y modo oscuro.
+   Furo aporta el layout. La paleta (petróleo + melón) NO vive aquí ni en
+   conf.py: docs/_palette.py la lee de server/ui/src/theme/ducta-theme.css,
+   la fuente única de la UI y de la doc. Claro y oscuro.
 
-   Tokens propios:
-     --ducta-accent  acento de marca dinámico (#0B5F73 en claro / #38BDF8 en oscuro).
+   Tokens propios (los define conf.py a partir de ese CSS):
+     --ducta-accent        petróleo: acción (enlaces, foco, firmas de API)
+     --ducta-brand         melón: identidad (filete del h1, selección, hover)
+     --ducta-brand-strong  melón cuando tiene que ser texto o borde fino
+     --ducta-brand-ink     texto sobre un relleno melón
    ========================================================================== */
 
 /* Inter (texto) + JetBrains Mono (código): las mismas familias que la UI.
    Degrada con elegancia si el build no tiene red. */
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap");
 
-:root {
-  --ducta-accent: var(--color-brand-primary, #0B5F73);
+
+/* Selección de texto: la firma melón, como en la UI. */
+::selection {
+  background: color-mix(in srgb, var(--ducta-brand) 45%, transparent);
 }
 
 /* Ocultar título redundante del header */
@@ -31,7 +36,7 @@ article[role="main"] h1 {
   letter-spacing: -0.011em;
   padding-bottom: 0.28em;
   margin-bottom: 0.85em;
-  border-bottom: 2px solid var(--ducta-accent);
+  border-bottom: 3px solid var(--ducta-brand);
 }
 article[role="main"] h2 {
   font-weight: 600;
@@ -92,7 +97,7 @@ button.copybtn:hover {
 }
 .sd-card:hover {
   transform: translateY(-3px);
-  border-color: var(--ducta-accent) !important;
+  border-color: var(--ducta-brand) !important;
   box-shadow: 0 8px 24px rgba(15, 40, 50, 0.1);
 }
 body[data-theme="dark"] .sd-card:hover {
@@ -146,6 +151,11 @@ input:focus-visible {
 }
 .sidebar-logo {
   margin: 0 auto;
+  /* The SVG is 512px and Furo scales it to the sidebar's full width, which
+     pushed the navigation below the fold. Same size class as the landing
+     page logo (55px). */
+  width: 64px;
+  height: auto;
 }
 .sidebar-brand-text {
   text-align: center;

@@ -124,7 +124,7 @@ def test_compare_and_report_ids_are_never_paths(local):
 def test_cases_say_what_they_are_about_and_server_reports_say_so(local, monkeypatch):
     admin = _client("admin")
     cases = admin.get("/api/ai/evals/cases").json()
-    assert all(c["about"] for c in cases) and len(cases) == 10
+    assert all(c["about"] for c in cases) and len(cases) == 18  # 10 + 8 intent cases
     _use(monkeypatch, GOOD_EXPLANATION)
     job_id = admin.post("/api/ai/evals", json={"cases": ["explain-keyerror"]}).json()["id"]
     _wait(admin, job_id)

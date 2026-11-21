@@ -17,29 +17,35 @@ GOOD_EXPLANATION = (
     "**What to do** use amount."
 )
 
-DAILY = """```yaml file=pipelines/gold_daily.yaml
-description: Amount per day
-requires_dates: false
-nodes:
-  daily:
-    run: pipelines.gold_daily:daily
-    inputs: {clean_data: silver.etl.clean_data}
-    outputs: [gold.etl.daily]
+#: `ducta ai new` drafts an intent (ADR-0002): the model writes no code.
+DAILY = """```yaml file=intents/gold_daily.intent.yaml
+intent: 1
+want: The total amount per order_date.
+from: [silver.etl.clean_data]
+produces: gold.etl.daily
+grain: [order_date]
+columns:
+  order_date: {type: date, not_null: true}
+  amount:     {type: double}
+examples:
+  - name: amounts of one day add up
+    given:
+      silver.etl.clean_data:
+        - {order_id: 1, category: toys, amount: 2.0, order_date: 2025-01-02}
+        - {order_id: 2, category: home, amount: 3.0, order_date: 2025-01-02}
+    expect:
+      - {order_date: 2025-01-02, amount: 5.0}
 ```
 
 ```yaml catalog
 gold.etl.daily: {description: Amount per day}
 ```
-
-```python file=pipelines/gold_daily.py
-def daily(clean_data, **kwargs):
-    return clean_data
-```
 """
 
 DAILY_REVISED = DAILY.replace(
-    "outputs: [gold.etl.daily]", "outputs: [gold.etl.daily]\n    description: sum and order_count"
-)
+    "  amount:     {type: double}\n",
+    "  amount:     {type: double}\n  order_count: {type: bigint}\n",
+).replace("amount: 5.0}", "amount: 5.0, order_count: 2}")
 
 BLUEPRINT = """```yaml blueprint
 name: category_revenue
@@ -104,10 +110,12 @@ def _extend_answer(root) -> str:
 # ── the three new cases ─────────────────────────────────────────────────────
 
 
-def test_there_are_ten_cases_and_every_kind_is_known():
+def test_there_are_eighteen_cases_and_every_kind_is_known():
     from ducta.ai.evals import CASES, DRAFT_KINDS
 
-    assert len(CASES) == 10
+    # 10, plus eight intent cases (ADR-0002; six added 2026-11-20).
+    assert len(CASES) == 18
+    assert sum(c.kind == "intent" for c in CASES) == 8
     assert {c.kind for c in CASES} == set(DRAFT_KINDS) | {"review", "explain"}
 
 
@@ -144,7 +152,7 @@ def test_revise_fails_when_the_change_is_missing(tmp_path):
     root = make_template(tmp_path)
     result = run_case(root, select(["revise-draft"])[0], Canned(DAILY, DAILY))
     assert not result.passed
-    assert "the pipeline does not mention order_count" in result.misses
+    assert "the draft does not mention order_count" in result.misses
 
 
 def test_architect_passes_on_a_checked_blueprint(tmp_path):
@@ -261,7 +269,9 @@ def test_compare_says_which_cases_were_gained_and_lost():
     changes = {c["case"]: c["change"] for c in out["cases"]}
     assert changes == {"case-0": "lost", "case-1": "gained", "case-2": "same", "extra": "added"}
     assert [c["case"] for c in out["cases"] if c["prompt_changed"]] == ["case-2"]
-    assert out["pass_rate"] == round(3 / 4 - 2 / 3, 3)
+    # Totals on the three cases both ran (2/3 → 2/3); "extra" is not one of them.
+    assert out["common_cases"] == 3
+    assert out["pass_rate"] == 0
 
 
 def test_previous_report_is_the_same_models_earlier_one():

@@ -174,7 +174,7 @@ class MLOpsAutoConfigurator:
             from ducta.core.settings import coerce_bool
 
             enabled = coerce_bool("mlops_enabled", explicit, default=True)
-            logger.info("MLOps {} by global config", "enabled" if enabled else "disabled")
+            logger.debug("MLOps {} by global config", "enabled" if enabled else "disabled")
             return enabled
 
         ml_nodes = cls.detect_pipeline_ml_nodes(nodes_config)

@@ -17,7 +17,13 @@ under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
-Agent skills shipped with Ducta, as data: ``ducta/`` is the skill in the open
-Agent Skills format (``SKILL.md``, ``references/``, ``scripts/``, ``assets/``).
-``ducta skill install`` copies it where an AI assistant looks for skills.
+What Ducta ships for AI assistants (Claude Code, Codex, Gemini CLI, Copilot…),
+as data — nothing here runs inside Ducta:
+
+* ``ducta/``: the skill in the open Agent Skills format (``SKILL.md``,
+  ``references/``, ``scripts/``, ``assets/``).
+* ``agents/``: Ducta Architect and Ducta Sentinel as subagent definitions.
+
+``ducta skill install [--agents]`` copies them where an assistant looks for
+them. Ducta's own agents (the code) are :mod:`ducta.ai.agents`.
 """

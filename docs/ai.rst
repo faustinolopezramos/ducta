@@ -65,7 +65,11 @@ The choice belongs to the machine, not the project, so it is kept in
 ``DUCTA_AI_PROVIDER``, ``DUCTA_AI_MODEL`` and ``DUCTA_AI_BASE_URL`` override the
 file for one shell. Other keys in ``ai.toml``: ``timeout_seconds`` (default 300
 — raise it for a slow local model), ``max_attempts`` (default 3),
-``context_tokens`` (Ollama's context window, default 16384) and, for Anthropic,
+``context_tokens`` (Ollama's context window, default 16384),
+``max_output_tokens`` (the most one answer may take; unset, the server's own
+default — Anthropic's is 64000, while an OpenAI-compatible server such as Groq
+may stop a reasoning model at 4096, which cuts a pipeline review off: raise it
+when a message says the answer was cut off) and, for Anthropic,
 ``effort`` (``low`` … ``max``; ``high`` when unset, on the models that take it).
 Running ``ducta ai setup`` again, or saving *Settings → AI*, changes only what
 it is given: the other keys keep their values. Switching provider drops the old
@@ -100,22 +104,46 @@ it is only sent to ``api.openai.com``. Pointing a provider at another URL
 (a gateway) needs a key stored for that URL — ``ducta ai login`` after
 ``ducta ai setup --base-url …`` — or a variable named with ``--api-key-env``.
 
-Draft a pipeline
-----------------
+Draft an intent
+---------------
+
+``ducta ai new`` turns a description into an **intent**: what one dataset must
+be, with examples of input rows and the exact rows out (see :doc:`intents`). The
+model writes **no code** here.
 
 .. code-block:: bash
 
    cd my_project
-   ducta ai new "silver pipeline that averages G1, G2 and G3 per school from the cleaned students"
+   ducta ai new "paid amount per store; cancelled orders do not count"
 
-You get the draft as a diff, its validation problems if any, and a draft id.
-The draft is kept in ``.ducta/ai/drafts/`` (ignored by git):
+Ducta checks every attempt without a model and sends what is wrong back: the
+intent's shape, that its inputs are in the catalog, that the name is free, and
+that the examples' input rows use the inputs' **real columns** (read from the
+files here — names and types only, never rows; the model is told them too). A
+new output dataset gets a catalog entry with its description; its format comes
+from ``defaults.catalog``, else Parquet — the model does not choose where data
+lives.
+
+.. code-block:: text
+
+   ! The examples are the contract and the model proposed them: check every row.
+
+**Check the examples before compiling**: ``ducta compile`` writes code until
+those rows come out, so a wrong example becomes wrong code that is proved.
 
 .. code-block:: bash
 
-   ducta ai apply 20261010-172522      # review again, confirm, write
-   ducta ai new "..." --write          # write right away once it validates
+   ducta ai apply 20261121-043147-f36e0f   # writes intents/<name>.intent.yaml (+ its catalog entry)
+   ducta compile store_totals -e dev       # the model writes the function; Ducta proves it
+   ducta ai new "..." --write              # write the intent right away (it is not compiled)
    ducta ai new "..." --output-format json
+
+You can also write the intent yourself (``ducta intent new``) and compile it.
+Several pipelines designed together are Ducta Architect (``ducta ai architect``).
+
+Drafts are kept in ``.ducta/ai/drafts/`` (ignored by git). Drafts made by Ducta
+before 0.3.0 with ``ai new`` (a pipeline and its code) can still be applied and
+revised.
 
 ``apply`` refuses if any file the draft touches changed after it was made, and
 validates the draft again against the project as it is now (another file may
@@ -136,7 +164,9 @@ Add nodes to a pipeline
 ``ducta ai extend`` continues an existing pipeline: the model reads its file and
 the code its nodes run, whole, and adds what you describe — new nodes, new
 functions (in a module the pipeline already runs, or a new one) and new
-datasets.
+datasets. It answers with only what it adds; Ducta puts the new nodes, imports
+and functions into the files as they are (an answer that repeats a file whole is
+taken too).
 
 .. code-block:: bash
 
@@ -569,7 +599,12 @@ explanation of a failed run — each on a fresh copy of the ``medallion_basic``
 template in a temporary folder, with the configured model. A case passes on
 Ducta's checks alone: the draft validates and reads what the case asks for (an
 extension adds a node and changes none of the others), the review or
-explanation came back readable and complete. The report gives the pass rate,
+explanation came back readable and complete. A run the model never answered
+(unreachable, timed out, rate-limited) is not a failure: the case is marked
+*no answer* and left out of the pass rate, which counts only the cases the
+model answered. When Architect asks questions before designing, the case
+answers them once ("use your best judgement"), as a person would in the web
+app; asking again fails it. The report gives the pass rate,
 attempts per draft, time, tokens and the ``prompt_version`` of each result, so
 two models, or two versions of Ducta's prompts, can be compared. Nothing of
 yours is read or changed; with a remote model the template project is sent to

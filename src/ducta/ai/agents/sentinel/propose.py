@@ -29,11 +29,14 @@ remote model).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
 
 from ducta.ai.agents.sentinel.incidents import Incident
 from ducta.ai.agents.sentinel.triage import RunEvent
 from ducta.ai.errors import AIError
+
+if TYPE_CHECKING:
+    from ducta.ai.providers import LLMProvider
 
 ACTOR = "sentinel"
 
@@ -56,7 +59,6 @@ def propose(
     is used only with ``sentinel.propose.remote``: it would receive the
     pipeline's code and the run's error without anyone deciding to send them.
     """
-    from ducta.ai.agents.model import optional_provider
     from ducta.ai.errors import AICancelledError
 
     out: Dict[str, Optional[str]] = {"explanation": None, "draft": None}
@@ -65,7 +67,7 @@ def propose(
     if not (explain or fix_draft):
         return out
     if provider is None:
-        provider, why = optional_provider()
+        provider, why = _configured_provider()
         if provider is None:
             incident.note(ACTOR, "propose", f"no proposal: no AI model ({why})")
             return out
@@ -113,6 +115,23 @@ def propose(
         except AIError as e:
             incident.note(ACTOR, "draft", f"no fix drafted: {e.message}")
     return out
+
+
+def _configured_provider() -> Tuple[Optional[LLMProvider], str]:
+    """The configured provider and ``""``; or ``None`` and why there is none.
+
+    Sentinel's rules run without a model: no provider configured, no key, no
+    ``ai`` extra — only its proposals need one.
+    """
+    try:
+        from ducta.ai.config import load_config
+        from ducta.ai.providers import make_provider
+
+        return make_provider(load_config()), ""
+    except AIError as e:
+        return None, e.message
+    except ImportError as e:  # pragma: no cover — a package the model needs is missing
+        return None, str(e)
 
 
 def propose_for(

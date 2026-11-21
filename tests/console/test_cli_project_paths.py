@@ -199,7 +199,7 @@ class TestAiApplyWithoutATerminal:
         monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: False))
         draft = SimpleNamespace(ok=True, files={"pipelines/x.yaml": "..."})
         written = []
-        monkeypatch.setattr("ducta.ai.builder.apply_draft", lambda *a, **k: written.append(1))
+        monkeypatch.setattr("ducta.ai.apply.apply_draft", lambda *a, **k: written.append(1))
         console = SimpleNamespace(print=lambda *a, **k: None)
         rc = ai_cmds.AICommands._write(
             console, tmp_path, draft, SimpleNamespace(yes=False, force=False)

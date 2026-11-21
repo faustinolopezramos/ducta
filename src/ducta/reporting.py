@@ -52,6 +52,16 @@ class RunReporter:
     def output_saved(self, node: str) -> None:
         logger.info("Output saved successfully for node '{}'", node)
 
+    def run_summary(
+        self, nodes: Sequence[Tuple[str, str, float, List[Tuple[str, Optional[int]]]]]
+    ) -> None:
+        """One line per node, in the order they ran: ``(node, status, seconds, outputs)``."""
+        for node, status, seconds, outputs in nodes:
+            written = ", ".join(
+                f"{name} {rows:,} rows" if rows is not None else name for name, rows in outputs
+            )
+            logger.info("{} {} {:.2f}s {}", status, node, seconds, written)
+
     def quality_report(self, report: Any) -> bool:
         """Show *report* the reporter's way; False leaves it to the quality engine."""
         return False

@@ -18,6 +18,7 @@ export type ProjectSection =
   | "reliability"
   | "connections"
   | "code"
+  | "intents"
   | "settings";
 
 function withQuery(path: string, query?: Record<string, string | null | undefined>): string {

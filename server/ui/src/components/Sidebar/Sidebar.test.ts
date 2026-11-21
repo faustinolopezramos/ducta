@@ -8,6 +8,7 @@ describe("railItems", () => {
     expect(labels(railItems("batch"))).toEqual([
       "Projects",
       "Code",
+      "Intents",
       "Runs",
       "Quality",
       "Certificates",

@@ -335,13 +335,13 @@ class BaseExecutor:
                 outputs_by_type[report_type].append(output_path)
                 outputs_by_node[node_name].append(output_path)
 
-            logger.info(
+            logger.debug(
                 f"Aggregating quality outputs: {len(quality_outputs)} total outputs "
                 f"({len(outputs_by_type)} types, {len(outputs_by_node)} nodes)"
             )
 
             for report_type, outputs in outputs_by_type.items():
-                logger.info(f"  {report_type}: {len(outputs)} reports")
+                logger.debug(f"  {report_type}: {len(outputs)} reports")
 
             summary_config = self._global_summary_config()
             if summary_config is not None:

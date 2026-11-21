@@ -1,6 +1,6 @@
 import { useCallback } from "react";
-import { useReactFlow } from "@xyflow/react";
-import { FIT_MAX_ZOOM, FIT_PADDING } from "./canvasFit";
+import { getViewportForBounds, useReactFlow, useStoreApi } from "@xyflow/react";
+import { FIT_MAX_ZOOM, FIT_PADDING, topAnchoredViewport } from "./canvasFit";
 
 /** How long a programmatic viewport move takes, in ms. */
 const PAN_DURATION = 220;
@@ -29,8 +29,9 @@ export interface CanvasViewport {
  * cards by `[data-node-id]` when React Flow renders `data-id` — so centring a
  * node, fitting the graph and the HUD's zoom buttons were all silent no-ops.
  */
-export function useCanvasViewport(): CanvasViewport {
+export function useCanvasViewport(fitMinZoom?: number): CanvasViewport {
   const flow = useReactFlow();
+  const store = useStoreApi();
 
   const centerOnNode = useCallback(
     (id: string, offsetX = 0) => {
@@ -51,8 +52,19 @@ export function useCanvasViewport(): CanvasViewport {
   );
 
   const fitCanvas = useCallback(() => {
+    // The Fit button frames like the first view does: never below the canvas'
+    // readable minimum (it used to ignore it and shrink the graph to fit whole).
+    if (fitMinZoom) {
+      const { width, height } = store.getState();
+      const bounds = flow.getNodesBounds(flow.getNodes());
+      const whole = getViewportForBounds(bounds, width, height, 0.2, FIT_MAX_ZOOM, FIT_PADDING);
+      if (whole.zoom < fitMinZoom) {
+        void flow.setViewport(topAnchoredViewport(bounds, width, fitMinZoom), { duration: PAN_DURATION });
+        return;
+      }
+    }
     flow.fitView({ padding: FIT_PADDING, maxZoom: FIT_MAX_ZOOM, duration: PAN_DURATION });
-  }, [flow]);
+  }, [flow, store, fitMinZoom]);
 
   const zoomIn = useCallback(() => flow.zoomIn({ duration: PAN_DURATION }), [flow]);
   const zoomOut = useCallback(() => flow.zoomOut({ duration: PAN_DURATION }), [flow]);

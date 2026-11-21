@@ -336,8 +336,8 @@
 /* ── Idle */
 .ducta-badge--idle {
   color: var(--text-muted);
-  border-color: rgba(156, 177, 192, 0.25);
-  background: rgba(156, 177, 192, 0.08);
+  border-color: var(--status-idle-border);
+  background: var(--status-idle-bg);
 }
 
 /* ── Running */
@@ -368,7 +368,7 @@
 
 /* ── Warning */
 .ducta-badge--warning {
-  color: var(--amber);
+  color: var(--warning-strong); /* --warning is 4.2:1 as text on light */
   border-color: var(--amber-a30);
   background: var(--amber-a15);
 }

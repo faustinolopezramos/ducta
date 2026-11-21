@@ -23,7 +23,7 @@ import type { Strata } from "../../utils/strata";
 import { DuctaNode, type DuctaNodeData } from "./DuctaNode";
 import { RoutedEdge, type RoutedEdgeData } from "./RoutedEdge";
 import { useCanvasViewport, type CanvasViewport } from "./useCanvasViewport";
-import { FIT_BAND_LABEL_PX, FIT_MAX_ZOOM, FIT_PADDING, FIT_TOP_PX } from "./canvasFit";
+import { FIT_BAND_LABEL_PX, FIT_MAX_ZOOM, FIT_PADDING, FIT_TOP_PX, topAnchoredViewport } from "./canvasFit";
 import { BandLabelNode, type BandLabelData } from "./BandLabelNode";
 import {
   EXTERNAL_IN,
@@ -777,13 +777,8 @@ function DagCanvasInner({
         return;
       }
       // Too small to read whole: show it from the top, centred across.
-      const bounds = getNodesBounds(getNodes());
       const { width } = flowStore.getState();
-      setViewport({
-        zoom: fitMinZoom,
-        x: (width - bounds.width * fitMinZoom) / 2 - bounds.x * fitMinZoom,
-        y: FIT_TOP_PX + bandRoom - bounds.y * fitMinZoom,
-      });
+      setViewport(topAnchoredViewport(getNodesBounds(getNodes()), width, fitMinZoom, FIT_TOP_PX + bandRoom));
       fitting.current = false;
     });
   }, [fitView, fitMinZoom, fitPadding, getViewport, setViewport, getNodesBounds, getNodes, flowStore, strata?.bands.length]);
@@ -1048,7 +1043,7 @@ function StrataBands({
 export function DagCanvas({ onViewportReady, reportZoom = false, ...props }: DagCanvasProps) {
   return (
     <ReactFlowProvider>
-      <ViewportBridge onReady={onViewportReady} />
+      <ViewportBridge onReady={onViewportReady} fitMinZoom={props.fitMinZoom} />
       {reportZoom && <ZoomReporter />}
       <DagCanvasInner {...props} />
     </ReactFlowProvider>
@@ -1064,8 +1059,8 @@ export function DagCanvas({ onViewportReady, reportZoom = false, ...props }: Dag
  * in `builderStore`, which React Flow never read — so the HUD's zoom buttons
  * and "centre this node" did nothing at all.
  */
-function ViewportBridge({ onReady }: { onReady?: (v: CanvasViewport) => void }) {
-  const viewport = useCanvasViewport();
+function ViewportBridge({ onReady, fitMinZoom }: { onReady?: (v: CanvasViewport) => void; fitMinZoom?: number }) {
+  const viewport = useCanvasViewport(fitMinZoom);
   useEffect(() => {
     onReady?.(viewport);
   }, [onReady, viewport]);

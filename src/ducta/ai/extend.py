@@ -21,13 +21,16 @@ New nodes for an existing pipeline: the model continues it, Ducta keeps the
 rest as it is.
 
 The model sees the pipeline's file and the modules its nodes run, whole, and
-answers with them complete plus what it adds. :func:`existing_changes` —
+answers with only what it adds: the new nodes, the new imports and functions.
+Ducta puts them into the files as they are (:func:`complete_answer`; an answer
+that repeats the files whole is taken too), so the model cannot drop or alter
+an existing line by copying it wrong. :func:`existing_changes` —
 without a model — compares the answer with the files as they are: every
 existing node, every top-level key of the pipeline (``depends_on`` may only
 grow) and every statement of the existing modules must be there unchanged.
 What it finds goes back to the model like a validation error; ``apply_draft``
 asks it again, so even a hand-edited draft cannot change an existing node. The
-code it adds is held to Ducta's review (:func:`new_code_problems`: no I/O of
+code it adds is held to Ducta's review (:func:`ducta.ai.review_rules.new_code_problems`: no I/O of
 its own, no ``collect()``, no credential), as Architect's modules are.
 
 The pipeline file in the draft is Ducta's: the new nodes (and new
@@ -44,21 +47,14 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import yaml  # type: ignore[import-untyped]
 
-from ducta.ai.builder import (
-    BASE_PROMPT,
-    MAX_CHARS,
-    MAX_EDITABLE_CHARS,
-    assemble,
-    build_context,
-    fix_scope,
-    is_pipeline_file,
-    refuse_credentials,
-    where_code_goes,
-)
+from ducta.ai.builder import BASE_PROMPT, MAX_EDITABLE_CHARS, assemble, fix_scope
+from ducta.ai.context import MAX_CHARS, build_context, refuse_credentials
+from ducta.ai.draft_paths import is_pipeline_file, where_code_goes
 from ducta.ai.drafts import Attempt, Draft, read_text, text_sha
 from ducta.ai.errors import AIConfigError
 from ducta.ai.loop import (
     MIN_CONTEXT_CHARS,
+    REWRITE,
     Assembled,
     ParsedAnswer,
     Scope,
@@ -67,36 +63,55 @@ from ducta.ai.loop import (
     too_large,
 )
 from ducta.ai.providers import LLMProvider
+from ducta.ai.review_rules import new_code_problems
 
-EXTEND_RULES = """Rules — you are EXTENDING an existing pipeline with NEW nodes:
-- Answer with the COMPLETE pipeline file: every existing node exactly as it is \
-(same name, same keys, same values), plus the new nodes. Do not change the \
-pipeline's other keys; you may only ADD pipelines to `depends_on`.
+EXTEND_RULES = """Rules — you are EXTENDING an existing pipeline with NEW nodes. \
+Answer with ONLY what you add; Ducta adds it to the files as they are:
+- The pipeline file's block holds a `nodes:` mapping with ONLY the new nodes \
+(and a `depends_on:` list with only the pipelines you add, if any). Never \
+repeat or change an existing node or key.
 - New node names are unique in the whole project. New nodes may read any \
 dataset of this pipeline or of the catalog.
-- New functions go in a module this pipeline already runs (answer with that \
-module COMPLETE, every existing function and import unchanged — you may add \
-imports) or in a NEW module in the project's code folder.
+- New functions go in a module this pipeline already runs — its block holds \
+ONLY the new imports and the new functions, with new names — or in a NEW \
+module in the project's code folder.
 - New datasets go in a ```yaml catalog block; never redeclare an existing one.
 - Explain what you added in one or two lines, in the language of the request.
 """
 
 EXTEND_PROMPT = BASE_PROMPT + EXTEND_RULES
 AGAIN_EXTEND = (
-    "answer again with the COMPLETE pipeline file (existing nodes unchanged, plus the new "
-    "ones) and every module you add to."
+    "answer again with the pipeline file's block (a `nodes:` mapping with ONLY the new nodes) "
+    "and, for every module you add to, a block with ONLY its new imports and functions."
 )
 
 
 def extend_scope(root: Path, pipeline: str) -> Scope:
     """The pipeline's file and its modules may change — by additions only."""
     base = fix_scope(root, pipeline)
-    return Scope(kind="fix", editable=base.editable, pipeline=pipeline, purpose="extend")
+    return Scope(access=REWRITE, editable=base.editable, draft_kind="extend", pipeline=pipeline)
 
 
 def _nodes(doc: Any) -> Dict[str, Any]:
     nodes = doc.get("nodes") if isinstance(doc, dict) else None
     return nodes if isinstance(nodes, dict) else {}
+
+
+def _is_node(spec: Any) -> bool:
+    """A mapping with ``run``: how every pipeline node starts."""
+    return isinstance(spec, dict) and isinstance(spec.get("run"), str)
+
+
+def _lift_nodes(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
+    """*new* with each top-level key that is a node — not a key of the file as it is —
+    moved under ``nodes``. Small models often write the added node without the
+    ``nodes:`` wrapper; the intent (one new node) is not in doubt."""
+    lifted = {k: v for k, v in new.items() if k not in old and k != "nodes" and _is_node(v)}
+    if not lifted:
+        return new
+    out = {k: v for k, v in new.items() if k not in lifted}
+    out["nodes"] = {**_nodes(new), **lifted}
+    return out
 
 
 def _pipeline_changes(rel: str, before: str, after: str) -> Tuple[List[str], List[str]]:
@@ -127,13 +142,6 @@ def _pipeline_changes(rel: str, before: str, after: str) -> Tuple[List[str], Lis
             out.append(f"{rel}: `{key}` changed; only new nodes (and depends_on) may be added")
     added = [n for n in new_nodes if n not in old_nodes]
     return out, added
-
-
-def _statements(source: str) -> Optional[List[str]]:
-    try:
-        return [ast.dump(node) for node in ast.parse(source).body]
-    except SyntaxError:
-        return None
 
 
 def _name_of(node: ast.stmt) -> str:
@@ -173,6 +181,18 @@ def _touched(node: ast.AST) -> Set[str]:
     return out
 
 
+def _import_bindings(node: ast.stmt) -> Dict[str, str]:
+    """The names an import statement binds and what each one is (``Any`` → ``typing.Any``)."""
+    if isinstance(node, ast.Import):
+        return {
+            (a.asname or a.name.split(".")[0]): (a.name if a.asname else a.name.split(".")[0])
+            for a in node.names
+        }
+    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        return {(a.asname or a.name): f"{node.module}.{a.name}" for a in node.names}
+    return {}
+
+
 def _module_changes(rel: str, before: str, after: str) -> List[str]:
     """What changed in an existing module: every statement it had must still be there,
     and nothing added may bind or mutate a name the module already had (a later ``def``
@@ -201,11 +221,14 @@ def _module_changes(rel: str, before: str, after: str) -> List[str]:
     for node in old_nodes:
         taken |= _touched(node)
     taken.discard("__all__")
-    known_imports = set(old_dumps)
+    imported: Dict[str, str] = {}
+    for node in old_nodes:
+        imported.update(_import_bindings(node))
     for node in added:
-        if isinstance(node, (ast.Import, ast.ImportFrom)) and ast.dump(node) in known_imports:
-            continue  # the same import again
-        clash = sorted(_touched(node) & taken)
+        # Importing a name again from where the module already imports it binds
+        # the same object: harmless (``from typing import Any, Dict`` over ``Any``).
+        same = {n for n, src in _import_bindings(node).items() if imported.get(n) == src}
+        clash = sorted((_touched(node) - same) & taken)
         if clash:
             out.append(
                 f"{rel}: {', '.join(clash)} already exist{'s' if len(clash) == 1 else ''} in this "
@@ -213,6 +236,95 @@ def _module_changes(rel: str, before: str, after: str) -> List[str]:
                 f"{'it' if len(clash) == 1 else 'them'} again; keep existing code as it is and "
                 "give new functions and constants new names"
             )
+    return out
+
+
+def _complete_pipeline(before: str, answer: str) -> str:
+    """The pipeline file an additions-only *answer* amounts to: the file as it is, with
+    the answer's nodes, ``depends_on`` entries and keys over it. What the answer changes
+    stays visible to :func:`existing_changes`; what it leaves out is kept."""
+    try:
+        old = yaml.safe_load(before) or {}
+        new = yaml.safe_load(answer)
+    except yaml.YAMLError:
+        return answer  # the check says so
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return answer
+    new = _lift_nodes(old, new)
+    full: Dict[str, Any] = {
+        **old,
+        **{k: v for k, v in new.items() if k not in ("nodes", "depends_on")},
+    }
+    full["nodes"] = {**_nodes(old), **_nodes(new)}
+    deps = list(old.get("depends_on") or [])
+    deps += [d for d in new.get("depends_on") or [] if d not in deps]
+    if deps:
+        full["depends_on"] = deps
+    return yaml.safe_dump(full, sort_keys=False, allow_unicode=True)
+
+
+def _span(node: ast.stmt) -> Tuple[int, int]:
+    """The 1-based lines a top-level statement takes, its decorators included."""
+    first = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])])
+    return first, getattr(node, "end_lineno", None) or node.lineno
+
+
+def _complete_module(before: str, answer: str) -> str:
+    """The module an additions-only *answer* amounts to: *before* as it is, the answer's new
+    imports after its imports and its other new statements at the end.
+
+    An answer that holds every existing statement (the module whole) is taken as it is;
+    one that does not parse is left to the validator."""
+    try:
+        old_nodes = ast.parse(before).body
+        new_nodes = ast.parse(answer).body
+    except SyntaxError:
+        return answer
+    old_dumps = {ast.dump(n) for n in old_nodes}
+    if old_dumps <= {ast.dump(n) for n in new_nodes}:
+        return answer  # the whole module, with what it adds
+    lines = answer.splitlines()
+    added = [n for n in new_nodes if ast.dump(n) not in old_dumps]
+
+    def text(node: ast.stmt) -> str:
+        first, last = _span(node)
+        return "\n".join(lines[first - 1 : last])
+
+    imports = [text(n) for n in added if isinstance(n, (ast.Import, ast.ImportFrom))]
+    rest = [text(n) for n in added if not isinstance(n, (ast.Import, ast.ImportFrom))]
+    out = before.rstrip("\n").splitlines()
+    if imports:
+        old_imports = [n for n in old_nodes if isinstance(n, (ast.Import, ast.ImportFrom))]
+        if old_imports:
+            at = max(_span(n)[1] for n in old_imports)
+        elif (
+            old_nodes
+            and isinstance(old_nodes[0], ast.Expr)
+            and isinstance(getattr(old_nodes[0], "value", None), ast.Constant)
+        ):
+            at = _span(old_nodes[0])[1]  # after the module's docstring
+        else:
+            at = 0
+        out[at:at] = imports
+    body = "\n".join(out).rstrip("\n")
+    if rest:
+        body += "\n\n\n" + "\n\n\n".join(rest)
+    return body.lstrip("\n") + "\n"
+
+
+def complete_answer(root: Path, scope: Scope, files: Dict[str, str]) -> Dict[str, str]:
+    """*files* with each existing file of *scope* completed from what the answer adds."""
+    out = dict(files)
+    for rel, text in files.items():
+        if rel not in scope.editable:
+            continue
+        before = read_text(root / rel)
+        if before is None:
+            continue
+        if is_pipeline_file(rel):
+            out[rel] = _complete_pipeline(before, text)
+        elif rel.endswith(".py"):
+            out[rel] = _complete_module(before, text)
     return out
 
 
@@ -236,40 +348,6 @@ def existing_changes(root: Path, pipeline: str, files: Dict[str, str]) -> List[s
         out.append(f"The answer has no ```yaml file={pipeline_rel} block with the new nodes")
     elif pipeline_rel in files and not added and not out:
         out.append(f"{pipeline_rel}: no new node; add at least one")
-    return out
-
-
-def new_code_problems(root: Path, files: Dict[str, str]) -> List[str]:
-    """What Ducta's review flags (I/O, ``collect()``, credentials) in the code the draft adds."""
-    from ducta.ai.review import ReviewFacts, code_findings
-
-    out: List[str] = []
-    for rel, text in files.items():
-        if not rel.endswith(".py"):
-            continue
-        old_source = read_text(root / rel) or ""
-        before = set(_statements(old_source) or [])
-        # A line the file already had is not the draft's: a fix that touches a function
-        # which reads a file does not have to take that read out.
-        old_lines = {line.strip() for line in old_source.splitlines()}
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
-            continue  # the validator says so
-        lines = text.splitlines()
-        for node in tree.body:
-            if ast.dump(node) in before:
-                continue  # was there already
-            first = node.lineno
-            last = getattr(node, "end_lineno", None) or first
-            facts = ReviewFacts("", "", "", "dev", {}, {}, {})
-            facts.function = {"file": rel, "line": first, "function": ""}
-            facts.code_lines = lines[first - 1 : last]
-            out += [
-                f"{rel}:{f.line or first}: {f.title} — {f.suggestion}"
-                for f in code_findings(facts)
-                if not (f.code and f.code in old_lines)
-            ]
     return out
 
 
@@ -343,6 +421,7 @@ def extend_assembler(root: Path, ctx: Any, scope: Scope) -> Callable[[ParsedAnsw
 
     def assemble_extension(answer: ParsedAnswer) -> Assembled:
         out = assemble(root, ctx, answer, scope)
+        out.files = complete_answer(root, scope, out.files)
         changes = existing_changes(root, scope.pipeline or "", out.files)
         out.rejected += changes + new_code_problems(root, out.files)
         if not changes:
@@ -417,17 +496,17 @@ def extend(
 def extend_setup(
     root: Path, draft: Draft
 ) -> Tuple[Scope, str, Callable[[ParsedAnswer], Assembled], str]:
-    """What :func:`ducta.ai.builder.revise` needs to continue an extension's conversation."""
+    """What :func:`ducta.ai.revise.revise` needs to continue an extension's conversation."""
     scope = extend_scope(root, draft.pipeline or "")
     return scope, EXTEND_PROMPT, extend_assembler(root, build_context(root), scope), AGAIN_EXTEND
 
 
 __all__ = [
     "EXTEND_PROMPT",
+    "complete_answer",
     "existing_changes",
     "extend",
     "extend_scope",
     "extend_setup",
     "extension_summary",
-    "new_code_problems",
 ]

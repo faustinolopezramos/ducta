@@ -14,28 +14,28 @@
 }
 
 .exec-status-badge-pending {
-  background: rgba(156, 163, 175, 0.2);
+  background: var(--status-pending-bg);
   color: var(--text-muted);
 }
 
 .exec-status-badge-running {
-  background: rgba(24, 95, 165, 0.2);
+  background: var(--status-running-bg);
   color: var(--primary);
   animation: pulse 2s infinite;
 }
 
 .exec-status-badge-success {
-  background: rgba(5, 150, 105, 0.2);
+  background: var(--status-success-bg);
   color: var(--success);
 }
 
 .exec-status-badge-failed {
-  background: rgba(220, 38, 38, 0.2);
+  background: var(--status-failed-bg);
   color: var(--danger);
 }
 
 .exec-status-badge-default {
-  background: rgba(156, 163, 175, 0.1);
+  background: var(--status-idle-bg);
   color: var(--text-muted);
 }
 

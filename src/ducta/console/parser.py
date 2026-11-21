@@ -127,6 +127,13 @@ COMMAND_GROUPS = (
         ),
     ),
     (
+        "Intents",
+        (
+            ("intent", "Write an intent and see whether its code still answers it"),
+            ("compile", "Compile an intent into code with a model, and prove it"),
+        ),
+    ),
+    (
         "Inspect",
         (
             ("config", "Validate, list, show, explain, diff and convert the project"),
@@ -164,6 +171,7 @@ COMMAND_GROUPS = (
 GROUP_EXAMPLES = {
     "Essentials": ("ducta list", "ducta check -e dev", "ducta start -e dev -p etl"),
     "Get started": "ducta init project --name sales",
+    "Intents": ("ducta intent new daily_sales", "ducta compile daily_sales"),
     "Inspect": "ducta config show -e dev",
     "MLOps": "ducta experiment list -e dev",
     "AI": 'ducta ai new "clean the orders and count them by day"',
@@ -275,6 +283,8 @@ class UnifiedArgumentParser:
         UnifiedArgumentParser._add_model_subcommand(subparsers)
         UnifiedArgumentParser._add_init_subcommand(subparsers)
         UnifiedArgumentParser._add_certify_subcommand(subparsers)
+        UnifiedArgumentParser._add_intent_subcommand(subparsers)
+        UnifiedArgumentParser._add_compile_subcommand(subparsers)
         UnifiedArgumentParser._add_ai_subcommand(subparsers)
         UnifiedArgumentParser._add_skill_subcommand(subparsers)
 
@@ -1347,6 +1357,108 @@ class UnifiedArgumentParser:
         skill_sub.add_parser("path", help="Print where the packaged skill is")
 
     @staticmethod
+    def _add_intent_subcommand(subparsers):
+        intent_parser = subparsers.add_parser(
+            "intent",
+            help="Write an intent and see whether its code still answers it",
+            description=(
+                "An intent (intents/<name>.intent.yaml) says what one dataset must be: its "
+                "inputs, columns, rules and examples. `ducta compile` turns it into code; "
+                "these commands create one and compare each with its lock. No model is asked."
+            ),
+        )
+        intent_sub = intent_parser.add_subparsers(
+            dest="intent_command", help="Intent commands", required=True
+        )
+        new = intent_sub.add_parser("new", help="Create intents/<name>.intent.yaml to fill in")
+        new.add_argument("name", help="The intent's name: it names the pipeline, node and function")
+        new.add_argument(
+            "--from",
+            dest="sources",
+            nargs="+",
+            metavar="DATASET",
+            help="Input datasets of the catalog (default: a placeholder)",
+        )
+        new.add_argument(
+            "--produces", help="The catalog dataset it writes (default: a placeholder)"
+        )
+        UnifiedArgumentParser._add_discovery_args(new)
+
+        status = intent_sub.add_parser(
+            "status", help="Show each intent's state: in sync, intent changed, code edited..."
+        )
+        status.add_argument(
+            "--deep",
+            action="store_true",
+            help="Also read the inputs' real schemas (starts Spark) to spot a changed source",
+        )
+        status.add_argument("--env", default="dev", help="Environment for --deep (default: dev)")
+        UnifiedArgumentParser._add_output_format_arg(status, "Output format (default: rich)")
+        UnifiedArgumentParser._add_discovery_args(status)
+
+    @staticmethod
+    def _add_compile_subcommand(subparsers):
+        compile_parser = subparsers.add_parser(
+            "compile",
+            help="Compile an intent into code with a model, and prove it",
+            description=(
+                "Asks the configured model (`ducta ai setup`) for the function an intent needs; "
+                "Ducta writes the pipeline YAML itself and proves every attempt against the "
+                "intent's examples, types and rules, without a model. The result is a draft you "
+                "review and apply; applying writes intents/<name>.lock.json. With --verify no "
+                "model is asked: the code on disk is proved again (after a hand edit)."
+            ),
+        )
+        compile_parser.add_argument("name", help="The intent (intents/<name>.intent.yaml)")
+        compile_parser.add_argument(
+            "--verify",
+            action="store_true",
+            help="Prove the code on disk against the intent, with no model, and update the lock",
+        )
+        compile_parser.add_argument(
+            "--stub",
+            action="store_true",
+            help="Write the pipeline YAML and an empty function, no model: you write the body, "
+            "then run --verify (an existing function is kept; the YAML is refreshed)",
+        )
+        compile_parser.add_argument(
+            "--env",
+            default="dev",
+            help="Environment whose data the sample is read from (default: dev)",
+        )
+        compile_parser.add_argument(
+            "--sample-rows",
+            type=int,
+            default=5000,
+            metavar="N",
+            help="Rows of each real input the rules are checked on (default: 5000)",
+        )
+        compile_parser.add_argument(
+            "--start-date",
+            help="requires_dates intents: the window the sample is read with (default: the "
+            "earliest start_date of the examples)",
+        )
+        compile_parser.add_argument(
+            "--end-date",
+            help="requires_dates intents: the window's end (default: the latest end_date "
+            "of the examples)",
+        )
+        compile_parser.add_argument(
+            "--no-lock",
+            action="store_true",
+            help="With --verify: report only, leave the lock as it is",
+        )
+        compile_parser.add_argument("--attempts", type=int, help="Most attempts the model gets")
+        compile_parser.add_argument("--note", default="", help="A hint for the model")
+        compile_parser.add_argument(
+            "--yes", action="store_true", help="Apply the draft without asking (CI)"
+        )
+        UnifiedArgumentParser._add_output_format_arg(
+            compile_parser, "Output format (default: rich)"
+        )
+        UnifiedArgumentParser._add_discovery_args(compile_parser)
+
+    @staticmethod
     def _add_ai_subcommand(subparsers):
         ai_parser = subparsers.add_parser(
             "ai",
@@ -1427,13 +1539,27 @@ class UnifiedArgumentParser:
             evaluate, "Output format (json prints the report)"
         )
 
-        new = ai_sub.add_parser("new", help="Draft a new pipeline from a description")
-        new.add_argument("request", help='What to build, e.g. "silver pipeline that cleans orders"')
+        new = ai_sub.add_parser(
+            "new",
+            help="Draft an intent from a description (no code: then ducta compile)",
+            description=(
+                "The model drafts intents/<name>.intent.yaml: what the dataset must be, with "
+                "examples. It writes no code. Check the examples (they are the contract), "
+                "apply the draft, then `ducta compile <name>`."
+            ),
+        )
+        new.add_argument(
+            "request", help='What the dataset is, e.g. "paid amount per store, no cancelled orders"'
+        )
         UnifiedArgumentParser._add_discovery_args(new)
         new.add_argument(
             "--attempts", type=int, help="Times the model may fix validation problems (default 3)"
         )
-        new.add_argument("--write", action="store_true", help="Write the draft once it validates")
+        new.add_argument(
+            "--write",
+            action="store_true",
+            help="Write the intent once it validates (it is not compiled)",
+        )
         new.add_argument("--yes", action="store_true", help="Do not ask before writing")
         new.add_argument("--force", action="store_true", help="Write even if it does not validate")
         UnifiedArgumentParser._add_output_format_arg(new, "Output format (json prints the draft)")

@@ -1,24 +1,29 @@
 import React from "react";
 
+/**
+ * ANSI SGR colours mapped onto the theme tokens. Logs render on the app's own
+ * ground (light or dark), so a fixed terminal palette (this used to be
+ * Dracula, made for black) left yellow and white unreadable in light mode.
+ * Black and white map to the text colour so they never vanish on either
+ * ground; bright variants share their base colour.
+ */
 const ANSI_COLORS: Record<string, string> = {
-  // Standard colors (30-37)
-  "30": "#000000",
-  "31": "#ff5555", // Red
-  "32": "#50fa7b", // Green
-  "33": "#f1fa8c", // Yellow
-  "34": "#8be9fd", // Blue (Changed to Cyan for better terminal look)
-  "35": "#ff79c6", // Magenta
-  "36": "#8be9fd", // Cyan
-  "37": "#f8f8f2", // White
-  // High intensity colors (90-97)
-  "90": "#6272a4", // Gray
-  "91": "#ff6e6e", // Bright Red
-  "92": "#69ff94", // Bright Green
-  "93": "#ffffa5", // Bright Yellow
-  "94": "#d6acff", // Bright Blue
-  "95": "#ff92df", // Bright Magenta
-  "96": "#a4ffff", // Bright Cyan
-  "97": "#ffffff", // Bright White
+  "30": "var(--text)",           // black
+  "31": "var(--danger)",         // red
+  "32": "var(--success)",        // green
+  "33": "var(--warning-strong)", // yellow
+  "34": "var(--primary)",        // blue
+  "35": "var(--brand-strong)",   // magenta
+  "36": "var(--primary)",        // cyan
+  "37": "var(--text)",           // white
+  "90": "var(--text-dim)",       // gray
+  "91": "var(--danger)",
+  "92": "var(--success)",
+  "93": "var(--warning-strong)",
+  "94": "var(--primary)",
+  "95": "var(--brand-strong)",
+  "96": "var(--primary)",
+  "97": "var(--text)",
 };
 
 export function AnsiText({ text }: { text: string }) {

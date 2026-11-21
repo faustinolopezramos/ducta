@@ -22,6 +22,8 @@ run `ducta <command> --help`. Options marked *(required)* must be given.
 - [`ducta model`](#ducta-model)
 - [`ducta init`](#ducta-init)
 - [`ducta certify`](#ducta-certify)
+- [`ducta intent`](#ducta-intent)
+- [`ducta compile`](#ducta-compile)
 - [`ducta ai`](#ducta-ai)
 - [`ducta skill`](#ducta-skill)
 
@@ -552,6 +554,52 @@ Compare two run certificates (config, outputs, quality)
 | `-e`, `--env` | Environment to scope the search to (default: search all environments) |
 | `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
 
+## ducta intent
+
+An intent (intents/<name>.intent.yaml) says what one dataset must be: its inputs, columns, rules and examples. `ducta compile` turns it into code; these commands create one and compare each with its lock. No model is asked.
+
+### ducta intent new
+
+Create intents/<name>.intent.yaml to fill in
+
+| Option | What it does |
+|---|---|
+| `<name>` | The intent's name: it names the pipeline, node and function — *(required)* |
+| `--from` | Input datasets of the catalog (default: a placeholder) |
+| `--produces` | The catalog dataset it writes (default: a placeholder) |
+| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
+
+### ducta intent status
+
+Show each intent's state: in sync, intent changed, code edited...
+
+| Option | What it does |
+|---|---|
+| `--deep` | Also read the inputs' real schemas (starts Spark) to spot a changed source |
+| `-e`, `--env` | Environment for --deep (default: dev) — default `dev` |
+| `--output-format` | Output format (default: rich) — one of `rich`, `json`; default `rich` |
+| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
+
+## ducta compile
+
+Asks the configured model (`ducta ai setup`) for the function an intent needs; Ducta writes the pipeline YAML itself and proves every attempt against the intent's examples, types and rules, without a model. The result is a draft you review and apply; applying writes intents/<name>.lock.json. With --verify no model is asked: the code on disk is proved again (after a hand edit).
+
+| Option | What it does |
+|---|---|
+| `<name>` | The intent (intents/<name>.intent.yaml) — *(required)* |
+| `--verify` | Prove the code on disk against the intent, with no model, and update the lock |
+| `--stub` | Write the pipeline YAML and an empty function, no model: you write the body, then run --verify (an existing function is kept; the YAML is refreshed) |
+| `-e`, `--env` | Environment whose data the sample is read from (default: dev) — default `dev` |
+| `--sample-rows` | Rows of each real input the rules are checked on (default: 5000) — default `5000` |
+| `--start-date` | requires_dates intents: the window the sample is read with (default: the earliest start_date of the examples) |
+| `--end-date` | requires_dates intents: the window's end (default: the latest end_date of the examples) |
+| `--no-lock` | With --verify: report only, leave the lock as it is |
+| `--attempts` | Most attempts the model gets |
+| `--note` | A hint for the model — default `` |
+| `--yes` | Apply the draft without asking (CI) |
+| `--output-format` | Output format (default: rich) — one of `rich`, `json`; default `rich` |
+| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
+
 ## ducta ai
 
 Choose a model (local: Ollama, LM Studio, any OpenAI-compatible server; remote: Anthropic, OpenAI) and draft pipelines with it. A draft is validated like an unsaved edit in the UI and written only when you accept it; nothing is run or committed. Settings live in ~/.ducta/ai.toml.
@@ -594,7 +642,7 @@ Runs fixed cases (new pipelines, fixes, a review, an explanation) on fresh copie
 
 | Option | What it does |
 |---|---|
-| `--case` | Run only this case (repeatable; default: all) — one of `new-gold-daily`, `new-silver-filter`, `new-spanish`, `fix-wrong-dataset`, `fix-missing-function`, `extend-add-node`, `revise-draft`, `architect-plan`, `review-pipeline`, `explain-keyerror` |
+| `--case` | Run only this case (repeatable; default: all) — one of `new-gold-daily`, `new-silver-filter`, `new-spanish`, `fix-wrong-dataset`, `fix-missing-function`, `extend-add-node`, `revise-draft`, `architect-plan`, `intent-category-totals`, `intent-daily-unique`, `intent-run-window`, `intent-two-inputs`, `intent-latest-per-order`, `intent-share-of-total`, `intent-unknown-category`, `intent-empty-result`, `review-pipeline`, `explain-keyerror` |
 | `--repeat` | Run every case N times (1-10): it passes only when every run does — default `1` |
 | `--out` | Also write the report to this JSON file |
 | `--list` | List the kept reports (~/.ducta/ai/evals); no model is asked |
@@ -604,14 +652,14 @@ Runs fixed cases (new pipelines, fixes, a review, an explanation) on fresh copie
 
 ### ducta ai new
 
-Draft a new pipeline from a description
+The model drafts intents/<name>.intent.yaml: what the dataset must be, with examples. It writes no code. Check the examples (they are the contract), apply the draft, then `ducta compile <name>`.
 
 | Option | What it does |
 |---|---|
-| `<request>` | What to build, e.g. "silver pipeline that cleans orders" — *(required)* |
+| `<request>` | What the dataset is, e.g. "paid amount per store, no cancelled orders" — *(required)* |
 | `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
 | `--attempts` | Times the model may fix validation problems (default 3) |
-| `--write` | Write the draft once it validates |
+| `--write` | Write the intent once it validates (it is not compiled) |
 | `--yes` | Do not ask before writing |
 | `--force` | Write even if it does not validate |
 | `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |

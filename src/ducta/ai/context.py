@@ -30,17 +30,16 @@ No project module is imported: code is read from its syntax tree.
 
 from __future__ import annotations
 
+import ast
 import os
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import yaml  # type: ignore[import-untyped]
 
-# The masking itself lives in ducta.redaction (the engine masks what outlives a run
-# without importing this module); these names stay importable from here.
-from ducta.redaction import _PREFIXED_KEY, _PRIVATE_KEY, _SECRETS, redact  # noqa: F401
+from ducta.ai.errors import AIConfigError
+from ducta.redaction import find_secrets, redact_code, redact_config
 from ducta.setting.project.loader import (
     CATALOG_DIR,
     PIPELINES_DIR,
@@ -50,6 +49,9 @@ from ducta.setting.project.loader import (
     read_project,
     validate_project,
 )
+
+if TYPE_CHECKING:
+    from ducta.ai.providers import LLMProvider
 
 #: Directories never read for code, nor written to by a draft (hidden ones neither).
 SKIP_DIRS = frozenset(
@@ -117,177 +119,25 @@ def _fit_functions(functions: List[str], budget: int) -> str:
     return "\n".join(lines)
 
 
-#: Name parts that make a setting a credential, alone (``password``) or as a
-#: pair of parts (``account.key``, ``apiKey``, ``fs.s3a.secret.key``).
-_SECRET_PARTS = frozenset(
-    {"password", "passwd", "pwd", "passphrase", "secret", "token", "credential", "credentials"}
-    | {"sig", "apikey", "accesskey", "accountkey", "privatekey", "sastoken", "connectionstring"}
-)
-_SECRET_PAIRS = frozenset({"apikey", "accesskey", "accountkey", "privatekey", "sastoken"})
-_SECRET_PAIRS |= frozenset({"connectionstring", "secretkey", "clientsecret"})
-#: A last part that makes the setting *about* a credential, not the credential:
-#: ``token_url``, ``password_file``, ``api_key_env`` (the name of a variable).
-_NOT_SECRET_LAST = frozenset(
-    {"url", "uri", "endpoint", "path", "file", "env", "var", "name", "type", "id", "provider"}
-    | {"scope", "header", "prefix", "length", "expiry", "hint", "enabled", "required"}
-    | {"count", "ttl", "timeout", "mode", "format", "column", "field", "dir", "location"}
-)
-
-
-def _name_parts(name: str) -> List[str]:
-    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name))
-    return [p for p in re.split(r"[^a-zA-Z0-9]+", spaced.lower()) if p]
-
-
-def is_secret_name(name: Any) -> bool:
-    """Whether a setting called *name* holds a credential (``password``, ``spark…account.key…``)."""
-    parts = _name_parts(str(name))
-    if not parts or parts[-1] in _NOT_SECRET_LAST:
-        return False
-    if any(p in _SECRET_PARTS for p in parts):
-        return True
-    return any(a + b in _SECRET_PAIRS for a, b in zip(parts, parts[1:]))
-
-
-#: Values that are placeholders, not secrets.
-_PLACEHOLDER = re.compile(
-    r"^(?:\*+|x+|changeme|password|secret|none|null|nan|todo|empty|<[^>]*>|\{[^}]*\})$", re.I
-)
-#: YAML scalars that cannot be a credential (``use_token: true``).
-_YAML_WORDS = re.compile(r"^(?:true|false|yes|no|on|off|null|~)$", re.I)
-
-
-def _is_placeholder(value: str) -> bool:
-    return "${" in value or "{{" in value or bool(_PLACEHOLDER.match(value.strip()))
-
-
-#: Credentials written into code or YAML: a quoted value given to a
-#: secret-sounding name, a URL's password, a bearer token, or a key whose
-#: prefix gives it away. Narrower than :data:`_SECRETS`, which also catches
-#: ``token = tokenize(x)`` — fine for an error message, not for code. An entry
-#: with a ``k`` group counts only when :func:`is_secret_name` says so.
-_CODE_SECRETS = (
-    (
-        "a quoted password, secret, token or key",
-        re.compile(
-            r"(?<![\w.-])(?P<k>[A-Za-z_][\w.-]{0,63})[\"']?\s*[=:]\s*(?P<q>[\"'])"
-            r"(?P<v>[^\"'\s$]{4,})(?P=q)"
-        ),
-    ),
-    (
-        "a URL with a password",
-        re.compile(r"\b[a-zA-Z][\w+.-]{0,32}://[^/\s:@]+:(?P<v>[^/\s@$]+)@"),
-    ),
-    ("a bearer token", re.compile(r"(?i)\bbearer\s+(?P<v>[\w.~+/-]{16,}=*)")),
-    (
-        "an API key",
-        re.compile(rf"\b(?P<v>{_PREFIXED_KEY})"),
-    ),
-)
-#: The same in YAML, where a value is rarely quoted: ``password: Hunter2`` on
-#: its own line, or ``{user: etl, password: Hunter2}`` in a flow mapping.
-_YAML_SECRETS = (
-    (
-        "an unquoted password, secret, token or key",
-        re.compile(
-            r"(?m)^[ \t]*(?:-[ \t]+)?(?P<k>[\w.-]+)[ \t]*:[ \t]+"
-            r"(?P<v>[^\s\"'#{}\[\],&*!|>$][^\s#]*)[ \t]*(?:#.*)?$"
-        ),
-    ),
-    (
-        "an unquoted password, secret, token or key",
-        re.compile(r"[{,][ \t]*(?P<k>[\w.-]+)[ \t]*:[ \t]+(?P<v>[^\s\"',{}\[\]$][^\s,}]*)"),
-    ),
-)
-
-
-#: ``name=value`` inside a text: a connection string (``jdbc:…;password=X``, ODBC ``PWD=X``,
-#: libpq ``host=h password=X``), a SAS URL (``?sig=X``). The name must be a credential's.
-_INNER_SECRET = re.compile(
-    r"(?<![\w.-])(?P<k>[A-Za-z][\w.-]{0,63})[ \t]*=[ \t]*(?P<v>[^\s\"';,&$\\{}()\[\]]{4,})"
-)
-#: Whatever has a shape of its own, in code or in YAML.
-_SHAPED_SECRETS = (
-    (
-        "a private key",
-        re.compile(rf"(?P<v>{_PRIVATE_KEY})", re.DOTALL),
-    ),
-    ("a token", re.compile(r"\b(?P<v>eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})")),
-)
-
-
-def _inside_string(text: str, at: int) -> bool:
-    """Whether *at* is, by its line, in a string (an odd number of one quote before it) or a comment."""
-    prefix = text[text.rfind("\n", 0, at) + 1 : at]
-    return prefix.count('"') % 2 == 1 or prefix.count("'") % 2 == 1 or "#" in prefix
-
-
-def _secret_spans(text: str, yaml: bool = False) -> List[tuple]:
-    spans: List[tuple] = []
-    for label, pattern in _SHAPED_SECRETS:
-        for m in pattern.finditer(text):
-            spans.append((m.start("v"), m.end("v"), label))
-    for m in _INNER_SECRET.finditer(text):
-        value = m.group("v")
-        if _is_placeholder(value) or _YAML_WORDS.match(value) or not is_secret_name(m.group("k")):
-            continue
-        # In Python only inside a string (``password=os.environ[…]`` is code); YAML values are text.
-        if yaml or _inside_string(text, m.start("k")):
-            span = (m.start("v"), m.end("v"), "a password, secret or key inside a text")
-            if span not in spans:
-                spans.append(span)
-    for label, pattern in _CODE_SECRETS + (_YAML_SECRETS if yaml else ()):
-        for m in pattern.finditer(text):
-            value = m.group("v")
-            if _is_placeholder(value) or (yaml and _YAML_WORDS.match(value)):
-                continue
-            if "k" in pattern.groupindex and not is_secret_name(m.group("k")):
-                continue
-            if (m.start("v"), m.end("v")) not in {(s, e) for s, e, _ in spans}:
-                spans.append((m.start("v"), m.end("v"), label))
-    return spans
-
-
-def find_secrets(text: str, yaml: bool = False) -> List[str]:
-    """What kinds of credential *text* seems to contain — never the values.
-
-    *yaml* also looks for unquoted values (``password: Hunter2``), which in
-    Python would be a type annotation.
-    """
-    return sorted({label for _, _, label in _secret_spans(text, yaml)})
-
-
-def redact_code(text: str, yaml: bool = False) -> str:
-    """*text* (code or, with *yaml*, YAML) with what :func:`find_secrets` sees replaced by ``***``."""
-    limit = len(text)
-    for start, end, _ in sorted(_secret_spans(text, yaml), reverse=True):
-        if end > limit:
-            continue  # inside a span already masked
-        text = text[:start] + "***" + text[end:]
-        limit = start
-    return text
-
-
 def is_yaml_file(rel: str) -> bool:
     return str(rel).endswith((".yaml", ".yml"))
 
 
-def redact_config(value: Any, key: str = "") -> Any:
-    """A parsed setting or node spec with its credentials replaced by ``***``.
+def refuse_credentials(rel: str, text: Optional[str], provider: LLMProvider) -> None:
+    """Raise when *rel*, sent whole, would hand a remote model a credential.
 
-    A text value under a credential's name (:func:`is_secret_name`) is masked
-    whole unless it is a placeholder (``${VAR}``); any other text goes through
-    :func:`redact` (a URL's password, ``password=…`` inside a connection string).
+    The model answers with whole files: what it is not shown, it would write
+    back as ``***`` over the real value. So such a file is not sent at all.
     """
-    if isinstance(value, dict):
-        return {k: redact_config(v, str(k)) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [redact_config(v, key) for v in value]
-    if not isinstance(value, str):
-        return value
-    if key and value.strip() and is_secret_name(key) and not _is_placeholder(value):
-        return "***"
-    return redact(value)
+    if provider.config.is_local:
+        return
+    found = find_secrets(text or "", yaml=is_yaml_file(rel))
+    if found:
+        raise AIConfigError(
+            f"{rel} contains what looks like a credential ({found[0]}). Move it to an "
+            "environment variable or the source configuration before sending this file "
+            f"to {provider.config.endpoint}, or use a local model."
+        )
 
 
 def normalize_location(path: str) -> str:
@@ -392,6 +242,50 @@ def _node_line(name: str, node: Any) -> str:
     if stage:
         parts.append(f"ml_stage={stage}")
     return " ".join(parts)
+
+
+def node_function(root: Path, node: str) -> Optional[Dict[str, Any]]:
+    """Where the function a node runs is defined: file, first and last line.
+
+    Used when the error has no traceback (a Spark error, a log line): Ducta
+    still knows which node failed, so the model sees that node's real code
+    instead of guessing a file name.
+    """
+    from ducta.project_store.code_index import module_file
+    from ducta.setting.project.loader import visible_in
+
+    root = Path(root).resolve()
+    folder = root / PIPELINES_DIR
+    if not folder.is_dir():
+        return None
+    for path in sorted(folder.rglob("*.y*ml")):
+        if not visible_in(path, folder):
+            continue
+        try:
+            nodes = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("nodes") or {}
+            spec = nodes.get(node)
+        except (OSError, yaml.YAMLError, AttributeError):
+            continue
+        run = str((spec or {}).get("run") or "")
+        if ":" not in run:
+            continue
+        module, function = run.split(":", 1)
+        source = module_file(root, module)
+        try:
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            return None
+        for item in tree.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == function:
+                return {
+                    "file": source.relative_to(root).as_posix(),
+                    "line": item.lineno,
+                    "end": item.end_lineno or item.lineno,
+                    "function": function,
+                    "pipeline": path.stem,
+                }
+        return None
+    return None
 
 
 def build_context(root: Path) -> ProjectContext:

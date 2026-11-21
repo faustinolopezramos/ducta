@@ -31,12 +31,12 @@ import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ducta import state
 from ducta.ai.errors import AIConfigError, AIConflictError, AINotFoundError
+from ducta.ai.store import read_json, write_json
 
 
 def text_sha(text: Optional[str]) -> Optional[str]:
@@ -45,10 +45,6 @@ def text_sha(text: Optional[str]) -> Optional[str]:
 
 def read_text(path: Path) -> Optional[str]:
     return path.read_text(encoding="utf-8") if path.is_file() else None
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def add_usage(*usages: Dict[str, int]) -> Dict[str, int]:
@@ -130,6 +126,9 @@ class Draft:
     seen: Dict[str, Optional[str]] = field(default_factory=dict)
     #: Which version of the system prompt made it (:func:`ducta.ai.loop.prompt_version`).
     prompt_version: str = ""
+    #: An ``intent`` draft: Ducta's proof of its code against the intent
+    #: (:class:`ducta.ai.intent.verify.VerifyResult` as a dict).
+    verification: Optional[Dict[str, Any]] = None
 
     @property
     def usage(self) -> Dict[str, int]:
@@ -183,10 +182,7 @@ def drafts_dir(root: Path) -> Path:
 
 
 def save_draft(root: Path, draft: Draft) -> Path:
-    from ducta.ai.fsutil import atomic_write_text
-
-    path = drafts_dir(root) / f"{draft.id}.json"
-    return atomic_write_text(path, json.dumps(draft.to_dict(), indent=2, ensure_ascii=False))
+    return write_json(drafts_dir(root) / f"{draft.id}.json", draft.to_dict())
 
 
 def list_drafts(root: Path, limit: int = 50) -> List[Draft]:
@@ -196,9 +192,12 @@ def list_drafts(root: Path, limit: int = 50) -> List[Draft]:
         return []
     out = []
     for path in sorted(folder.glob("*.json"), reverse=True)[:limit]:
+        data = read_json(path)
+        if not isinstance(data, dict):
+            continue
         try:
-            out.append(Draft.from_dict(json.loads(path.read_text(encoding="utf-8"))))
-        except (OSError, ValueError, TypeError):
+            out.append(Draft.from_dict(data))
+        except (ValueError, TypeError, AttributeError):
             continue
     return out
 

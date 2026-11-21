@@ -28,16 +28,17 @@ nothing, and an explanation is kept per run so reading it again costs nothing.
 
 from __future__ import annotations
 
-import ast
 import json
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from ducta import state
-from ducta.ai.context import find_secrets, redact, redact_code, redact_config
+from ducta.ai.config import output_limit_hint
+from ducta.ai.context import node_function
 from ducta.ai.providers import LLMProvider
+from ducta.ai.store import now, read_json, safe_name, write_json
+from ducta.redaction import find_secrets, redact, redact_code, redact_config
 
 EXPLAIN_PROMPT = """\
 You explain why a run of a Ducta data pipeline failed, to the person who has to \
@@ -97,52 +98,6 @@ def _code_around(root: Path, frame: Optional[Dict[str, Any]], remote: bool) -> s
     )
     # A remote model never sees a credential written in the code.
     return redact_code(shown) if remote and find_secrets(shown) else shown
-
-
-def node_function(root: Path, node: str) -> Optional[Dict[str, Any]]:
-    """Where the function a node runs is defined: file, first and last line.
-
-    Used when the error has no traceback (a Spark error, a log line): Ducta
-    still knows which node failed, so the model sees that node's real code
-    instead of guessing a file name.
-    """
-    import yaml  # type: ignore[import-untyped]
-
-    from ducta.project_store.code_index import module_file
-    from ducta.setting.project.loader import PIPELINES_DIR, visible_in
-
-    root = Path(root).resolve()
-    folder = root / PIPELINES_DIR
-    if not folder.is_dir():
-        return None
-    for path in sorted(folder.rglob("*.y*ml")):
-        if not visible_in(path, folder):
-            continue
-        try:
-            nodes = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("nodes") or {}
-            spec = nodes.get(node)
-        except (OSError, yaml.YAMLError, AttributeError):
-            continue
-        run = str((spec or {}).get("run") or "")
-        if ":" not in run:
-            continue
-        module, function = run.split(":", 1)
-        source = module_file(root, module)
-        try:
-            tree = ast.parse(source.read_text(encoding="utf-8"))
-        except (OSError, SyntaxError, UnicodeDecodeError):
-            return None
-        for item in tree.body:
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == function:
-                return {
-                    "file": source.relative_to(root).as_posix(),
-                    "line": item.lineno,
-                    "end": item.end_lineno or item.lineno,
-                    "function": function,
-                    "pipeline": path.stem,
-                }
-        return None
-    return None
 
 
 def _function_code(root: Path, where: Dict[str, Any], remote: bool) -> str:
@@ -219,11 +174,13 @@ def explain_failure(
     )
     text = completion.text.strip()
     if completion.truncated:
-        text += "\n\n_(The model's answer was cut off by its output limit.)_"
+        text += (
+            f"\n\n_(The model's answer was cut off by its output limit: {output_limit_hint()}.)_"
+        )
     return Explanation(
         text=text,
         model=completion.model or provider.config.model or "",
-        created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        created_at=now(),
         usage=usage,
         prompt_version=prompt_version(EXPLAIN_PROMPT),
     )
@@ -233,25 +190,22 @@ def explain_failure(
 
 
 def _path(root: Path, run_id: str) -> Path:
-    safe = "".join(c for c in run_id if c.isalnum() or c in "-_")
-    return state.ai_dir(root, "explanations", f"{safe}.json")
+    return state.ai_dir(root, "explanations", f"{safe_name(run_id, keep='-_')}.json")
 
 
 def save_explanation(root: Path, run_id: str, explanation: Explanation) -> Path:
-    from ducta.ai.fsutil import atomic_write_text
-
-    path = _path(root, run_id)
-    return atomic_write_text(path, json.dumps(explanation.to_dict(), indent=2))
+    return write_json(_path(root, run_id), explanation.to_dict())
 
 
 def load_explanation(root: Path, run_id: str) -> Optional[Explanation]:
-    path = _path(root, run_id)
+    data = read_json(_path(root, run_id))
+    if not isinstance(data, dict):
+        return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
         return Explanation(
             **{k: data[k] for k in ("text", "model", "created_at")},
             usage=data.get("usage") or {},
             prompt_version=str(data.get("prompt_version") or ""),
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (KeyError, TypeError):
         return None

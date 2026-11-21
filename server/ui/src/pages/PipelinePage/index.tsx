@@ -55,6 +55,7 @@ import { AddNodeForm } from "./AddNodeForm";
 import { LogsStatusBar } from "./LogsStatusBar";
 import { PipelineTopBar, type RunOption } from "./PipelineTopBar";
 import { CanvasFilterBar } from "../../components/Pipeline/CanvasFilterBar";
+import { PIPELINE_FIT_MIN_ZOOM } from "../../components/Pipeline/canvasFit";
 import { EMPTY_FILTER, matchNodes, type CanvasFilterState } from "../../components/Pipeline/canvasFilter";
 import { medallionLayer } from "../../utils/nodePresentation";
 import { usePipelineKeyboardShortcuts } from "./useKeyboardShortcuts";
@@ -1084,6 +1085,7 @@ export function PipelinePage() {
                       strata={strata}
                       externals={externals}
                       reportZoom
+                      fitMinZoom={PIPELINE_FIT_MIN_ZOOM}
                       onOpenPipeline={(name) => openPipeline(name)}
                     />
                   )}

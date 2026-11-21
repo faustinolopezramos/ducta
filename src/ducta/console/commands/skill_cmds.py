@@ -137,10 +137,7 @@ _AGENT_VERSION = re.compile(r"<!--\s*ducta-agent-version:\s*([\w.-]+)\s*-->")
 
 def agent_sources() -> List[Path]:
     """The agent definitions shipped in the package."""
-    import ducta.ai.agents
-
-    folder = Path(ducta.ai.agents.__file__).resolve().parent / "definitions"
-    return sorted(folder.glob("*.md"))
+    return sorted((skill_source().parent / "agents").glob("*.md"))
 
 
 def agent_version(path: Path) -> Optional[str]:

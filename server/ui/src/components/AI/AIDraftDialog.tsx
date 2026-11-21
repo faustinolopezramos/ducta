@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   IconAlertTriangle,
   IconArrowLeft,
@@ -40,6 +40,7 @@ import { Skeleton } from "../ui/Skeleton";
 import { gapsSentence, usageLine, useElapsed } from "./aiText";
 import { ArchitectStepLine, BlueprintStep, ModulesList, QuestionsStep } from "./Architect";
 import { pipelineOf, splitDiff } from "./diff";
+import { IntentDraftSummary } from "./IntentDraftSummary";
 import "./AIDraftDialog.css";
 
 /** What the dialog is asked to do: build a pipeline, fix one, propose a node's checks, document. */
@@ -55,7 +56,9 @@ export type AIDraftMode =
       request?: string;
     }
   | { kind: "quality"; pipeline: string; node: string; env: string }
-  | { kind: "docs"; gaps?: AIDocsGaps };
+  | { kind: "docs"; gaps?: AIDocsGaps }
+  /** Compile an intent: the model writes its function, Ducta proves it (ADR-0002). */
+  | { kind: "intent"; intent: string; env: string };
 
 type Step = "describe" | "questions" | "progress" | "review" | "drafts";
 
@@ -97,6 +100,7 @@ export function AIDraftDialog({
   const start = useStartAIJob(projectId);
   const discardBlueprint = useDeleteAIDraft(projectId);
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { data: job } = useAIJob(projectId, step === "progress" ? jobId : null);
   const running = step === "progress" && (!job || job.status === "running");
   const { data: opened } = useAIDraft(projectId, step === "review" ? draftId : null);
@@ -145,7 +149,9 @@ export function AIDraftDialog({
               ? `Built · ${opened.request}`
               : opened?.kind === "extend"
                 ? `New nodes for ${opened.pipeline}`
-                : "Draft"
+                : opened?.kind === "intent_spec"
+                  ? `New intent · ${opened.target ?? opened.request}`
+                  : "Draft"
           : step === "progress" && job?.kind === "architect_plan"
             ? "Designing with Ducta Architect"
             : step === "progress" && job?.kind === "architect_build"
@@ -158,7 +164,9 @@ export function AIDraftDialog({
                   ? `Propose checks for ${mode.pipeline}.${mode.node}`
                   : mode.kind === "docs"
                     ? "Document the project with AI"
-                    : "Build with AI";
+                    : mode.kind === "intent"
+                      ? `Compile ${mode.intent}`
+                      : "Build with AI";
 
   return (
     // Closing while the model works (×, Esc, the backdrop) keeps the job going and says when it ends.
@@ -221,8 +229,13 @@ export function AIDraftDialog({
               `Wrote ${draft.files.length} file${draft.files.length === 1 ? "" : "s"}. Nothing was committed or run.`,
               "success",
             );
-            onApplied?.(draft.pipeline ?? pipelineOf(draft.files));
             onClose();
+            if (draft.kind === "intent_spec" && draft.target) {
+              // A drafted intent: open it where it is compiled, once its examples are checked.
+              navigate(`${routes.section(projectId, "intents")}?intent=${encodeURIComponent(draft.target)}`);
+              return;
+            }
+            onApplied?.(draft.pipeline ?? pipelineOf(draft.files));
           }}
           onBack={() => setStep("drafts")}
           onOpenDraft={openDraft}
@@ -239,10 +252,10 @@ export function AIDraftDialog({
 
 const PROMPT_STARTERS: Record<AIDraftMode["kind"], string[]> = {
   new: [
-    "Deduplicate & clean bronze raw to silver",
-    "Aggregate hourly & daily metrics to gold",
-    "Customer dimensional enrichment",
-    "Anomaly detection and quarantine",
+    "Latest row per key, duplicates dropped",
+    "Daily totals per store",
+    "Join with a lookup, unknown → 'other'",
+    "Only rows inside the run's dates",
   ],
   extend: [
     "Aggregate latest per customer",
@@ -264,6 +277,7 @@ const PROMPT_STARTERS: Record<AIDraftMode["kind"], string[]> = {
     "Fix data type conversion mismatch",
     "Add fallback for empty partitions",
   ],
+  intent: [],
 };
 
 function DescribeStep({
@@ -292,7 +306,7 @@ function DescribeStep({
   const isFix = mode.kind === "fix";
   // A note is optional for everything but a new pipeline and new nodes.
   const optional = mode.kind !== "new" && mode.kind !== "extend";
-  const [env, setEnv] = useState(mode.kind === "quality" ? mode.env : "");
+  const [env, setEnv] = useState(mode.kind === "quality" || mode.kind === "intent" ? mode.env : "");
   // A new pipeline, or several designed first (Ducta Architect).
   const [scale, setScale] = useState<"one" | "several">("one");
   const several = mode.kind === "new" && scale === "several";
@@ -314,6 +328,8 @@ function DescribeStep({
           ? { kind: "quality", pipeline: mode.pipeline, node: mode.node, env, note }
           : mode.kind === "docs"
             ? { kind: "docs", note }
+            : mode.kind === "intent"
+              ? { kind: "intent_compile", intent: mode.intent, env, note }
             : several
               ? { kind: "architect_plan", request: text.trim() }
               : { kind: "new", request: text.trim() },
@@ -361,6 +377,25 @@ function DescribeStep({
           <span className="ai-dim">column statistics only, never rows</span>
         </div>
       )}
+      {mode.kind === "intent" && (
+        <>
+          <p className="ai-context">
+            The model reads the intent and writes its function. Ducta writes the pipeline itself and proves every
+            attempt against the examples, the types and the rules, with no model. Nothing is written until you apply.
+          </p>
+          <div className="ai-context ai-env">
+            <label htmlFor="ai-env">Sample from</label>
+            <select id="ai-env" className="projects-modal__input" value={env} onChange={(e) => setEnv(e.target.value)}>
+              {envs.map((e) => (
+                <option key={e} value={e}>
+                  {e}
+                </option>
+              ))}
+            </select>
+            <span className="ai-dim">the rules run on it here; its rows never reach the model</span>
+          </div>
+        </>
+      )}
       {mode.kind === "docs" && (
         <p className="ai-context">
           {mode.gaps ? `${gapsSentence(mode.gaps)} ` : ""}It adds one line to each, and lists the columns that hold
@@ -372,8 +407,10 @@ function DescribeStep({
           <legend>What to build</legend>
           <label htmlFor="ai-scale-one" className={`ai-scale__option${scale === "one" ? " is-selected" : ""}`}>
             <input id="ai-scale-one" type="radio" name="ai-scale" checked={scale === "one"} onChange={() => setScale("one")} />
-            <b>One pipeline</b>
-            <span className="ai-dim">A draft with its files, to review and apply.</span>
+            <b>New intent</b>
+            <span className="ai-dim">
+              The model drafts what one dataset must be, with examples. You check the examples, then compile it.
+            </span>
           </label>
           <label htmlFor="ai-scale-several" className={`ai-scale__option${scale === "several" ? " is-selected" : ""}`}>
             <input
@@ -383,7 +420,7 @@ function DescribeStep({
               checked={scale === "several"}
               onChange={() => setScale("several")}
             />
-            <b>Several pipelines — design first</b>
+            <b>Architect — several pipelines, design first</b>
             <span className="ai-dim">
               Ducta Architect drafts a blueprint (datasets, pipelines, contracts). You approve it, then it is built.
             </span>
@@ -395,7 +432,9 @@ function DescribeStep({
           ? "Anything the model should know? (optional)"
           : mode.kind === "extend"
             ? "What should the new nodes do?"
-            : "Describe it"}
+            : mode.kind === "new" && !several
+              ? "Describe the dataset"
+              : "Describe it"}
       </label>
       <textarea
         id="ai-request"
@@ -414,7 +453,7 @@ function DescribeStep({
                 ? "Write the descriptions in Spanish"
                 : several
                   ? "Revenue per store and day, and orders per day, from the cleaned silver orders"
-                  : "Gold pipeline that averages G1, G2 and G3 per school from the cleaned students"
+                  : "Paid amount per store; cancelled orders do not count"
         }
         // eslint-disable-next-line jsx-a11y/no-autofocus -- the dialog's one field
         autoFocus
@@ -487,6 +526,7 @@ const SUBMIT: Record<AIDraftMode["kind"], string> = {
   extend: "Draft the nodes",
   quality: "Propose checks",
   docs: "Propose descriptions",
+  intent: "Compile",
 };
 
 /** Which model will answer, and whether anything leaves this machine. */
@@ -729,6 +769,8 @@ function ReviewStep({
         </button>
         “{draft.request}”
       </p>
+
+      {draft.kind === "intent_spec" && <IntentDraftSummary draft={draft} />}
 
       <div className={`ai-review${built ? " ai-review--built" : ""}`}>
         {built && <ModulesList attempts={draft.attempts} />}
@@ -1047,6 +1089,8 @@ export function draftLabel(d: AIDraftSummary): string {
   if (d.kind === "quality") return `Checks · ${d.pipeline}.${d.target}`;
   if (d.kind === "docs") return "Descriptions";
   if (d.kind === "blueprint") return "Blueprint";
+  if (d.kind === "intent_spec") return `New intent · ${d.target ?? ""}`;
+  if (d.kind === "intent") return `Compiled · ${d.target ?? d.pipeline ?? ""}`;
   if (d.kind === "architect") {
     const n = d.files.filter((f) => f.startsWith("pipelines/") && /\.ya?ml$/.test(f)).length;
     return `Architect · ${n} pipeline${n === 1 ? "" : "s"}`;

@@ -52,8 +52,10 @@
 .ducta-rail {
   width: var(--rail-width);
   flex-shrink: 0;
-  background-color: var(--surface);
-  border-right: 1px solid var(--border);
+  /* Deep petrol in both themes: the brand surface (see --rail-* in
+     ducta-theme.css). */
+  background-color: var(--rail-bg);
+  border-right: 1px solid var(--rail-border);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -67,7 +69,7 @@
   justify-content: center;
   width: 100%;
   flex-shrink: 0;
-  color: var(--primary);
+  color: var(--rail-logo);
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
 
@@ -90,7 +92,7 @@
 .rail-divider {
   width: 24px;
   height: 1px;
-  background: var(--border);
+  background: var(--rail-border);
   margin: 6px 0;
   flex-shrink: 0;
 }
@@ -103,24 +105,27 @@
   width: 40px;
   height: 40px;
   border-radius: var(--radius);
-  color: var(--text-muted);
+  color: var(--rail-ink);
   text-decoration: none;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .rail-item:hover {
-  background-color: var(--surface-hover);
-  color: var(--text);
+  background-color: rgba(255, 255, 255, 0.07);
+  color: #FFFFFF;
 }
 
 .rail-item:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  /* The app ring is drawn against --bg; on the petrol rail draw it against
+     the rail itself, in the cyan of the mark. */
+  box-shadow: 0 0 0 2px var(--rail-bg), 0 0 0 4px var(--rail-logo);
 }
 
 .rail-item.active {
-  background-color: var(--primary-light);
-  color: var(--primary);
+  /* Melon marks where you are: tinted pill, melon icon, melon edge bar. */
+  background-color: color-mix(in srgb, var(--brand) 16%, transparent);
+  color: var(--brand);
 }
 
 /* Accent marker anchored to the rail's edge on the active destination */
@@ -130,10 +135,10 @@
   left: -8px;
   top: 50%;
   transform: translateY(-50%);
-  width: 3px;
+  width: 4px;
   height: 22px;
   border-radius: 0 3px 3px 0;
-  background-color: var(--primary);
+  background-color: var(--brand);
 }
 
 /* Hover flyout label to the right of the rail */
@@ -166,7 +171,7 @@
 
 .ducta-rail-footer {
   padding: 10px 0 12px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--rail-border);
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -176,7 +181,7 @@
 
 .rail-version {
   font-size: var(--text-2xs);
-  color: var(--text-dim);
+  color: var(--rail-ink);
   font-family: var(--font-mono);
 }
 
@@ -298,7 +303,7 @@ button.context-item svg { color: var(--text-dim); flex-shrink: 0; }
 
 @media (max-width: 768px) {
   .ducta-app-layout { flex-direction: column-reverse; height: 100dvh; }
-  .ducta-rail { width: 100%; height: 56px; border-right: 0; border-top: 1px solid var(--border); flex-direction: row; justify-content: center; }
+  .ducta-rail { width: 100%; height: 56px; border-right: 0; border-top: 1px solid var(--rail-border); flex-direction: row; justify-content: center; }
   .ducta-rail-logo, .ducta-rail-footer { display: none; }
   .ducta-rail-nav { flex-direction: row; justify-content: space-around; padding: 6px 8px; gap: 2px; overflow-x: auto; }
   .rail-divider { width: 1px; height: 24px; margin: 0 4px; }

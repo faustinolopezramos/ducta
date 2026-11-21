@@ -38,8 +38,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timezone
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -47,21 +46,22 @@ import yaml  # type: ignore[import-untyped]
 
 from ducta import state
 from ducta.ai.builder import find_pipeline_file
-from ducta.ai.context import redact_config
 from ducta.ai.errors import AIConfigError
 from ducta.ai.loop import ask, message_budget, prompt_version, validate_files
 from ducta.ai.policy import require_allowed
 from ducta.ai.providers import LLMProvider
 from ducta.ai.review import (
-    AREAS,
-    SEVERITIES,
-    Finding,
-    ReviewFacts,
+    FindingsRecord,
     answer_mapping,
     check_finding,
-    ducta_checks,
+    merge_findings,
+    order_findings,
     review_facts,
+    unread_note,
 )
+from ducta.ai.review_rules import AREAS, Finding, ReviewFacts, ducta_checks
+from ducta.ai.store import now, safe_name, write_json
+from ducta.redaction import redact_config
 
 #: The most findings, and ideas, of the model's that are kept.
 MAX_AI_FINDINGS = 12
@@ -104,7 +104,7 @@ note, or English.
 
 
 @dataclass
-class PipelineReview:
+class PipelineReview(FindingsRecord):
     pipeline: str
     env: str
     created_at: str
@@ -121,26 +121,9 @@ class PipelineReview:
     prompt_version: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        out = asdict(self)
-        out["findings"] = [f.to_dict() for f in self.findings]
+        out = super().to_dict()
         out["kind"] = "pipeline"
         return out
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "PipelineReview":
-        data = dict(data)
-        fields = set(Finding.__dataclass_fields__)
-        data["findings"] = [
-            Finding(**{k: v for k, v in f.items() if k in fields})
-            for f in data.get("findings") or []
-        ]
-        known = set(cls.__dataclass_fields__)
-        return cls(**{k: v for k, v in data.items() if k in known})
-
-
-def _order(findings: List[Finding]) -> List[Finding]:
-    rank = {s: i for i, s in enumerate(SEVERITIES)}
-    return sorted(findings, key=lambda f: (rank[f.severity], f.source != "ducta", f.node or ""))
 
 
 # ── facts and Ducta's checks ───────────────────────────────────────────────
@@ -231,7 +214,7 @@ def ducta_pipeline_checks(facts: Dict[str, ReviewFacts]) -> List[Finding]:
                 continue
             seen.add(key)
             out.append(replace(finding, node=node))
-    return _order(out)
+    return order_findings(out)
 
 
 # ── the model's findings, checked ───────────────────────────────────────────
@@ -327,7 +310,7 @@ def review_pipeline(
     review = PipelineReview(
         pipeline=pipeline,
         env=env,
-        created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        created_at=now(),
         findings=list(found),
         nodes=list(facts),
     )
@@ -359,24 +342,14 @@ def review_pipeline(
     review.prompt_version = prompt_version(system)
     data = answer_mapping(completion.text)
     if not data:
-        review.notes = (
-            "The model's answer was cut off by its output limit; only Ducta's findings are shown."
-            if completion.truncated
-            else "The model's answer could not be read; only Ducta's findings are shown."
-        )
+        review.notes = unread_note(completion.truncated)
         return review
     found_raw = data.get("findings")
     raw: List[Any] = found_raw if isinstance(found_raw, list) else []
     asked = raw[: MAX_AI_FINDINGS * 2]
     checked = [f for f in (_check(r, facts) for r in asked) if f]
     review.dropped = len(asked) - len(checked)
-    said = {(f.node, f.key) for f in found if f.key} | {(f.node, f.line) for f in found if f.line}
-    kept = [
-        f
-        for f in checked
-        if (f.node, f.key) not in said and ((f.node, f.line) not in said or f.key)
-    ]
-    review.findings = _order(found + kept[:MAX_AI_FINDINGS])
+    review.findings = merge_findings(found, checked, MAX_AI_FINDINGS)
     review.ideas = _ideas(data.get("ideas"))
     return review
 
@@ -385,23 +358,15 @@ def review_pipeline(
 
 
 def _path(root: Path, pipeline: str) -> Path:
-    safe = "".join(c for c in pipeline if c.isalnum() or c in "-_.")
-    return state.ai_dir(root, "reviews", "pipelines", f"{safe}.json")
+    return state.ai_dir(root, "reviews", "pipelines", f"{safe_name(pipeline)}.json")
 
 
 def save_pipeline_review(root: Path, review: PipelineReview) -> Path:
-    from ducta.ai.fsutil import atomic_write_text
-
-    path = _path(root, review.pipeline)
-    return atomic_write_text(path, json.dumps(review.to_dict(), indent=2, ensure_ascii=False))
+    return write_json(_path(root, review.pipeline), review.to_dict())
 
 
 def load_pipeline_review(root: Path, pipeline: str) -> Optional[PipelineReview]:
-    try:
-        data = json.loads(_path(root, pipeline).read_text(encoding="utf-8"))
-        return PipelineReview.from_dict(data)
-    except (OSError, ValueError, TypeError):
-        return None
+    return PipelineReview.read(_path(root, pipeline))
 
 
 __all__ = [

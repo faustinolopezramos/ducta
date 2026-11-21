@@ -334,7 +334,9 @@ class Settings(BaseSettings):
 
     log_level: str = Field(default="INFO", description="Log level: DEBUG | INFO | WARNING | ERROR")
     log_format: str = Field(
-        default="json", description="Log format: json | text (text for local dev)"
+        default="auto",
+        description="Log format: auto | json | text. auto = text on a terminal "
+        "(`ducta ui`), json when the output is piped or collected (containers).",
     )
 
     @model_validator(mode="after")

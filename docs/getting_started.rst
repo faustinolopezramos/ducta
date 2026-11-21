@@ -8,21 +8,20 @@ Ducta follows a **Configuration-As-Code** philosophy: you define *what* your pip
 Step 1: Initialize Your Project
 -------------------------------
 
-Ducta provides production-ready templates to get you started immediately. Run the following commands to create your first project:
+Create your first project:
 
 .. code-block:: bash
 
-   # Generate a project based on the Medallion Architecture pattern
-   ducta template --template medallion_basic --project-name my_pipeline
-
-   # ...or, with the layout a larger project grows into (catalog/ by layer, quality/profiles)
+   # A batch ETL in the Medallion layout: bronze → silver → gold
    ducta init project --name my_pipeline
 
    # Enter the project directory
    cd my_pipeline
 
 .. note::
-   The ``medallion_basic`` template sets up a best-practice structure with Bronze, Silver, and Gold layers.
+   ``--type ml``, ``streaming`` or ``hybrid`` start other kinds of project;
+   ``ducta template --list-templates`` lists the same starters, written with
+   every dataset in one ``catalog.yaml``.
 
 Step 2: Explore the Project Structure
 -------------------------------------
@@ -33,7 +32,7 @@ Ducta separates *what* runs from *how*:
    :gutter: 2
 
    .. grid-item::
-      **📄 ducta.yaml · catalog.yaml · pipelines/*.yaml**
+      **📄 ducta.yaml · catalog/*.yaml · pipelines/*.yaml**
 
       What runs: settings and environments, every dataset once, and each pipeline with its nodes.
 
@@ -46,7 +45,9 @@ Ducta separates *what* runs from *how*:
 
    my_pipeline/
    ├── ducta.yaml             # project, paths, settings, per-environment overrides
-   ├── catalog.yaml           # every dataset: format, location, how it is written, its checks
+   ├── catalog/               # every dataset, once, one file per layer:
+   │                          #   sources, bronze, silver, gold (format, location, checks)
+   ├── quality/profiles.yaml  # reusable quality profiles
    ├── pipelines/
    │   ├── etl.yaml           # the `etl` pipeline and its nodes
    │   ├── etl.py             # your Python logic (extract/transform/load)
@@ -60,7 +61,7 @@ Ducta separates *what* runs from *how*:
 Step 3: Execute Your First Pipeline
 -----------------------------------
 
-The template comes with an ``etl`` pipeline ready to run. Let's execute it:
+The project comes with an ``etl`` pipeline ready to run. Let's execute it:
 
 .. code-block:: bash
 
@@ -274,8 +275,8 @@ Open ``pipelines/etl.yaml`` (shown here without its explanatory comments):
            }
          }
 
-To add a step, add a node here and the datasets it writes to ``catalog.yaml``.
-``ducta config validate`` checks the result without running anything.
+To add a step, add a node here and the datasets it writes to ``catalog/``.
+``ducta check`` checks the result without running anything.
 
 When a value is not what you expected, follow it instead of searching the files:
 

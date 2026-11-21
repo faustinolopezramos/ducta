@@ -91,6 +91,8 @@ class AISettingsResponse(BaseModel):
     effort: Optional[str] = None
     max_attempts: Optional[int] = None
     timeout_seconds: Optional[float] = None
+    #: The most tokens one answer may take; ``None``: the server's own default.
+    max_output_tokens: Optional[int] = None
     is_local: bool = False
     key: KeyInfo = Field(default_factory=lambda: KeyInfo(present=False, source="none", masked="—"))
     keychain_available: bool = False
@@ -110,6 +112,7 @@ class AISettingsUpdate(BaseModel):
     max_attempts: Optional[int] = Field(default=None, ge=1, le=10)
     timeout_seconds: Optional[float] = Field(default=None, ge=10, le=3600)
     context_tokens: Optional[int] = Field(default=None, ge=2048, le=1_000_000)
+    max_output_tokens: Optional[int] = Field(default=None, ge=256, le=200_000)
 
 
 class AIKeyUpdate(BaseModel):
@@ -135,6 +138,7 @@ class JobRequest(BaseModel):
         "sentinel_propose",
         "extend",
         "review_pipeline",
+        "intent_compile",
     ] = "new"
     request: Optional[str] = Field(
         default=None,
@@ -168,6 +172,12 @@ class JobRequest(BaseModel):
         default=None,
         description="sentinel_propose: the incident to explain and draft a fix for "
         "(also takes sentinel.read)",
+    )
+    intent: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="intent_compile: the intent to compile (intents/<intent>.intent.yaml); "
+        "`env` is where the sample of real data is read",
     )
     max_attempts: Optional[int] = Field(default=None, ge=1, le=10)
 
@@ -281,6 +291,9 @@ class DraftResponse(DraftSummary):
     raw_answer: str = ""
     #: Files that changed since the draft was made: applying it would be refused.
     stale_files: List[str] = Field(default_factory=list)
+    #: intent: Ducta's proof of the code against the intent (examples, types, rules on a
+    #: sample), as :class:`ducta.ai.intent.verify.VerifyResult` gives it.
+    verification: Optional[Dict[str, Any]] = None
     #: blueprint: what the model designed, as Ducta read it (``None`` when it could not).
     blueprint: Optional[Dict[str, Any]] = None
     #: blueprint: the same, as the YAML Ducta reads.
@@ -347,6 +360,7 @@ def _settings() -> AISettingsResponse:
             effort=config.effort,
             max_attempts=config.max_attempts,
             timeout_seconds=config.timeout_seconds,
+            max_output_tokens=config.max_output_tokens,
             is_local=config.is_local,
             key=KeyInfo(present=bool(key.value), source=key.source, masked=key.masked),
             error=None,
@@ -807,6 +821,215 @@ def _format_run_errors(execution: Any, summary: Optional[Dict[str, Any]]) -> str
     return "\n\n".join(parts)
 
 
+# ── what each kind of job runs ──────────────────────────────────────────────
+
+
+class _JobRun:
+    """Everything a job needs, gathered by :func:`start_job` before it is queued."""
+
+    def __init__(self, **values: Any) -> None:
+        self.root: Path = values["root"]
+        self.body: "JobRequest" = values["body"]
+        self.provider: Any = values["provider"]
+        self.report: Callable[[Any], None] = values["report"]
+        self.stop: Callable[[], bool] = values["stop"]
+        self.previous: Any = values["previous"]
+        self.error: str = values["error"]
+        self.diagnosis: Dict[str, Any] = values["diagnosis"]
+        self.user: Any = values["user"]
+
+    def drafting(self) -> Dict[str, Any]:
+        """The keyword arguments every drafting function takes."""
+        return {
+            "max_attempts": self.body.max_attempts,
+            "on_attempt": self.report,
+            "should_stop": self.stop,
+        }
+
+    def check_stop(self) -> None:
+        if self.stop():
+            from ducta.ai.errors import AICancelledError
+
+            raise AICancelledError("Stopped")
+
+
+def _job_sentinel_propose(run: _JobRun) -> Dict[str, Any]:
+    from ducta.ai.agents.sentinel.propose import propose_for
+
+    who = str(getattr(run.user, "username", None) or getattr(run.user, "id", None) or "user")
+    linked = propose_for(
+        run.root,
+        run.body.incident_id or "",
+        provider=run.provider,
+        requested_by=who,
+        should_stop=run.stop,
+    )
+    return {
+        "ok": bool(linked.get("explanation") or linked.get("draft")),
+        "draft_id": linked.get("draft"),
+    }
+
+
+def _job_review_pipeline(run: _JobRun) -> Dict[str, Any]:
+    from ducta.ai.pipeline_review import review_pipeline, save_pipeline_review
+
+    reviewed = review_pipeline(
+        run.root,
+        run.body.pipeline or "",
+        run.provider,
+        env=run.body.env or "dev",
+        note=run.body.note or "",
+    )
+    run.check_stop()
+    save_pipeline_review(run.root, reviewed)
+    return {"ok": True, "review": reviewed.to_dict(), "model": reviewed.model}
+
+
+def _job_review(run: _JobRun) -> Dict[str, Any]:
+    from ducta.ai.review import review_node, save_review
+
+    found = review_node(
+        run.root,
+        run.body.pipeline or "",
+        run.body.node or "",
+        run.provider,
+        env=run.body.env or "dev",
+        note=run.body.note or "",
+    )
+    run.check_stop()
+    save_review(run.root, found)
+    return {"ok": True, "review": found.to_dict(), "model": found.model}
+
+
+def _job_explain(run: _JobRun) -> Dict[str, Any]:
+    from ducta.ai.explain import explain_failure, save_explanation
+
+    explanation = explain_failure(
+        run.root, run.diagnosis, run.error, run.provider, note=run.body.note or ""
+    )
+    run.check_stop()
+    save_explanation(run.root, run.body.execution_id or "", explanation)
+    return {"ok": True, "explanation": explanation.text, "model": explanation.model}
+
+
+def _job_quality(run: _JobRun) -> Any:
+    from ducta.ai.proposals import propose_quality
+
+    return propose_quality(
+        run.root,
+        run.body.pipeline or "",
+        run.body.node or "",
+        run.provider,
+        env=run.body.env or "dev",
+        note=run.body.note or "",
+        **run.drafting(),
+    )
+
+
+def _job_docs(run: _JobRun) -> Any:
+    from ducta.ai.proposals import propose_docs
+
+    return propose_docs(
+        run.root,
+        run.provider,
+        env=run.body.env or "dev",
+        note=run.body.note or "",
+        **run.drafting(),
+    )
+
+
+def _job_intent_compile(run: _JobRun) -> Any:
+    from ducta.ai.intent.compile import compile_intent
+
+    return compile_intent(
+        run.root,
+        run.body.intent or "",
+        run.provider,
+        note=run.body.note or "",
+        env=run.body.env or "dev",
+        **run.drafting(),
+    )
+
+
+def _job_architect_plan(run: _JobRun) -> Any:
+    from ducta.ai.agents.architect.design import design
+
+    # May raise NeedsAnswers: the job then ends with the model's questions.
+    return design(
+        run.root, run.body.request or "", run.provider, note=run.body.note or "", **run.drafting()
+    )
+
+
+def _job_architect_build(run: _JobRun) -> Any:
+    from ducta.ai.agents.architect.build import build
+    from ducta.ai.agents.architect.design import blueprint_of
+
+    return build(
+        run.root,
+        blueprint_of(run.previous),
+        run.provider,
+        blueprint_id=run.previous.id,
+        **run.drafting(),
+    )
+
+
+def _job_extend(run: _JobRun) -> Any:
+    from ducta.ai.extend import extend
+
+    return extend(
+        run.root, run.body.pipeline or "", run.body.request or "", run.provider, **run.drafting()
+    )
+
+
+def _job_new(run: _JobRun) -> Any:
+    # An intent, not code (ADR-0002): a person checks its examples, then compiles it.
+    from ducta.ai.intent.draft import draft_intent
+
+    return draft_intent(
+        run.root, run.body.request or "", run.provider, env=run.body.env or "dev", **run.drafting()
+    )
+
+
+def _job_revise(run: _JobRun) -> Any:
+    from ducta.ai.revise import revise
+
+    return revise(run.root, run.previous, run.body.note or "", run.provider, **run.drafting())
+
+
+def _job_fix(run: _JobRun) -> Any:
+    from ducta.ai.builder import fix
+
+    return fix(
+        run.root,
+        run.body.pipeline or "",
+        run.provider,
+        note=run.body.note or "",
+        error=run.error,
+        **run.drafting(),
+    )
+
+
+#: Jobs whose result is a draft (saved, then reviewed and applied by a person).
+_DRAFT_JOBS: Dict[str, Callable[[_JobRun], Any]] = {
+    "new": _job_new,
+    "fix": _job_fix,
+    "revise": _job_revise,
+    "quality": _job_quality,
+    "docs": _job_docs,
+    "extend": _job_extend,
+    "architect_plan": _job_architect_plan,
+    "architect_build": _job_architect_build,
+    "intent_compile": _job_intent_compile,
+}
+#: Jobs whose result goes in the job itself (the fields :meth:`_Jobs.finish` keeps).
+_RESULT_JOBS: Dict[str, Callable[[_JobRun], Dict[str, Any]]] = {
+    "sentinel_propose": _job_sentinel_propose,
+    "review_pipeline": _job_review_pipeline,
+    "review": _job_review,
+    "explain": _job_explain,
+}
+
+
 @router.post(
     "/projects/{project_id}/ai/jobs",
     response_model=JobResponse,
@@ -826,16 +1049,13 @@ async def start_job(
     request: Request,
     current_user: CurrentUserDep,
 ) -> JobResponse:
-    from ducta.ai.builder import fix, generate, revise
     from ducta.ai.config import load_config
-    from ducta.ai.drafts import load_draft, save_draft
+    from ducta.ai.drafts import load_draft
     from ducta.ai.errors import AICancelledError, AIConfigError, AIError, AINotFoundError
-    from ducta.ai.explain import explain_failure, save_explanation
-    from ducta.ai.proposals import propose_docs, propose_quality
     from ducta.ai.providers import make_provider
 
     root = _project_root(svc, project_id)
-    if body.kind in ("quality", "docs"):
+    if body.kind in ("quality", "docs", "intent_compile"):
         from ducta_server.services.data_access import check_can_read_rows
 
         # Both measure the environment's data (statistics, column names) and hand what
@@ -845,6 +1065,11 @@ async def start_job(
         raise AIConfigError("Describe the pipeline to build")
     if body.kind == "fix" and not body.pipeline:
         raise AIConfigError("Name the pipeline to fix")
+    if body.kind == "intent_compile":
+        from ducta.ai.intent.spec import valid_name
+
+        if not valid_name(body.intent or ""):
+            raise AIConfigError("Name the intent to compile (letters, digits and _)")
     if body.kind == "quality" and not (body.pipeline and body.node):
         raise AIConfigError("Name the pipeline and the node whose checks to propose")
     if body.kind == "review" and not (body.pipeline and body.node):
@@ -937,201 +1162,43 @@ async def start_job(
     def stop() -> bool:
         return _jobs.cancelled(root, job.id)
 
+    run = _JobRun(
+        root=root,
+        body=body,
+        provider=provider,
+        report=report,
+        stop=stop,
+        previous=previous,
+        error=error,
+        diagnosis=diagnosis,
+        user=current_user,
+    )
+
     def work() -> None:
+        from ducta.ai.agents.architect.design import NeedsAnswers
+        from ducta.ai.drafts import save_draft
+
         try:
-            if body.kind == "sentinel_propose":
-                from ducta.ai.agents.sentinel.propose import propose_for
-
-                who = str(
-                    getattr(current_user, "username", None)
-                    or getattr(current_user, "id", None)
-                    or "user"
-                )
-                linked = propose_for(
-                    root,
-                    body.incident_id or "",
-                    provider=provider,
-                    requested_by=who,
-                    should_stop=stop,
-                )
-                _jobs.finish(
-                    root,
-                    job.id,
-                    status="done",
-                    ok=bool(linked.get("explanation") or linked.get("draft")),
-                    draft_id=linked.get("draft"),
-                    finished_at=_now(),
-                )
+            if body.kind in _RESULT_JOBS:
+                fields = _RESULT_JOBS[body.kind](run)
+                _jobs.finish(root, job.id, status="done", finished_at=_now(), **fields)
                 return
-            if body.kind == "review_pipeline":
-                from ducta.ai.pipeline_review import review_pipeline, save_pipeline_review
-
-                reviewed = review_pipeline(
-                    root,
-                    body.pipeline or "",
-                    provider,
-                    env=body.env or "dev",
-                    note=body.note or "",
-                )
-                if stop():
-                    raise AICancelledError("Stopped")
-                save_pipeline_review(root, reviewed)
-                _jobs.finish(
-                    root,
-                    job.id,
-                    status="done",
-                    ok=True,
-                    review=reviewed.to_dict(),
-                    model=reviewed.model,
-                    finished_at=_now(),
-                )
-                return
-            if body.kind == "review":
-                from ducta.ai.review import review_node, save_review
-
-                found = review_node(
-                    root,
-                    body.pipeline or "",
-                    body.node or "",
-                    provider,
-                    env=body.env or "dev",
-                    note=body.note or "",
-                )
-                if stop():
-                    raise AICancelledError("Stopped")
-                save_review(root, found)
-                _jobs.finish(
-                    root,
-                    job.id,
-                    status="done",
-                    ok=True,
-                    review=found.to_dict(),
-                    model=found.model,
-                    finished_at=_now(),
-                )
-                return
-            if body.kind == "explain":
-                explanation = explain_failure(
-                    root, diagnosis, error, provider, note=body.note or ""
-                )
-                if stop():
-                    raise AICancelledError("Stopped")
-                save_explanation(root, body.execution_id or "", explanation)
-                _jobs.finish(
-                    root,
-                    job.id,
-                    status="done",
-                    ok=True,
-                    explanation=explanation.text,
-                    model=explanation.model,
-                    finished_at=_now(),
-                )
-                return
-            if body.kind == "quality":
-                draft = propose_quality(
-                    root,
-                    body.pipeline or "",
-                    body.node or "",
-                    provider,
-                    env=body.env or "dev",
-                    note=body.note or "",
-                    max_attempts=body.max_attempts,
-                    on_attempt=report,
-                    should_stop=stop,
-                )
-            elif body.kind == "docs":
-                draft = propose_docs(
-                    root,
-                    provider,
-                    env=body.env or "dev",
-                    note=body.note or "",
-                    max_attempts=body.max_attempts,
-                    on_attempt=report,
-                    should_stop=stop,
-                )
-            elif body.kind == "architect_plan":
-                from ducta.ai.agents.architect.design import NeedsAnswers, design
-
-                try:
-                    draft = design(
-                        root,
-                        body.request or "",
-                        provider,
-                        note=body.note or "",
-                        max_attempts=body.max_attempts,
-                        on_attempt=report,
-                        should_stop=stop,
-                    )
-                except NeedsAnswers as asked:
-                    _jobs.finish(
-                        root,
-                        job.id,
-                        status="done",
-                        ok=False,
-                        questions=asked.questions,
-                        finished_at=_now(),
-                    )
-                    return
-            elif body.kind == "architect_build" and previous is not None:
-                from ducta.ai.agents.architect.build import build
-                from ducta.ai.agents.architect.design import blueprint_of
-
-                draft = build(
-                    root,
-                    blueprint_of(previous),
-                    provider,
-                    blueprint_id=previous.id,
-                    max_attempts=body.max_attempts,
-                    on_attempt=report,
-                    should_stop=stop,
-                )
-            elif body.kind == "extend":
-                from ducta.ai.extend import extend
-
-                draft = extend(
-                    root,
-                    body.pipeline or "",
-                    body.request or "",
-                    provider,
-                    max_attempts=body.max_attempts,
-                    on_attempt=report,
-                    should_stop=stop,
-                )
-            elif body.kind == "new":
-                draft = generate(
-                    root,
-                    body.request or "",
-                    provider,
-                    max_attempts=body.max_attempts,
-                    on_attempt=report,
-                    should_stop=stop,
-                )
-            elif body.kind == "revise" and previous is not None:
-                draft = revise(
-                    root,
-                    previous,
-                    body.note or "",
-                    provider,
-                    max_attempts=body.max_attempts,
-                    on_attempt=report,
-                    should_stop=stop,
-                )
-            else:
-                draft = fix(
-                    root,
-                    body.pipeline or "",
-                    provider,
-                    note=body.note or "",
-                    error=error,
-                    max_attempts=body.max_attempts,
-                    on_attempt=report,
-                    should_stop=stop,
-                )
+            draft = _DRAFT_JOBS.get(body.kind, _job_fix)(run)
             if stop():
                 raise AICancelledError("Stopped")
             save_draft(root, draft)
             _jobs.finish(
                 root, job.id, status="done", draft_id=draft.id, ok=draft.ok, finished_at=_now()
+            )
+        except NeedsAnswers as asked:
+            # Ducta Architect asks before it designs: the questions are the job's result.
+            _jobs.finish(
+                root,
+                job.id,
+                status="done",
+                ok=False,
+                questions=asked.questions,
+                finished_at=_now(),
             )
         except AICancelledError as e:
             _jobs.finish(root, job.id, status="cancelled", error=e.message, finished_at=_now())
@@ -1456,6 +1523,7 @@ async def get_ai_draft(project_id: str, draft_id: str, svc: ProjectServiceDep) -
             **_summary(draft).model_dump(),
             notes=draft.notes,
             evidence=draft.evidence,
+            verification=draft.verification,
             new_datasets=draft.new_datasets,
             file_contents=[
                 DraftFile(
@@ -1516,7 +1584,7 @@ def _blueprint_fields(draft: Any) -> Dict[str, Any]:
 async def apply_ai_draft(
     project_id: str, draft_id: str, body: ApplyRequest, svc: ProjectServiceDep
 ) -> ApplyResponse:
-    from ducta.ai.builder import apply_draft
+    from ducta.ai.apply import apply_draft
     from ducta.ai.drafts import load_draft
 
     root = _project_root(svc, project_id)

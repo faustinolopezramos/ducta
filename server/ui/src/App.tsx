@@ -42,6 +42,7 @@ const CertificatesPage       = lazy(() => import("./pages/CertificatesPage")    
 const CertificateDetailPage  = lazy(() => import("./pages/CertificatesPage/CertificateDetailPage")    .then(m => ({ default: m.CertificateDetailPage })));
 const VerifyCertificatePage  = lazy(() => import("./pages/VerifyCertificatePage")                     .then(m => ({ default: m.VerifyCertificatePage })));
 const SentinelPage           = lazy(() => import("./pages/SentinelPage")                              .then(m => ({ default: m.SentinelPage })));
+const IntentsPage            = lazy(() => import("./pages/IntentsPage")                               .then(m => ({ default: m.IntentsPage })));
 
 const DatasetPage            = lazy(() => import("./pages/DatasetPage")                                .then(m => ({ default: m.DatasetPage })));
 const CodePage               = lazy(() => import("./pages/CodePage")                                   .then(m => ({ default: m.CodePage })));
@@ -178,7 +179,7 @@ function ErrorFallback() {
       <div style={{ maxWidth: 600, textAlign: "center" }}>
         <h1 style={{ fontSize: "var(--text-xl)", fontWeight: 600, color: "var(--text)", marginBottom: 8 }}>Unexpected Application Error</h1>
         <p style={{ fontSize: "var(--text-base)", color: "var(--text-muted)", marginBottom: 16 }}>Check the browser console for detailed error information.</p>
-        <button onClick={() => globalThis.location.reload()} style={{ marginTop: 16, padding: "8px 24px", border: "none", borderRadius: 6, background: "var(--primary)", color: "#fff", cursor: "pointer", fontWeight: 600 }}>Reload</button>
+        <button onClick={() => globalThis.location.reload()} style={{ marginTop: 16, padding: "8px 24px", border: "none", borderRadius: 6, background: "var(--primary)", color: "var(--primary-foreground)", cursor: "pointer", fontWeight: 600 }}>Reload</button>
       </div>
     </div>
   );
@@ -227,6 +228,7 @@ export default function App() {
                     { path: "runs", handle: { breadcrumb: () => "Runs" }, element: <ProjectRunsRoute /> },
                     { path: "streams/:runId", handle: { breadcrumb: (d: any) => `Stream ${d?.params?.runId?.slice(0, 8)}`, hideTrail: true }, element: <StreamPage /> },
                     { path: "runs/:runId", handle: { breadcrumb: (d: any) => `Run ${d?.params?.runId?.slice(0, 8)}`, hideTrail: true }, element: <RunPage /> },
+                    { path: "intents", handle: { breadcrumb: () => "Intents" }, element: <IntentsPage /> },
                     { path: "certificates", handle: { breadcrumb: () => "Certificates" }, element: <ProjectCertificatesRoute /> },
                     { path: "quality", handle: { breadcrumb: () => "Quality" }, element: <WithProjectParam><QualityPage /></WithProjectParam> },
                     { path: "models", handle: { breadcrumb: () => "Models" }, element: <WithProjectParam><MLOpsPage /></WithProjectParam> },

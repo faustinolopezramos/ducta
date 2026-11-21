@@ -16,13 +16,13 @@ import pytest
 
 from ducta.ai import proposals
 from ducta.ai.builder import revise
+from ducta.ai.context import node_function
 from ducta.ai.drafts import load_draft, save_draft
 from ducta.ai.errors import AIConfigError
 from ducta.ai.explain import (
     explain_failure,
     explanation_message,
     load_explanation,
-    node_function,
     save_explanation,
 )
 from ducta.ai.proposals import QualityFacts, propose_docs, propose_quality, quality_assembler

@@ -178,7 +178,7 @@ async def get_incident(project_id: str, incident_id: str, svc: ProjectServiceDep
 def _close(root: Path, incident_id: str, to: str, who: str, note: str) -> IncidentModel:
     from ducta.ai.agents import audit
     from ducta.ai.agents.sentinel.incidents import Incidents
-    from ducta.ai.agents.store import now
+    from ducta.ai.store import now
 
     with _locked(root):
         found = _incident(root, incident_id)
@@ -251,7 +251,7 @@ def _retry(root: Path, incident_id: str, who: str, user_id: str, project_id: str
     from ducta.ai.agents.sentinel import policy as gate
     from ducta.ai.agents.sentinel.actions import ServerExecutor
     from ducta.ai.agents.sentinel.incidents import Incidents
-    from ducta.ai.agents.store import now
+    from ducta.ai.store import now
 
     settings = gate.Settings.of(root)
     if settings is None:

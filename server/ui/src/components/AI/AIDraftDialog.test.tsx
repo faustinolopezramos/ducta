@@ -65,6 +65,44 @@ const draft = {
   usage: { input_tokens: 14210, output_tokens: 1920 },
 };
 
+/** `ducta ai new`: an intent the model drafted (no code). */
+const intentDraft = {
+  ...draft,
+  id: "d2",
+  kind: "intent_spec",
+  target: "store_totals",
+  pipeline: "store_totals",
+  request: "paid amount per store",
+  files: ["intents/store_totals.intent.yaml", "catalog/store_totals.yaml"],
+  new_datasets: ["gold.sales.store_totals"],
+  file_contents: [
+    {
+      path: "intents/store_totals.intent.yaml",
+      change: "added",
+      content: [
+        "intent: 1",
+        "want: Paid amount per store. Cancelled orders do not count.",
+        "from: [raw_sales]",
+        "produces: gold.sales.store_totals",
+        "grain: [store_id]",
+        "columns:",
+        "  store_id: {type: string, not_null: true}",
+        "  amount: {type: double}",
+        "examples:",
+        "  - name: cancelled orders do not count",
+        "    given:",
+        "      raw_sales:",
+        "        - {order_id: a, store_id: s1, amount: 10.0, status: paid}",
+        "        - {order_id: b, store_id: s1, amount: 5.0, status: cancelled}",
+        "    expect:",
+        "      - {store_id: s1, amount: 10.0}",
+        "",
+      ].join("\n"),
+    },
+    { path: "catalog/store_totals.yaml", change: "added", content: "" },
+  ],
+};
+
 let job: Record<string, unknown>;
 const posts: { url: string; body: unknown }[] = [];
 const deletes: string[] = [];
@@ -75,6 +113,7 @@ vi.mock("../../api/client", () => ({
       if (url === "/ai/settings") return Promise.resolve({ data: settings });
       if (url.endsWith("/ai/drafts")) return Promise.resolve({ data: [draft] });
       if (url.endsWith("/ai/drafts/d1")) return Promise.resolve({ data: draft });
+      if (url.endsWith("/ai/drafts/d2")) return Promise.resolve({ data: intentDraft });
       if (url.includes("/ai/jobs/")) return Promise.resolve({ data: job });
       if (url === "/environments") return Promise.resolve({ data: { environments: ["dev", "prod"] } });
       return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -147,7 +186,7 @@ describe("AIDraftDialog", () => {
 
   it("drafts, shows the attempts, and applies the reviewed draft", async () => {
     const { onApplied } = renderDialog();
-    fireEvent.change(await screen.findByLabelText(/Describe it/), {
+    fireEvent.change(await screen.findByLabelText(/Describe (it|the dataset)/), {
       target: { value: "averages per school" },
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate draft" })).toBeEnabled());
@@ -199,7 +238,7 @@ describe("AIDraftDialog", () => {
   it("stops a running job", async () => {
     job = { ...job, status: "running", draft_id: null, attempts: [] };
     renderDialog();
-    fireEvent.change(await screen.findByLabelText(/Describe it/), { target: { value: "x" } });
+    fireEvent.change(await screen.findByLabelText(/Describe (it|the dataset)/), { target: { value: "x" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate draft" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
@@ -220,7 +259,7 @@ describe("AIDraftDialog", () => {
       ],
     };
     const { onClose } = renderDialog();
-    fireEvent.change(await screen.findByLabelText(/Describe it/), { target: { value: "x" } });
+    fireEvent.change(await screen.findByLabelText(/Describe (it|the dataset)/), { target: { value: "x" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate draft" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     // Each attempt says what was wrong.
@@ -258,26 +297,45 @@ describe("AIDraftDialog", () => {
   it("shows a failed job and goes back", async () => {
     job = { ...job, status: "failed", draft_id: null, attempts: [], error: "Cannot reach http://localhost:11434/v1." };
     renderDialog();
-    fireEvent.change(await screen.findByLabelText(/Describe it/), { target: { value: "x" } });
+    fireEvent.change(await screen.findByLabelText(/Describe (it|the dataset)/), { target: { value: "x" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate draft" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(await screen.findByLabelText(/Describe it/)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/Describe (it|the dataset)/)).toBeInTheDocument();
   });
 
   it("populates prompt from quick idea starter chip", async () => {
     renderDialog();
-    const chip = await screen.findByRole("button", { name: "+ Deduplicate & clean bronze raw to silver" });
+    const chip = await screen.findByRole("button", { name: "+ Latest row per key, duplicates dropped" });
     fireEvent.click(chip);
-    const textarea = screen.getByLabelText(/Describe it/) as HTMLTextAreaElement;
-    expect(textarea.value).toBe("Deduplicate & clean bronze raw to silver");
+    const textarea = screen.getByLabelText(/Describe (it|the dataset)/) as HTMLTextAreaElement;
+    expect(textarea.value).toBe("Latest row per key, duplicates dropped");
   });
 
   it("renders diff viewer with line numbers and copy button in review step", async () => {
     renderDialog({ initialDraftId: "d1" });
     expect(await screen.findByRole("button", { name: "Copy file content" })).toBeInTheDocument();
     expect(screen.getAllByText("+2").length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("AIDraftDialog drafted intent", () => {
+  it("shows what the intent says and asks to check the examples the model proposed", async () => {
+    renderDialog({ initialDraftId: "d2" });
+    expect(await screen.findByText("New intent · store_totals")).toBeInTheDocument();
+    expect(screen.getByText("Paid amount per store. Cancelled orders do not count.")).toBeInTheDocument();
+    expect(screen.getByText("new")).toBeInTheDocument();
+    expect(screen.getByText(/proposed by the model — check every row/)).toBeInTheDocument();
+    expect(screen.getByText("b · s1 · 5 · cancelled")).toBeInTheDocument();
+    expect(screen.getByText("s1 · 10")).toBeInTheDocument();
+  });
+
+  it("offers a new intent, or Architect for several pipelines", async () => {
+    renderDialog();
+    expect(await screen.findByText("New intent")).toBeInTheDocument();
+    expect(screen.getByText(/Architect — several pipelines/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Describe the dataset/)).toBeInTheDocument();
   });
 });
 

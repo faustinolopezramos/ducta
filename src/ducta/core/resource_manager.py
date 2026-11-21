@@ -261,7 +261,7 @@ class ResourceManager:
         if not resources:
             return
 
-        logger.info(f"Cleaning up {len(resources)} resources for context '{context_id}'")
+        logger.debug(f"Cleaning up {len(resources)} resources for context '{context_id}'")
 
         for managed in reversed(resources):
             try:
@@ -286,7 +286,7 @@ class ResourceManager:
         if total_resources == 0:
             return
 
-        logger.info(f"Cleaning up {total_resources} total resources")
+        logger.debug(f"Cleaning up {total_resources} total resources")
 
         for context_id in context_ids:
             self.cleanup_context(context_id)

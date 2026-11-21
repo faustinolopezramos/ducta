@@ -455,7 +455,7 @@ class SentinelCommands:
         from ducta.ai.agents import audit
         from ducta.ai.agents.sentinel.engine import LOCK_WAIT, engine_lock
         from ducta.ai.agents.sentinel.incidents import Incidents
-        from ducta.ai.agents.store import now
+        from ducta.ai.store import now
 
         root = _project_root(parsed_args)
         to = "resolved" if parsed_args.sentinel_command == "resolve" else "ignored"

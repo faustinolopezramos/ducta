@@ -30,7 +30,7 @@ export function PreflightPanel({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: ok ? 0 : 8 }}>
         {result.ok ? (
-          <IconCircleCheck size={16} style={{ color: "var(--success, #22c55e)" }} />
+          <IconCircleCheck size={16} style={{ color: "var(--success)" }} />
         ) : (
           <IconAlertTriangle size={16} style={{ color: "var(--danger)" }} />
         )}
@@ -59,7 +59,7 @@ export function PreflightPanel({
         </div>
       ))}
       {result.warnings.map((warn, i) => (
-        <div key={`w${i}`} style={{ color: "var(--warning, #eab308)", padding: "2px 0" }}>
+        <div key={`w${i}`} style={{ color: "var(--warning-strong)", padding: "2px 0" }}>
           ⚠ {warn}
         </div>
       ))}

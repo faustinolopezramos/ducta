@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   IconLayoutDashboard,
@@ -6,13 +6,15 @@ import {
   IconBox,
   IconFlask,
   IconShieldCheck,
+  IconTarget,
   IconCode,
   IconPlayerPlay,
   IconSettings,
   IconCertificate,
 } from "@tabler/icons-react";
+import { DuctaMark } from "./DuctaMark";
 import { useUIStore } from "../../store/uiStore";
-import { projectIdFromPath, routes } from "../../utils/routes";
+import { projectIdFromPath, rememberedProject, routes } from "../../utils/routes";
 import { useServerProjectPipelines, useServerProjects } from "../../api/queries";
 
 interface RailItem {
@@ -35,6 +37,8 @@ export function railItems(projectId: string | null, opts: { hasModels?: boolean 
   const projectItems: RailItem[] = projectId
     ? [
         { label: "Code", icon: IconCode, path: routes.code(projectId) },
+        // What each dataset must be (ADR-0002); its code is compiled from it.
+        { label: "Intents", icon: IconTarget, path: routes.section(projectId, "intents") },
         {
           label: "Runs",
           icon: IconPlayerPlay,
@@ -108,9 +112,15 @@ export function isRailItemActive(item: RailItem, pathname: string): boolean {
 export function Sidebar() {
   const location = useLocation();
   const lastProjectId = useUIStore((s) => s.lastProjectId);
+  const setLastProjectId = useUIStore((s) => s.setLastProjectId);
   const { data: serverProjects } = useServerProjects();
   const firstProjectId = serverProjects?.projects?.[0]?.id ?? null;
-  const projectId = projectIdFromPath(location.pathname) ?? lastProjectId ?? firstProjectId;
+  // The remembered project only if this server has it (see rememberedProject).
+  const remembered = rememberedProject(lastProjectId, serverProjects);
+  useEffect(() => {
+    if (lastProjectId && remembered === null) setLastProjectId(null);
+  }, [lastProjectId, remembered, setLastProjectId]);
+  const projectId = projectIdFromPath(location.pathname) ?? remembered ?? firstProjectId;
   const { data: pipelines } = useServerProjectPipelines(projectId ?? "");
   const specs = Object.values((pipelines?.pipelines ?? {}) as Record<string, { type?: string } | undefined>);
   const onModels = Boolean(projectId) && location.pathname.startsWith(routes.section(projectId ?? "", "models"));
@@ -119,7 +129,7 @@ export function Sidebar() {
   return (
     <aside className="ducta-rail" aria-label="Primary navigation">
       <Link to="/projects" className="ducta-rail-logo" title="Ducta" aria-label="Ducta home">
-        <IconBox size={24} stroke={1.6} color="var(--primary)" />
+        <DuctaMark size={26} />
       </Link>
 
       <nav className="ducta-rail-nav">

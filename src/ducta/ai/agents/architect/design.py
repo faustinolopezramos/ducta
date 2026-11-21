@@ -43,7 +43,7 @@ from ducta.ai.agents.architect.blueprint import (
     parse_blueprint,
     render,
 )
-from ducta.ai.builder import MAX_CHARS, build_context
+from ducta.ai.context import MAX_CHARS, build_context
 from ducta.ai.drafts import Draft
 from ducta.ai.errors import AIConfigError, AIError
 from ducta.ai.loop import (
@@ -289,7 +289,7 @@ def design(
         provider,
         system=ARCHITECT_PROMPT,
         first_message=first,
-        scope=Scope(kind="new", purpose="blueprint"),
+        scope=Scope(draft_kind="blueprint"),
         request=request.strip(),
         max_attempts=max_attempts,
         on_attempt=on_attempt,
@@ -304,12 +304,12 @@ def design(
 def blueprint_setup(
     root: Path, draft: Draft
 ) -> Tuple[Scope, str, Callable[[ParsedAnswer], Assembled], str]:
-    """What :func:`ducta.ai.builder.revise` needs to continue a blueprint's conversation."""
+    """What :func:`ducta.ai.revise.revise` needs to continue a blueprint's conversation."""
     root = Path(root).resolve()
     ctx = build_context(root)
     warnings: List[str] = []
     return (
-        Scope(kind="new", purpose="blueprint"),
+        Scope(draft_kind="blueprint"),
         ARCHITECT_PROMPT,
         blueprint_assembler(root, Existing.of(root, ctx), warnings),
         AGAIN_BLUEPRINT,

@@ -32,8 +32,6 @@ from __future__ import annotations
 
 import ast
 import json
-import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -46,8 +44,8 @@ from ducta.ai.agents.architect.blueprint import (
     module_path,
     render,
 )
-from ducta.ai.builder import build_context
-from ducta.ai.drafts import Attempt, Draft, utc_now
+from ducta.ai.context import build_context
+from ducta.ai.drafts import Attempt, Draft
 from ducta.ai.errors import AIConfigError, AIConflictError
 from ducta.ai.loop import (
     NEW,
@@ -60,6 +58,7 @@ from ducta.ai.loop import (
     validate_files,
 )
 from ducta.ai.providers import LLMProvider
+from ducta.ai.store import new_id, now
 
 BUILD_PROMPT = """\
 You write the Python functions of ONE pipeline that Ducta Architect designed. \
@@ -136,7 +135,7 @@ def module_request(root: Path, bp: Blueprint, pipe: PipelineSpec, rel: str, ctx:
 
 def module_problems(source: str, rel: str, pipe: PipelineSpec) -> List[str]:
     """Why a module the model wrote for *pipe* is not accepted (empty: accepted)."""
-    from ducta.ai.review import ReviewFacts, code_findings
+    from ducta.ai.review_rules import ReviewFacts, code_findings
 
     try:
         tree = ast.parse(source)
@@ -227,11 +226,11 @@ def scaffold(root: Path, text: str) -> Draft:
     if report.ok and bp is not None:
         files, base = render(root, bp, Existing.of(root, build_context(root)))
     return Draft(
-        id=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
+        id=new_id(),
         request=(bp.goal or bp.name) if bp else "blueprint",
         provider="",
         model="",
-        created_at=utc_now(),
+        created_at=now(),
         ok=report.ok,
         files=files,
         base=base,
@@ -294,7 +293,7 @@ def build(
             provider,
             system=BUILD_PROMPT,
             first_message=module_request(root, bp, pipe, rel, ctx),
-            scope=Scope(kind="new", purpose="architect"),
+            scope=Scope(draft_kind="architect"),
             request=f"{bp.name}: module of {name}",
             max_attempts=max_attempts,
             on_attempt=tagged,
@@ -333,11 +332,11 @@ def build(
             }
         )
     return Draft(
-        id=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
+        id=new_id(),
         request=bp.goal or bp.name,
         provider=provider.config.provider,
         model=(failed.model if failed else provider.config.model) or "",
-        created_at=utc_now(),
+        created_at=now(),
         ok=failed is None and not blocking,
         files=files,
         base=base,

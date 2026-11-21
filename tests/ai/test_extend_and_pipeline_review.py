@@ -109,17 +109,15 @@ def test_new_nodes_are_added_and_nothing_else_changes(sales):
     "spoil, expected",
     [
         (
-            lambda p, m: (p.replace("clean_orders:", "clean_orders_v2:"), m),
-            "node clean_orders is missing",
-        ),
-        (
             lambda p, m: (p.replace("[gold.sales.daily_revenue]", "[gold.sales.revenue]"), m),
             "node daily_revenue changed",
         ),
         (lambda p, m: (p.replace("Clean orders", "Clean the orders"), m), "`description` changed"),
         (
+            # A changed function is a second definition of its name: refused (an
+            # answer may leave existing code out — Ducta keeps it — never redefine it).
             lambda p, m: (p, m.replace('F.col("amount") > 0', 'F.col("amount") >= 0')),
-            "clean_orders() changed",
+            "clean_orders already exists",
         ),
     ],
 )

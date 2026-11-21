@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Protocol, Tuple
 
 from ducta.ai.config import ANTHROPIC, AIConfig, config_path
-from ducta.ai.errors import AIEnvironmentError, AIError
+from ducta.ai.errors import AIEnvironmentError, AIError, AIProviderError
 from ducta.ai.secrets import require_key
 
 
@@ -91,6 +91,10 @@ class _TemperatureRejected(Exception):
     """HTTP 400 about ``temperature``: retried once without it."""
 
 
+class _MaxTokensRejected(Exception):
+    """HTTP 400 about ``max_tokens``: newer OpenAI models take ``max_completion_tokens``."""
+
+
 def _detail(response: Any) -> str:
     """An error answer's message, without echoing whatever page a wrong URL returns."""
     try:
@@ -122,6 +126,9 @@ class OpenAICompatibleProvider:
         #: Reasoning models (OpenAI's o-series, GPT-5) take only the default
         #: temperature; learnt from the first 400 that says so.
         self._send_temperature = True
+        #: The name the output limit goes by: ``max_tokens``, or ``max_completion_tokens``
+        #: for the OpenAI models that refuse the old name (learnt from a 400).
+        self._limit_field = "max_tokens"
 
     @contextmanager
     def _http(self) -> Iterator[Any]:
@@ -175,9 +182,9 @@ class OpenAICompatibleProvider:
                 if self.config.is_local
                 else ""
             )
-            raise AIError(f"Cannot reach {where}.{hint}", cause=e) from e
+            raise AIProviderError(f"Cannot reach {where}.{hint}", cause=e) from e
         except httpx.TimeoutException as e:
-            raise AIError(
+            raise AIProviderError(
                 f"{where} did not answer within {self.config.timeout_seconds:.0f}s "
                 f"(raise timeout_seconds in {config_path()} for a slow local model)",
                 cause=e,
@@ -190,36 +197,45 @@ class OpenAICompatibleProvider:
                 if self.config.is_local
                 else " Check the base URL and any proxy, then try again."
             )
-            raise AIError(
+            raise AIProviderError(
                 f"The connection to {where} failed ({type(e).__name__}).{hint}", cause=e
             ) from e
         if response.status_code in (401, 403):
-            raise AIError(f"{where} rejected the API key (HTTP {response.status_code})")
+            raise AIProviderError(f"{where} rejected the API key (HTTP {response.status_code})")
         if response.status_code == 429:
-            raise AIError(
+            raise AIProviderError(
                 f"{where} is limiting requests (HTTP 429): {_detail(response)}. Ducta "
                 f"retried up to {self.max_retries} times; wait a minute, or use a plan or "
                 "model with higher limits"
             )
         if response.status_code == 404 and path.endswith(("completions", "/api/chat")):
-            raise AIError(
+            raise AIProviderError(
                 f"{where} does not serve model '{self.config.model}' (HTTP 404). "
                 "`ducta ai doctor` lists the models it has."
             )
-        sent_temperature = "temperature" in (kwargs.get("json") or {})
+        sent = kwargs.get("json") or {}
+        sent_temperature = "temperature" in sent
         if (
             response.status_code == 400
             and sent_temperature
             and "temperature" in response.text.lower()
         ):
             raise _TemperatureRejected()
+        if (
+            response.status_code == 400
+            and "max_tokens" in sent
+            and "max_tokens" in response.text.lower()
+        ):
+            raise _MaxTokensRejected()
         if response.status_code >= 400:
-            raise AIError(f"{where} answered HTTP {response.status_code}: {_detail(response)}")
+            raise AIProviderError(
+                f"{where} answered HTTP {response.status_code}: {_detail(response)}"
+            )
         try:
             data: Dict[str, Any] = response.json()
             return data
         except ValueError as e:
-            raise AIError(f"{where} did not answer with JSON", cause=e) from e
+            raise AIProviderError(f"{where} did not answer with JSON", cause=e) from e
 
     def complete(self, system: str, messages: List[ChatMessage]) -> Completion:
         model = self.config.require_model()
@@ -230,17 +246,26 @@ class OpenAICompatibleProvider:
         }
         if self._send_temperature:
             body["temperature"] = self.temperature
-        try:
-            data = self._request("POST", "/chat/completions", json=body)
-        except _TemperatureRejected:
-            self._send_temperature = False
-            del body["temperature"]
+        if self.config.max_output_tokens:
+            body[self._limit_field] = self.config.max_output_tokens
+        # Each option a server turns down is dropped (or renamed) once, and remembered.
+        for _ in range(3):
+            try:
+                data = self._request("POST", "/chat/completions", json=body)
+                break
+            except _TemperatureRejected:
+                self._send_temperature = False
+                del body["temperature"]
+            except _MaxTokensRejected:
+                self._limit_field = "max_completion_tokens"
+                body["max_completion_tokens"] = body.pop("max_tokens")
+        else:
             data = self._request("POST", "/chat/completions", json=body)
         try:
             choice = data["choices"][0]
             text = choice["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as e:
-            raise AIError(
+            raise AIProviderError(
                 f"Unexpected answer from {self.config.endpoint}: {str(data)[:300]}"
             ) from e
         usage = data.get("usage") or {}
@@ -275,7 +300,15 @@ class OllamaProvider(OpenAICompatibleProvider):
         body = {
             "model": model,
             "stream": False,
-            "options": {"temperature": self.temperature, "num_ctx": self.config.context_tokens},
+            "options": {
+                "temperature": self.temperature,
+                "num_ctx": self.config.context_tokens,
+                **(
+                    {"num_predict": self.config.max_output_tokens}
+                    if self.config.max_output_tokens
+                    else {}
+                ),
+            },
             "messages": [{"role": "system", "content": system}]
             + [{"role": m.role, "content": m.content} for m in messages],
         }
@@ -283,7 +316,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         try:
             text = data["message"]["content"] or ""
         except (KeyError, TypeError) as e:
-            raise AIError(
+            raise AIProviderError(
                 f"Unexpected answer from {self.config.endpoint}: {str(data)[:300]}"
             ) from e
         prompt = int(data.get("prompt_eval_count") or 0)
@@ -407,25 +440,29 @@ class AnthropicProvider:
         except _Rejected:
             raise
         except anthropic.AuthenticationError as e:
-            raise AIError("Anthropic rejected the API key (`ducta ai login` to replace it)") from e
+            raise AIProviderError(
+                "Anthropic rejected the API key (`ducta ai login` to replace it)"
+            ) from e
         except anthropic.NotFoundError as e:
-            raise AIError(
+            raise AIProviderError(
                 f"Anthropic has no model '{self.config.model}'. `ducta ai doctor` lists them."
             ) from e
         except anthropic.RateLimitError as e:
-            raise AIError("Anthropic rate limit reached; try again in a minute", cause=e) from e
+            raise AIProviderError(
+                "Anthropic rate limit reached; try again in a minute", cause=e
+            ) from e
         except anthropic.APIStatusError as e:
             if getattr(e, "status_code", None) == 400:
                 raise _Rejected(str(getattr(e, "message", e))) from e
-            raise AIError(f"Anthropic answered HTTP {e.status_code}: {e.message}") from e
+            raise AIProviderError(f"Anthropic answered HTTP {e.status_code}: {e.message}") from e
         except anthropic.APITimeoutError as e:  # a kind of APIConnectionError: before it
-            raise AIError(
+            raise AIProviderError(
                 f"{self.config.endpoint} did not answer within "
                 f"{self.config.timeout_seconds:.0f}s (raise timeout_seconds in {config_path()})",
                 cause=e,
             ) from e
         except anthropic.APIConnectionError as e:
-            raise AIError(f"Cannot reach {self.config.endpoint}", cause=e) from e
+            raise AIProviderError(f"Cannot reach {self.config.endpoint}", cause=e) from e
 
     @staticmethod
     def _streamed(stream: Any, **kwargs: Any) -> Any:
@@ -449,7 +486,7 @@ class AnthropicProvider:
             }
         kwargs: Dict[str, Any] = {
             "model": model,
-            "max_tokens": self.max_tokens,
+            "max_tokens": self.config.max_output_tokens or self.max_tokens,
             "system": [{"type": "text", "text": system, "cache_control": cache}],
             "messages": wire,
         }
@@ -477,7 +514,7 @@ class AnthropicProvider:
             elif fallbacks and ("fallback" in why or "beta" in why):
                 self._fallbacks = False
             else:
-                raise AIError(f"Anthropic answered HTTP 400: {e.message}") from e
+                raise AIProviderError(f"Anthropic answered HTTP 400: {e.message}") from e
             return self.complete(system, messages)
 
         if response.stop_reason == "refusal":

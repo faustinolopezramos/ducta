@@ -438,7 +438,7 @@ def _resolve_component_storage(
     if base is None and hasattr(storage, "volume_name"):
         uc = cast(Any, storage)  # the Databricks backend
         base = f"/Volumes/{uc.catalog}/{uc.schema}/{uc.volume_name}"
-    logger.info(
+    logger.debug(
         f"Creating {component_name} with {storage.__class__.__name__} "
         f"at base '{base}' "
         f"(env: {_active_env(context) or 'none'}, {path_label}: {path_value})"
@@ -577,7 +577,7 @@ class MLOpsContext:
         #: node's ``persist_model(promote="production")`` must pass.
         self.promotion_policy = promotion_policy
 
-        logger.info("MLOpsContext initialized")
+        logger.debug("MLOpsContext initialized")
 
     @classmethod
     def from_config(cls, config: MLOpsConfig) -> "MLOpsContext":
@@ -720,7 +720,7 @@ class MLOpsContext:
             storage=storage,
         )
 
-        logger.info(
+        logger.debug(
             f"MLOpsContext created from context "
             f"(mode: {mode}"
             f"{f', env: {active_env}' if active_env else ''}"

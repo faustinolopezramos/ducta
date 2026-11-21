@@ -16,19 +16,15 @@ import pytest
 from ducta.ai import secrets
 from ducta.ai.builder import apply_draft, fix, generate, revise
 from ducta.ai.config import AIConfig, build_config, load_config
-from ducta.ai.context import (
-    build_context,
-    find_secrets,
-    is_secret_name,
-    redact_code,
-    redact_config,
-)
+from ducta.ai.context import build_context
 from ducta.ai.drafts import Draft, load_draft, save_draft, text_sha
 from ducta.ai.errors import AIConfigError, AIConflictError, AIEnvironmentError, AIError
 from ducta.ai.explain import explanation_message
 from ducta.ai.loop import message_budget
 from ducta.ai.providers import AnthropicProvider, ChatMessage
-from ducta.ai.review import ReviewFacts, _render, code_findings
+from ducta.ai.review import _render
+from ducta.ai.review_rules import ReviewFacts, code_findings
+from ducta.redaction import find_secrets, is_secret_name, redact_code, redact_config
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_builder import FakeProvider, _project  # noqa: E402

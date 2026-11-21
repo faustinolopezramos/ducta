@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="256" height="256" role="img" aria-label="Ducta">
-  <defs>
-    <mask id="weave" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
-      <rect width="120" height="120" fill="#fff"/>
-      <circle cx="78" cy="42" r="11" fill="#000"/><circle cx="42" cy="78" r="11" fill="#000"/>
-    </mask>
-  </defs>
-  <rect x="42" y="18" width="36" height="84" rx="18" fill="none" stroke="#6B7A8C" stroke-width="14"/>
-  <rect x="18" y="42" width="84" height="36" rx="18" fill="none" stroke="#6B7A8C" stroke-width="14" mask="url(#weave)"/>
-  <circle cx="60" cy="18" r="8" fill="#0B5F73"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="32" height="32">
+  <!-- The Ducta mark, "Confluencia" (same drawing as docs/img/ducta-logo.svg
+       and the rail logo, DuctaMark.tsx), drawn a little heavier for 16 px.
+       Follows the OS light/dark theme. -->
+  <style>.a{stroke:#00738A;fill:#00738A}.b{stroke:#22C3DD;fill:#22C3DD}
+    @media (prefers-color-scheme:dark){.a{stroke:#22C3DD;fill:#22C3DD}.b{stroke:#8BE3F0;fill:#8BE3F0}}</style>
+  <path class="a" d="M22 30 C52 30 50 60 76 60" fill="none" stroke-width="15" stroke-linecap="round" style="fill:none"/>
+  <path class="b" d="M22 90 C52 90 50 60 76 60" fill="none" stroke-width="15" stroke-linecap="round" style="fill:none"/>
+  <circle class="a" cx="22" cy="30" r="11" stroke="none"/>
+  <circle class="b" cx="22" cy="90" r="11" stroke="none"/>
+  <circle cx="97" cy="60" r="14" fill="#FF8F6B"/>
 </svg>

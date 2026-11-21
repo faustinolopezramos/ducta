@@ -25,7 +25,7 @@
 .diagnose__suggestions { margin: 0; padding-left: 1.2em; font-size: var(--text-sm); display: grid; gap: 2px; }
 .diagnose__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .diagnose__btn { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: var(--text-sm); text-decoration: none; cursor: pointer; }
-.diagnose__btn.is-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.diagnose__btn.is-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
 .diagnose__btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .run-page__logs-box { height: 480px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .run-page__logs-box > * { flex: 1; min-height: 0; }

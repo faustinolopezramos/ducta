@@ -21,11 +21,15 @@ SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ducta.project_store.store import V2ProjectStore
+
+#: The module a pipeline file's ``run:`` names.
+RUN_REFERENCE = re.compile(r"run:\s*[\"']?([\w.]+):")
 
 
 @dataclass
@@ -50,6 +54,34 @@ class NodeCodeEntry:
     exists: bool
     params: List[str] = field(default_factory=list)
     inputs: Dict[str, str] = field(default_factory=dict)
+
+
+def code_folder(root: Path) -> str:
+    """Where the project keeps the code its nodes run: the folder most ``run:`` use."""
+    from collections import Counter
+
+    from ducta.setting.project.reader import PIPELINES_DIR, visible_in
+
+    folders: "Counter[str]" = Counter()
+    pipelines = root / PIPELINES_DIR
+    files = (
+        sorted(f for f in pipelines.rglob("*.y*ml") if visible_in(f, pipelines))
+        if pipelines.is_dir()
+        else []
+    )
+    for f in files:
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for module in RUN_REFERENCE.findall(text):
+            parts = module.split(".")
+            if len(parts) > 1 and all(parts):
+                folders[parts[0]] += 1
+    for folder, _ in folders.most_common():
+        if (root / folder).is_dir():
+            return folder
+    return "src"
 
 
 def module_file(project_root: Path, module: str) -> Path:

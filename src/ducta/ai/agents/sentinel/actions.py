@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, List, Optional, Protocol
 
 from ducta.ai.agents.sentinel.triage import RunEvent, event_from_certificate
+from ducta.ai.store import parse_time
 
 #: The user a re-run is attributed to: in run history, audit, and the hook.
 SENTINEL_USER = "sentinel"
@@ -65,20 +66,12 @@ def _certificate_of_run(
     for _env, cert in certificates(root, env):
         if cert.get("pipeline") != pipeline:
             continue
-        at = _parse_at(cert.get("started_at"))
+        at = parse_time(cert.get("started_at"))
         if at is None or not started <= at <= finished:
             continue
         if found_at is None or at < found_at:
             found, found_at = cert, at
     return found
-
-
-def _parse_at(value: object) -> Optional[datetime]:
-    try:
-        found = datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
-    return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
 
 
 #: How long ``ducta ai sentinel watch`` lets one re-run take before stopping it.

@@ -646,7 +646,7 @@ def _code_folder(root: Path) -> Optional[str]:
 
 
 def code_folder_of(root: Path) -> str:
-    from ducta.ai.builder import code_folder
+    from ducta.project_store.code_index import code_folder
 
     return code_folder(root)
 

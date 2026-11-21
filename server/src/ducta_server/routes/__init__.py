@@ -35,6 +35,7 @@ from ducta_server.routes.execution import ws_router as execution_ws_router
 from ducta_server.routes.git import router as git_router
 from ducta_server.routes.health import router as health_router
 from ducta_server.routes.ingestion import router as ingestion_router
+from ducta_server.routes.intents import router as intents_router
 from ducta_server.routes.mlops import router as mlops_router
 from ducta_server.routes.nodes import router as nodes_router
 from ducta_server.routes.projects import router as projects_router
@@ -86,6 +87,8 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(execution_router, prefix=API_PREFIX)
     app.include_router(execution_ws_router, prefix=API_PREFIX)
     app.include_router(certificates_router, prefix=API_PREFIX)
+    # Intents (ADR-0002): their state, and proving their code without a model.
+    app.include_router(intents_router, prefix=API_PREFIX)
     # Standalone certificate verification: no project/workspace scope and
     # deliberately no `Depends(require_permission(...))` — this is meant to be
     # usable by someone with no account on this instance who was handed a

@@ -137,13 +137,34 @@ class ParallelCoordinator:
         try:
             # The compact view prints its own summary: the reporter skips the banner.
             total_nodes = execution_state.get_completed_count()
-            get_reporter().section("summary", "EXECUTION SUMMARY", f"{total_nodes} nodes")
+            get_reporter().section(
+                "summary",
+                "EXECUTION SUMMARY",
+                f"{total_nodes} node{'' if total_nodes == 1 else 's'}",
+            )
+            get_reporter().run_summary(self._summary_rows(execution_state))
         except Exception:
             pass
 
-        logger.info(
+        logger.debug(
             f"Pipeline execution completed. Processed {execution_state.get_completed_count()} nodes."
         )
+
+    def _summary_rows(
+        self, execution_state: ThreadSafeExecutionState
+    ) -> List[Tuple[str, str, float, List[Tuple[str, Optional[int]]]]]:
+        """``(node, status, seconds, outputs)`` per node, in the order they started."""
+        results = execution_state.get_execution_results_copy()
+        rows = []
+        for name, result in sorted(
+            results.items(), key=lambda item: (item[1] or {}).get("start_time") or float("inf")
+        ):
+            result = result or {}
+            start, end = result.get("start_time"), result.get("end_time")
+            seconds = (end - start) if start and end else 0.0
+            outputs = self._output_rows(result) if result.get("status") == "success" else []
+            rows.append((name, str(result.get("status") or "unknown"), seconds, outputs))
+        return rows
 
     @staticmethod
     def _build_failure_error(execution_state: ThreadSafeExecutionState) -> PipelineExecutionError:

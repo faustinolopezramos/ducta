@@ -59,6 +59,11 @@ PROFILES_STEM = "profiles"
 PIPELINES_DIR = "pipelines"
 
 
+#: Intents (ADR-0002): ``<name>.intent.yaml`` and its ``<name>.lock.json``. Not config:
+#: no scanner of the project reads this folder.
+INTENTS_DIR = "intents"
+
+
 class ProjectConfigError(ConfigurationError):
     """One or more problems in a format-2 project, each located as file:line."""
 

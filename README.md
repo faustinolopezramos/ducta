@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/faustinolopezramos/ducta/main/docs/img/ducta-logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/faustinolopezramos/ducta/main/docs/img/ducta-logo.svg" alt="Ducta logo: two streams merging into one conduit" width="120" height="120">
+</picture>
+
 # DUCTA
 
 ### Build data pipelines you can trust.
@@ -15,7 +20,10 @@ and **auditable** data pipelines across local Spark and Databricks.
 
 ---
 
-## 60-second demo
+## Quick Start
+
+**Requires Python 3.11–3.14 and a JDK 17 or 21** (Spark runs on it). From nothing
+to a verified run in under five minutes:
 
 <!--
   TODO — the demo asset does not exist yet. Record the three commands below as
@@ -30,20 +38,81 @@ and **auditable** data pipelines across local Spark and Databricks.
 </div>
 -->
 
-Install, run, and prove a pipeline — three commands:
-
 ```bash
 pip install "ducta[spark]"
 
-# 1. Scaffold a project (Medallion layout: bronze → silver → gold)
-ducta template --template medallion_basic --project-name my_project && cd my_project
+# A project in the Medallion layout (bronze → silver → gold), with sample data
+ducta init project --name my_project && cd my_project
 
-# 2. Run the pipeline it ships with
+# Run the pipeline it ships with
 ducta start --env dev --pipeline etl
-
-# 3. Prove what just happened
-ducta certify verify --run-id <run-id>
 ```
+
+The project ships **sample data and a working `etl` pipeline** (Extract → Transform →
+Load, CSV → Parquet → CSV), so the run reads real rows, applies quality checks,
+writes output and emits a run certificate before you have written a line of code.
+The log ends like this:
+
+```text
+⚙ EXECUTION SUMMARY  •  3 nodes
+
+  ✓  extract    0.69s  bronze.etl.raw_data  508 rows
+  ✓  transform  1.16s  silver.etl.clean_data  478 rows
+  ✓  load       0.48s  gold.etl.final_output  5 rows
+
+Ducta: [14:07:36] INFO     Run Certificate written:
+data/dev/.ducta/runs/8cae884098df48d1a88a81308ffd5c11/certificate.json
+(run_id=8cae884098df48d1a88a81308ffd5c11, status=success)
+Ducta: [14:07:36] INFO       verify it: ducta certify verify --run-id 8cae884098df48d1a88a81308ffd5c11
+
+✓ EXECUTION COMPLETED  •  Pipeline: etl
+```
+
+Run the `verify it` line to prove what just happened (the first characters of the
+run id are enough):
+
+```bash
+ducta certify verify --run-id 8cae8840     # integrity OK: the certificate matches what ran
+ducta certify list                         # every run recorded here
+ducta check -e dev                         # check the project without running it (no Spark)
+```
+
+> **Budget about 4 minutes, and it is nearly all `pip`.** Ducta itself is small;
+> `pyspark` is a ~300 MB download. Once installed, scaffolding is instant and the
+> sample pipeline runs in seconds. If Java or PySpark are the wrong versions for
+> each other, `ducta check` says so and how to fix it.
+
+<details>
+<summary><b>Do I really need Spark?</b> — and other extras</summary>
+
+**To *execute* a pipeline, yes.** Every file reader and writer is Spark-backed
+(`ducta.gate`), so a run that touches data needs a session.
+
+**To install, scaffold, or inspect one, no.** The session is created lazily on
+first genuine access, so on a bare `pip install ducta` these all work:
+`ducta init project`, `ducta config list-pipelines`, `ducta check`,
+and `ducta certify list/show/verify`. Useful in CI, where you may want to
+validate configuration or check certificates without paying for a JVM.
+
+```bash
+pip install "ducta[mlops]"        # + experiment tracking & model registry
+pip install "ducta[ai]"           # + drafting, fixing and reviewing pipelines with a model
+pip install "ducta[delta]"        # + Delta Lake (time travel, MERGE, streaming upserts)
+pip install "ducta[all]"          # everything above
+```
+
+**The web app is a package of its own.** `pip install ducta-server` adds the web app
+and its REST API (and installs `ducta` with it, at the same version). Install only
+`ducta` to work from the command line, only `ducta-server` to work from the browser,
+or both.
+
+**`databricks` is a separate, mutually exclusive extra.** Use
+`pip install "ducta[databricks]"` *instead of* `[spark]`, never alongside it:
+`databricks-connect` ships its own `pyspark` package and overwrites the real
+one, after which local execution fails. That is why it is not part of `[all]`.
+You do not need to think about this until you actually target Databricks.
+
+</details>
 
 ---
 
@@ -90,71 +159,11 @@ and tamper-evident once you configure a signing key.
 
 ---
 
-## Quick Start
+## Add a pipeline of your own
 
-**Requires Python 3.11–3.14** (and a JDK 17 or 21 to run Spark). From nothing to a verified run in under five minutes.
+Inside the project you just created.
 
-### 1. Install and run
-
-The three commands from the demo above, with what to expect from each:
-
-```bash
-pip install "ducta[spark]"
-
-ducta template --template medallion_basic --project-name my_project && cd my_project
-ducta start --env dev --pipeline etl
-```
-
-That is it. The scaffold ships **sample data and a working `etl` pipeline**
-(Extract → Transform → Load, CSV → Parquet → CSV), so the run reads real rows,
-applies quality checks, writes output, and emits a run certificate — before you
-have written a line of code.
-
-> **Budget about 4 minutes, and it is nearly all `pip`.** Ducta itself is small;
-> `pyspark` is a ~300 MB download that pulls in a JVM runtime. Once installed,
-> scaffolding is instant and the sample pipeline runs in seconds.
-
-Look around before changing anything:
-
-```bash
-ducta config list-pipelines                          # → etl
-ducta certify list                                   # the run you just did
-ducta certify verify --run-id <run-id>               # prove it
-```
-
-<details>
-<summary><b>Do I really need Spark?</b> — and other extras</summary>
-
-**To *execute* a pipeline, yes.** Every file reader and writer is Spark-backed
-(`ducta.gate`), so a run that touches data needs a session.
-
-**To install, scaffold, or inspect one, no.** The session is created lazily on
-first genuine access, so on a bare `pip install ducta` these all work:
-`ducta template`, `ducta config list-pipelines`, `ducta start --validate-only`,
-and `ducta certify list/show/verify`. Useful in CI, where you may want to
-validate configuration or check certificates without paying for a JVM.
-
-```bash
-pip install "ducta[mlops]"        # + experiment tracking & model registry
-pip install "ducta[ai]"           # + drafting, fixing and reviewing pipelines with a model
-pip install "ducta[delta]"        # + Delta Lake (time travel, MERGE, streaming upserts)
-pip install "ducta[all]"          # everything above
-```
-
-**The web app is a package of its own.** `pip install ducta-server` adds the web app
-and its REST API (and installs `ducta` with it, at the same version). Install only
-`ducta` to work from the command line, only `ducta-server` to work from the browser,
-or both.
-
-**`databricks` is a separate, mutually exclusive extra.** Use
-`pip install "ducta[databricks]"` *instead of* `[spark]`, never alongside it:
-`databricks-connect` ships its own `pyspark` package and overwrites the real
-one, after which local execution fails. That is why it is not part of `[all]`.
-You do not need to think about this until you actually target Databricks.
-
-</details>
-
-### 2. Now add a transformation of your own
+### 1. Write the transformation
 
 A normal Python function. Ducta passes the input DataFrame and the run's date
 range; you return the result.
@@ -165,18 +174,30 @@ def clean_sales(sales, start_date, end_date):
     return sales.dropna()
 ```
 
-### 3. Wire it up
+### 2. Declare the data
+
+Every dataset is declared once, in `catalog/`. Put your file at `data/sales.csv`
+(the checks below expect an `id` column and at least 1,000 rows) and add it to
+the sources:
 
 ```yaml
-# catalog.yaml — every dataset, once: where it lives, how it is written
+# catalog/sources.yaml — add at the end
 raw_sales:
   format: csv
-  path: ${paths.input}/sales.csv
+  path: data/sales.csv
   options: {header: true, inferSchema: true}
-core.analytics.sales_clean:
-  format: parquet
-  write: {mode: overwrite}
 ```
+
+```yaml
+# catalog/silver.yaml — add at the end
+silver.sales.clean_sales:
+  description: Sales with no missing values
+  format: parquet
+```
+
+With no `path`, a dotted name is stored by its parts: `data/<env>/silver/sales/clean_sales`.
+
+### 3. Wire it up
 
 ```yaml
 # pipelines/sales_daily.yaml — the pipeline (file name) and its nodes
@@ -184,7 +205,7 @@ nodes:
   clean_sales:
     run: pipelines.sales:clean_sales
     inputs: {sales: raw_sales}
-    outputs: [core.analytics.sales_clean]
+    outputs: [silver.sales.clean_sales]
     quality:
       checks:
         row_count: {min: 1000}                      # expect at least 1,000 rows
@@ -205,170 +226,25 @@ ducta start --env dev --pipeline sales_daily \
 ```
 
 Ducta reads `raw_sales`, runs `clean_sales`, validates the output, writes
-`sales_clean`, and records a run certificate — all from that configuration.
+`silver.sales.clean_sales`, and records a run certificate — all from that
+configuration.
 
-### 5. Write the configuration in YAML, TOML or JSON
+### YAML, TOML or JSON
 
-The format is only syntax: `ducta.*`, `catalog.*` and each file under `pipelines/`
-can be YAML, TOML or JSON, and a project may mix them (`pipelines/etl.yaml` next
-to `pipelines/report.toml`). All three mean the same thing — `ducta config show
---engine` prints identical documents for them.
+The format is only syntax: `ducta.*`, the catalog and each file under `pipelines/`
+can be YAML, TOML or JSON, and a project may mix them. All three mean the same
+thing — `ducta config show --engine` prints identical documents for them.
 
 ```bash
-ducta template --template medallion_basic --project-name orders --format toml
-ducta config convert --to json --out ../orders-json     # rewrite a project in another format
+ducta init project --name orders --format toml           # start in another format
+ducta config convert --to json --out ../orders-json      # rewrite a project in another one
 ```
 
-The template's pipeline, `pipelines/etl`, trimmed to two checks:
+YAML keeps comments, TOML suits flat settings, JSON suits files written by tools;
+`ducta check` reports errors with file and line in all three. Examples in each:
+[File formats](https://github.com/faustinolopezramos/ducta/blob/main/docs/configuration.rst#file-formats).
 
-<details open>
-<summary><b>YAML</b> — <code>pipelines/etl.yaml</code> (comments, the most compact)</summary>
-
-```yaml
-description: "Orders: land, clean, aggregate"
-type: batch
-requires_dates: false
-
-nodes:
-  extract:
-    run: pipelines.etl:extract
-    inputs: {source_data: source_data}
-    outputs: [bronze.etl.raw_data]
-
-  transform:
-    run: pipelines.etl:transform
-    inputs: {raw_data: bronze.etl.raw_data}
-    outputs: [silver.etl.clean_data]
-    quality:
-      null_rate: {columns: [amount], threshold: 0.0}
-      range: {column: amount, min: 0}
-      gate: {max_errors: 0, on_fail: skip_downstream}
-
-  load:
-    run: pipelines.etl:load
-    inputs: {clean_data: silver.etl.clean_data}
-    outputs: [gold.etl.final_output]
-```
-
-</details>
-
-<details>
-<summary><b>TOML</b> — <code>pipelines/etl.toml</code></summary>
-
-```toml
-#:schema ../.ducta/schema/pipeline.json
-description = "Orders: land, clean, aggregate"
-type = "batch"
-requires_dates = false
-
-[nodes.extract]
-run = "pipelines.etl:extract"
-outputs = [
-    "bronze.etl.raw_data",
-]
-
-[nodes.extract.inputs]
-source_data = "source_data"
-
-[nodes.transform]
-run = "pipelines.etl:transform"
-outputs = [
-    "silver.etl.clean_data",
-]
-
-[nodes.transform.inputs]
-raw_data = "bronze.etl.raw_data"
-
-[nodes.transform.quality.null_rate]
-columns = [
-    "amount",
-]
-threshold = 0.0
-
-[nodes.transform.quality.range]
-column = "amount"
-min = 0
-
-[nodes.transform.quality.gate]
-max_errors = 0
-on_fail = "skip_downstream"
-
-[nodes.load]
-run = "pipelines.etl:load"
-outputs = [
-    "gold.etl.final_output",
-]
-
-[nodes.load.inputs]
-clean_data = "silver.etl.clean_data"
-```
-
-</details>
-
-<details>
-<summary><b>JSON</b> — <code>pipelines/etl.json</code> (for files written by tools; no comments)</summary>
-
-```json
-{
-  "$schema": "../.ducta/schema/pipeline.json",
-  "description": "Orders: land, clean, aggregate",
-  "type": "batch",
-  "requires_dates": false,
-  "nodes": {
-    "extract": {
-      "run": "pipelines.etl:extract",
-      "inputs": {
-        "source_data": "source_data"
-      },
-      "outputs": [
-        "bronze.etl.raw_data"
-      ]
-    },
-    "transform": {
-      "run": "pipelines.etl:transform",
-      "inputs": {
-        "raw_data": "bronze.etl.raw_data"
-      },
-      "outputs": [
-        "silver.etl.clean_data"
-      ],
-      "quality": {
-        "null_rate": {
-          "columns": [
-            "amount"
-          ],
-          "threshold": 0.0
-        },
-        "range": {
-          "column": "amount",
-          "min": 0
-        },
-        "gate": {
-          "max_errors": 0,
-          "on_fail": "skip_downstream"
-        }
-      }
-    },
-    "load": {
-      "run": "pipelines.etl:load",
-      "inputs": {
-        "clean_data": "silver.etl.clean_data"
-      },
-      "outputs": [
-        "gold.etl.final_output"
-      ]
-    }
-  }
-}
-```
-
-</details>
-
-Pick YAML for pipelines you read and explain in comments, TOML for flat settings,
-JSON for generated files. `ducta config validate` reports errors with file and line
-in all three. Details: [File formats](https://github.com/faustinolopezramos/ducta/blob/main/docs/configuration.rst).
-
-### 6. Prefer a visual workspace?
+### Prefer a visual workspace?
 
 ```bash
 pip install ducta-server           # the web app (same version as ducta)
@@ -377,7 +253,7 @@ ducta-server --port 8000           # web app & API docs at http://localhost:8000
 
 Browse pipelines, edit configuration, launch runs, and watch logs stream live.
 
-### 7. Working with an AI coding assistant?
+### Working with an AI coding assistant?
 
 ```bash
 ducta skill install        # Claude Code, Codex, Gemini CLI, GitHub Copilot…
@@ -391,13 +267,13 @@ up, validate, run and debug Ducta projects with you. Details:
 
 ## See it in action
 
-**What you declared** — a catalog, a pipeline file and one Python function:
+**What you declared** — a catalog entry, a pipeline file and one Python function:
 
 ```mermaid
 flowchart LR
     A["raw_sales<br/><i>csv</i>"] --> B["clean_sales<br/><i>pipelines.sales:clean_sales</i>"]
     B --> C{"quality gate<br/>row_count · null_rate · duplicates"}
-    C -->|pass| D["sales_clean<br/><i>parquet</i>"]
+    C -->|pass| D["silver.sales.clean_sales<br/><i>parquet</i>"]
     C -->|fail| E["run halted<br/>downstream skipped"]
 ```
 
@@ -423,7 +299,7 @@ flowchart LR
   "nodes": [
     { "name": "clean_sales", "type": "batch", "status": "success",
       "duration_seconds": 41.09, "ended_at": "2026-01-01T09:01:10+00:00",
-      "outputs": ["core.analytics.sales_clean"], "error": null }
+      "outputs": ["silver.sales.clean_sales"], "error": null }
   ],
   "inputs": {                                // which data went in
     "raw_sales": { "filepath": "data/sales.csv", "file_size_bytes": 48213904,
@@ -434,11 +310,11 @@ flowchart LR
                    "fingerprint": "sha256:31de…" }
   },
   "outputs": {                               // which data came out
-    "core.analytics.sales_clean": { "engine": "spark",
-                                    "algorithm": "xxhash64-multiset/v3",
-                                    "mode": "exact", "row_count": 1198677,
-                                    "content_hash": "sha256:7c42…",
-                                    "fingerprint": "sha256:7c42…" }
+    "silver.sales.clean_sales": { "engine": "spark",
+                                  "algorithm": "xxhash64-multiset/v3",
+                                  "mode": "exact", "row_count": 1198677,
+                                  "content_hash": "sha256:7c42…",
+                                  "fingerprint": "sha256:7c42…" }
   },
   "quality": [                               // every verdict, not just failures
     { "node": "clean_sales", "phase": "data_quality", "passed": true,
@@ -470,28 +346,18 @@ ducta certify verify --run-id 9f3c1a70 --reproduce \
   --start-date 2026-01-01 --end-date 2026-01-31       # re-run, compare every output
 ```
 
-**What the two levels actually prove.** `certificate_hash` is a plain SHA-256
-over every other field, computed with no secret. It detects *corruption* — a
-truncated file, a botched merge, a hand-edit someone forgot to cover their
-tracks on — but it is not, on its own, evidence against a motivated editor:
-anyone who changes a field can recompute the hash and `verify` will pass.
-That is why `verify` reports the *level* it reached — `integrity` for a hash
-match alone, `authenticated` only once a signature has been checked against
-the key — and says "untampered" only for the latter.
+**What a certificate proves depends on what you give it:**
 
-Set `DUCTA_CERTIFICATE_KEY` and the certificate is HMAC-signed over that hash.
-*That* is what makes it tamper-evident: forging it requires the key, `key_id`
-records which key signed, and — because the certificate records *that* it was
-signed inside the hashed content — deleting the signature to pass as merely
-unsigned does not add up either, and `verify` rejects it with or without the
-key. **Configure a key for any certificate you intend to rely on as evidence
-later.** `--reproduce` is a third, stronger level: it re-runs the pipeline and
-confirms each output fingerprint still matches what the certificate claims.
+| `verify` reports | What it proves | What it needs |
+|---|---|---|
+| `integrity` | The file was not corrupted or edited by accident since the run wrote it. | Nothing: `certificate_hash` is always there. |
+| `authenticated` | It was produced by whoever holds the key, and nobody changed it since: tamper-evident. | `DUCTA_CERTIFICATE_KEY` set when the run happens. |
+| `--reproduce` | Running the pipeline again today produces the same outputs. | The pipeline and its inputs, still available. |
 
-Certificates written before schema `1.3` carry no such marker, so `verify`
-cannot tell "never signed" from "signature removed" for them: given a key, it
-reports them as *unverifiable* rather than passing them. Verify without a key
-to check their integrity alone.
+The hash alone is no defence against someone who edits the file on purpose: they
+can recompute it. **Configure a key for any certificate you will rely on as
+evidence later.** Details, and the mistakes to avoid:
+[Run Certificates](https://github.com/faustinolopezramos/ducta/blob/main/docs/tutorials/certificates.rst).
 
 **Choose how much evidence a run must leave.** `evidence_level` in
 `global_config` is the project's policy, not Ducta's:
@@ -531,27 +397,14 @@ signable file attesting *which config, which data went in, which data came
 out, and which quality verdicts* — verifiable months later by someone who was
 not there.
 
-By default every dataset is fingerprinted with an **order-independent digest
-over every row**, so a single changed cell anywhere — first row or last —
-produces a different fingerprint, while a re-export that merely reorders rows
-does not. Each fingerprint records the `algorithm` that produced it, so
-comparing certificates written by different Ducta versions reports *not
-comparable* rather than inventing a data change.
-
-**Know what the default digest is for.** `exact` aggregates `xxhash64` row
-hashes, which catches any *accidental* change — a bad merge, a partial reload,
-a drifted upstream — at a cost you can afford on every run. It is not a
-cryptographic commitment: xxhash64 is a fast, non-cryptographic hash, so
-someone who can already write the dataset could in principle construct rows
-that land on the same digest with different content. Where the certificate has
-to survive an adversary rather than an accident — which is the same place you
-want the HMAC signature — set `fingerprint_mode: exact_crypto`, which hashes
-every row with SHA-256 instead. Same order-independence, same distributed
-aggregation, no collecting rows to the driver; you pay a SHA-256 per row.
-
-Set `fingerprint_mode: sample` (the N rows with the lowest row-hash — chosen by
-content, so the same rows every run) or `schema` if a full scan is too
-expensive for a given project — the certificate then says exactly that.
+Each dataset's fingerprint is an **order-independent digest of its rows**: a
+changed cell changes it, a re-export that only reorders rows does not. By default
+(`fingerprint_mode: auto`) the cost follows what the run processed — every row of
+a small dataset or of the run's window, a Delta table by its commit version, a
+sample above 10 GiB — and the certificate records the mode it actually used.
+`exact`, `exact_crypto` (SHA-256 per row, for when the evidence must survive an
+adversary), `sample` and `schema` are the other choices:
+[Fingerprint modes](https://github.com/faustinolopezramos/ducta/blob/main/docs/tutorials/certificates.rst).
 
 ---
 

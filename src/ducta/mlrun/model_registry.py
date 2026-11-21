@@ -262,7 +262,7 @@ class ModelRegistry:
         self.validate_artifacts = validate_artifacts
         # Flag to track if structure has been ensured (lazy initialization)
         self._structure_ensured = False
-        logger.info(f"ModelRegistry initialized at {registry_path}")
+        logger.debug(f"ModelRegistry initialized at {registry_path}")
 
     def _metadata_path(self, model_id: str, version: int) -> str:
         """Path to a version's metadata JSON: <registry_path>/metadata/<model_id>/v<version>.json."""

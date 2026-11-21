@@ -93,12 +93,45 @@ def test_no_two_packages_import_each_other_at_module_level():
     assert cycles == [], f"module-level import cycles between packages: {cycles}"
 
 
+#: The one place the engine may reach into the AI layer, and only lazily: the
+#: intent agent's run guard (ADR-0002). It lives with the agent by the maintainer's
+#: choice (2026-11-20) and loads no model client; every run checks the lock with it.
+ALLOWED_ENGINE_TO_AI = {("core/executors/facade.py", "ducta.ai.intent.guard")}
+
+
+def _engine_imports_of_ai() -> Iterator[Tuple[str, str, bool]]:
+    for path in SRC.rglob("*.py"):
+        parts = path.relative_to(SRC).parts
+        if len(parts) < 2 or parts[0] not in ENGINE:
+            continue
+        for module, top in _imports(path):
+            if module.split(".")[:2] == ["ducta", "ai"]:
+                yield str(path.relative_to(SRC)), module, top
+
+
+def test_the_engine_reaches_the_ai_layer_only_through_the_intent_guard():
+    sites = list(_engine_imports_of_ai())
+    assert {(f, m) for f, m, _ in sites} <= ALLOWED_ENGINE_TO_AI, sites
+    assert not [s for s in sites if s[2]], "only a lazy import (inside a function) is allowed"
+
+
+def test_the_intent_guard_loads_no_model_client():
+    # What `ducta start` imports before every run: no provider, no HTTP client.
+    forbidden = ("ducta.ai.providers", "ducta.ai.loop", "ducta.ai.intent.compile", "httpx")
+    for name in ("__init__.py", "guard.py", "lock.py", "spec.py"):
+        for module, top in _imports(SRC / "ai" / "intent" / name):
+            if top:
+                assert not module.startswith(forbidden), f"{name} imports {module}"
+
+
 def test_the_engine_never_imports_the_cli_the_server_or_the_ai_layer():
+    allowed = {f for f, _ in ALLOWED_ENGINE_TO_AI}
     offending = sorted(
         f"{file} -> ducta.{target}"
         for (package, target), sites in EDGES.items()
         if package in ENGINE and target in INTERFACES
         for file, _ in sites
+        if not (target == "ai" and file in allowed)
     )
     assert offending == [], "the engine reports through ducta.reporting:\n" + "\n".join(offending)
 

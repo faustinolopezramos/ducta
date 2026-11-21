@@ -104,6 +104,12 @@ export const qk = {
       ["ingestion", sourceKey(), project ?? null, "connections", name, "usage"] as const,
   },
 
+  /** Intents (ADR-0002): each project's list, and one intent with its lock. */
+  intents: {
+    list: (projectId: string) => ["intents", sourceKey(), projectId] as const,
+    detail: (projectId: string, name: string) => ["intents", sourceKey(), projectId, name] as const,
+  },
+
   certificates: {
     detail: (projectId: string | null | undefined, runId: string | null | undefined) =>
       ["certificates", sourceKey(), projectId, runId] as const,

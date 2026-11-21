@@ -18,12 +18,12 @@ from ducta.ai.agents.architect.blueprint import PipelineSpec
 from ducta.ai.agents.architect.build import module_problems
 from ducta.ai.builder import fix, generate
 from ducta.ai.config import AIConfig, build_config
-from ducta.ai.context import find_secrets, redact, redact_code
 from ducta.ai.errors import AIConfigError, AIError
 from ducta.ai.explain import _code_around
-from ducta.ai.extend import _module_changes, existing_changes, new_code_problems
+from ducta.ai.extend import _module_changes, existing_changes
 from ducta.ai.providers import ChatMessage, OllamaProvider, OpenAICompatibleProvider
-from ducta.ai.review import ReviewFacts, code_findings
+from ducta.ai.review_rules import ReviewFacts, code_findings, new_code_problems
+from ducta.redaction import find_secrets, redact, redact_code
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_builder import GOOD, FakeProvider, _project  # noqa: E402

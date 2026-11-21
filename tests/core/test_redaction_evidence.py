@@ -7,10 +7,9 @@ file was redacted.
 
 from __future__ import annotations
 
-from ducta.ai.context import redact
 from ducta.core.ledger import ledger_for
 from ducta.core.results import PipelineRunResult
-from ducta.redaction import redact_text
+from ducta.redaction import redact, redact_text
 from tests.core.fakes import FakeContext
 
 LEAK = "password=hunter2 jdbc:postgresql://u:secretpw@db/x failed"

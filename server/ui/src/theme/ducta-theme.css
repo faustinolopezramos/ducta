@@ -1,49 +1,103 @@
 /* ─────────────────────────────────────────────────────────────────────────────
- * DUCTA — "BLUEPRINT" THEME
+ * DUCTA — "BLUEPRINT" THEME: petrol + melon
  *
- *   – Accent: petrol (#0B5F73 light, signal cyan in dark) — spent on the data
- *     flow (edges, ports) and the primary action, nowhere else
- *   – Grounds: cool paper (light) / deep petrol (dark), neutral surfaces
- *   – Semantic: teal success, amber warning, deep red danger — state only
+ * THE single palette of Ducta. The web UI imports it, and the documentation
+ * reads it at build time (docs/conf.py → _read_palette), so a colour changed
+ * here changes both. Keep every colour a plain literal (hex or rgba) in the
+ * two blocks below: the docs parser does not resolve var().
  *
- * CANONICAL BASE — the single source of truth for the Blueprint identity.
- * (Replaces the legacy monochrome variables.css, which has been removed.)
+ * Colour roles — each one means one thing and they must never be confused:
+ *
+ *   role       token(s)                         means
+ *   ─────────  ───────────────────────────────  ────────────────────────────────
+ *   action     --primary, --primary-foreground  petrol: buttons, links, focus,
+ *                                               the edges that carry data
+ *   identity   --brand, --brand-strong,         melon: logo, active navigation,
+ *              --brand-ink                      text selection, doc title rule,
+ *                                               "new" chips. NEVER a state.
+ *   state      --success, --warning,            ok / attention / error only
+ *              --warning-strong, --danger,
+ *              --danger-foreground
+ *   brand      --rail-*                         the deep petrol nav rail
+ *   neutrals   --bg … --text-dim                cool paper (light) / deep
+ *                                               petrol (dark)
+ *
+ * Contrast (WCAG 2.1, measured): every text pair ≥ 4.5:1 in both themes.
+ *   light  primary 5.5:1 on white · brand-strong 5.2:1 · danger 6.4:1
+ *          warning-strong 6.1:1 · melon is a FILL only (2.2:1 on white), its
+ *          text twin is --brand-strong
+ *   dark   primary 7.9:1 on surface · melon 7.4:1 · danger 5.6:1
+ *          warning 10:1 · text on primary/danger fills uses #04161C (8.7:1)
+ *   rail   (deep petrol, both themes) ink 7.0:1 · melon 5.9:1 · cyan mark 6.3:1
+ *
  * tokens.css layers the derived scales/alpha-variants on top of this file.
  * ───────────────────────────────────────────────────────────────────────────── */
 
 :root {
   /* ── Base palette (Light) ─────────────────────────────
      "Blueprint": a cool paper ground rather than a neutral grey one. The
-     surface carries a faint petrol bias (#F4F6F7, not #FAFAFA) so it reads as
+     surface carries a faint petrol bias (#F3F7F8, not #FAFAFA) so it reads as
      drafting stock and sits in the same family as the accent instead of
      fighting it. */
-  --bg: #F4F6F7;
+  --bg: #F3F7F8;
   --surface: #FFFFFF;
   --surface-elevated: #FFFFFF;
-  --border: #DDE4E7;
+  --border: #D9E3E6;
   --border-hover: #C3CFD4;
-  --text: #0F1B20;
-  --text-muted: #4E626A;
-  --text-dim: #5C717A;
+  --text: #0B1D24;
+  /* Darker than --text-dim on purpose: the two were ΔE 6.6 apart (#45606A),
+     so secondary and dim text read as one level. Now ΔE 10.6, 7.8:1. */
+  --text-muted: #3D5660;
+  --text-dim: #56707A;
+  /* Code blocks (docs; also available to the UI). Light enough that every
+     highlight colour clears 4.5:1 on it (#EAEEF0 left green at 4.4:1). */
+  --code-bg: #EEF3F4;
 
   /* ── Primary — Petrol ─────────────────────────────────
-     #0B5F73 reaches 7.1:1 on white (AAA for body text, comfortably AA for UI).
-     Spent in one place: the edges that carry data between nodes. Ducta is a
-     conduit, so the thing doing the carrying is the thing that gets branded. */
-  --primary: #0B5F73;
+     A saturated petrol (#00738A, 5.5:1 on white): vivid enough to read as a
+     brand colour, not a dark grey-teal. Spent on the action: buttons, links,
+     focus and the edges that carry data between nodes. */
+  --primary: #00738A;
   --primary-foreground: #FFFFFF;
-  --primary-light: rgba(11, 95, 115, 0.08);
+  --primary-light: rgba(0, 115, 138, 0.08);
   /* Bare brand accent — used across states.css / glass.css (was undefined at
      :root, so accented focus/active states silently lost their color). */
   --accent: var(--primary);
 
+  /* ── Brand — Melon ────────────────────────────────────
+     Ducta's signature, a vivid melon against the cool petrol. It is visible
+     wherever the brand shows: the mark's dot, the active rail item, the active
+     tab, the page-title rule, "new" chips, text selection. #FF8F6B is 2.2:1 on
+     white, so on light it is a FILL (with --brand-ink for text on it); where
+     melon must be text on light, use --brand-strong (5.2:1). */
+  --brand: #FF8F6B;
+  --brand-strong: #C2410C;
+  --brand-ink: #2B1206;
+
   /* ── Semantic Palette ─────────────────────────────────
-     Deliberately held apart from the accent: petrol is identity, these three
-     are the only colours allowed to mean "state". Each clears AA on --surface.
-     Warning stays a *surface* hue — text on light uses --warning-strong. */
-  --success: #0E7C66;
+     Deliberately held apart from the accent and the brand: these three are
+     the only colours allowed to mean "state". Each clears AA on --surface.
+     Danger is a crimson, not a brick red, so an error can never be read as
+     melon (ΔE 37 to --brand-strong, 41 to --brand).
+     Warning stays a *surface* hue — text on light uses --warning-strong.
+     Success is a true green, not a teal: #0E7C66 was ΔE 29 from --primary,
+     so a "certified" badge read as a link. #1E7B34 is ΔE 56 (5.3:1). */
+  --success: #1E7B34;
   --warning: #B4690E;
-  --danger: #BE3A34;
+  --warning-strong: #8A4F09;
+  --danger: #B42344;
+  --danger-foreground: #FFFFFF;
+
+  /* ── Brand rail ───────────────────────────────────────
+     The primary navigation rail is deep petrol in BOTH themes: the one large
+     surface that carries Ducta's identity, with melon marking where you are
+     (5.9:1 on it) and the mark in signal cyan (6.3:1). */
+  --rail-bg: #0A3440;
+  --rail-ink: #9CC3CC;
+  --rail-border: rgba(255, 255, 255, 0.08);
+  --rail-logo: #22C3DD;
+  /* The mark's second source (DuctaMark): a paler cyan beside --rail-logo. */
+  --rail-logo-2: #8BE3F0;
   --info: var(--primary);
 
   /* ── Shadows ──────────────────────────────────────────
@@ -70,30 +124,45 @@
 
 /* ── Dark mode "Deep Petrol" ─────────────────────────
    Not an inversion: the ground keeps the same blue-green bias as light, and
-   the accent flips from deep petrol to a signal cyan, because #0B5F73 on a
-   dark ground drops to 2.1:1 and disappears. #38BDF8 reaches 8.4:1 on --bg. */
+   the accent flips from petrol to a vivid signal cyan in the petrol family,
+   because #00738A on a dark ground drops to ~3:1 and disappears. #22C3DD
+   reaches 7.9:1 on --surface. */
 [data-theme="dark"] {
-  --bg: #0C1417;
-  --surface: #141F24;
-  --surface-elevated: #1B282E;
-  --border: #26353B;
-  --border-hover: #374950;
-  --text: #E3EDF1;
-  --text-muted: #95A9B1;
-  --text-dim: #768B94;
+  --bg: #081419;
+  --surface: #10202A;
+  --surface-elevated: #172A35;
+  --border: #1F3540;
+  --border-hover: #2E4753;
+  --text: #E6F1F4;
+  --text-muted: #9AB4BD;
+  --text-dim: #7A949E;
+  --code-bg: #0B1A21;
 
-  --primary: #38BDF8;
-  --primary-foreground: #06171F;
-  --primary-light: rgba(56, 189, 248, 0.1);
+  --primary: #22C3DD;
+  --primary-foreground: #04161C;
+  --primary-light: rgba(34, 195, 221, 0.1);
   --accent: var(--primary);
 
-  --success: #34D399;
-  --warning: #FBBF24;
-  --danger: #F87171;
+  /* Melon is bright enough on the deep ground to be text as well (8.4:1). */
+  --brand: #FF8F6B;
+  --brand-strong: #FF8F6B;
+  --brand-ink: #2B1206;
 
-  /* Warning text on light surfaces resolves to the strong dark-amber token
-     (#8F5E1E, 5.1:1 on light); on dark it can stay the vivid --warning. */
-  --warning-strong: var(--warning);
+  /* Green, not mint: #34D399 sat ΔE 48 from the cyan primary; now ΔE 66. */
+  --success: #4ADE80;
+  --warning: #FBBF24;
+  /* On dark the vivid warning already reads as text (10:1). Declared here, and
+     only here, so tokens.css can never override it again: it used to, and
+     dark mode showed the light-mode brown at 2.6:1. */
+  --warning-strong: #FBBF24;
+  --danger: #F2668B;
+  --danger-foreground: #04161C;
+
+  --rail-bg: #06232C;
+  --rail-ink: #8FB6C0;
+  --rail-border: rgba(255, 255, 255, 0.06);
+  --rail-logo: #22C3DD;
+  --rail-logo-2: #8BE3F0;
 
   --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.3);
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
@@ -145,8 +214,8 @@ body {
 
 /* ── Selection ──────────────────────────────────────── */
 ::selection {
-  background: var(--primary-light);
-  color: var(--primary);
+  background: color-mix(in srgb, var(--brand) 45%, transparent);
+  color: inherit;
 }
 
 /* ── Code blocks ────────────────────────────────────── */

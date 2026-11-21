@@ -360,7 +360,7 @@
   align-items: center;
   gap: 6px;
   font-weight: 600;
-  color: var(--warning-strong, #8A4F09);
+  color: var(--warning-strong);
   white-space: nowrap;
 }
 

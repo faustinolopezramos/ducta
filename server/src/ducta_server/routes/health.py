@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 
 from fastapi import (
@@ -62,7 +63,15 @@ async def readiness_check() -> HealthResponse:
 #: pure reconnaissance to anyone else: the exact interpreter and OS build narrow
 #: down which CVEs apply, and `git_path` discloses an absolute filesystem path
 #: (which commonly carries the account name and reveals the install layout).
-_LOOPBACK_ONLY_PLATFORM_FIELDS = ("os_version", "python", "git_path", "git_version")
+_LOOPBACK_ONLY_PLATFORM_FIELDS = (
+    "os_version",
+    "python",
+    "git_path",
+    "git_version",
+    "java",
+    "pyspark",
+    "stack_problems",
+)
 
 
 def _is_loopback_client(request: Request) -> bool:
@@ -89,7 +98,8 @@ async def platform_info(request: Request) -> PlatformInfoResponse:
     person running the server, so the detailed fields are served to loopback
     callers only; a remote anonymous caller gets the coarse fields.
     """
-    info = get_platform_info()
+    # Finding Java runs a subprocess (once per process): keep it off the event loop.
+    info = await asyncio.to_thread(get_platform_info)
     if not _is_loopback_client(request):
         for field in _LOOPBACK_ONLY_PLATFORM_FIELDS:
             info.pop(field, None)

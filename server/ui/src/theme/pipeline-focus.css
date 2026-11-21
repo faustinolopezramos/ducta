@@ -570,8 +570,8 @@ a.pipeline-chain-pill:hover {
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  background: var(--bg-surface, var(--surface, #ffffff));
-  border: 1px solid var(--primary, #0B5F73);
+  background: var(--bg-surface);
+  border: 1px solid var(--primary);
   border-radius: var(--radius-md, 6px);
   margin-bottom: 6px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);

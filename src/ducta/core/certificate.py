@@ -48,7 +48,10 @@ from ducta.redaction import redact_text
 # registered), each only when set.
 # 1.11: ``started_by`` — who started the run: ``{"via": "server", "user_id": ...}`` (the
 # API server's user; no id when auth is off) or ``{"via": "cli", "user": <OS user>}``.
-SCHEMA_VERSION = "1.11"
+# 1.12: ``compiled_from`` — for a pipeline compiled from an intent (ADR-0002): the
+# intent and lock hashes, the model, who edited the code last, what was verified
+# before it was applied, and whether the code that ran matches the lock. Only when set.
+SCHEMA_VERSION = "1.12"
 _HASH_PREFIX = "sha256:"
 _SIG_PREFIX = "hmac-sha256:"
 _SIGNING_KEY_ENV = "DUCTA_CERTIFICATE_KEY"
@@ -205,6 +208,7 @@ class RunCertificate:
     reproduction_of: Optional[str] = None
     triggered_by: Optional[Dict[str, Any]] = None
     started_by: Optional[Dict[str, Any]] = None
+    compiled_from: Optional[Dict[str, Any]] = None
     evidence_complete: bool = True
     evidence_gaps: List[str] = field(default_factory=list)
     signed: bool = False
@@ -250,6 +254,8 @@ class RunCertificate:
             data["triggered_by"] = self.triggered_by
         if self.started_by:
             data["started_by"] = self.started_by
+        if self.compiled_from:
+            data["compiled_from"] = self.compiled_from
         return data
 
     def compute_hash(self) -> str:
@@ -301,6 +307,12 @@ def _reproduction_of(context: Any) -> Optional[str]:
     """The run id a ``--reproduce`` run re-runs (set by ``core.scratch``), else None."""
     value = getattr(context, "reproduction_of", None)
     return value if isinstance(value, str) and value else None
+
+
+def _compiled_from(context: Any) -> Optional[Dict[str, Any]]:
+    """The intent a pipeline was compiled from (set by ``ducta.ai.intent.guard``), else None."""
+    value = getattr(context, "compiled_from", None)
+    return dict(value) if isinstance(value, dict) and value else None
 
 
 def _triggered_by(context: Any) -> Optional[Dict[str, Any]]:
@@ -376,6 +388,7 @@ def build_certificate(
         reproduction_of=_reproduction_of(context),
         triggered_by=_triggered_by(context),
         started_by=_started_by(context),
+        compiled_from=_compiled_from(context),
         evidence_complete=ledger.evidence_complete,
         evidence_gaps=ledger.record_failures,
         evidence_level=_evidence_level(context),

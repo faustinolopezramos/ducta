@@ -94,12 +94,12 @@ export function defineDuctaTheme(dark: boolean): string {
     inherit: true,
     rules: [],
     colors: {
-      "editor.background": cssVar("--surface", dark ? "#141F24" : "#FFFFFF"),
-      "editor.foreground": cssVar("--text", dark ? "#E6EDF0" : "#1A2328"),
-      "editorLineNumber.foreground": cssVar("--text-dim", dark ? "#5B6B73" : "#9AA5AB"),
-      "editorCursor.foreground": cssVar("--primary", dark ? "#38BDF8" : "#0B5F73"),
-      "editor.selectionBackground": dark ? "#38BDF833" : "#0B5F7326",
-      "editorCodeLens.foreground": cssVar("--text-muted", dark ? "#8A9AA2" : "#5E6B72"),
+      "editor.background": cssVar("--surface", dark ? "#10202A" : "#FFFFFF"),
+      "editor.foreground": cssVar("--text", dark ? "#E6F1F4" : "#0B1D24"),
+      "editorLineNumber.foreground": cssVar("--text-dim", dark ? "#7A949E" : "#56707A"),
+      "editorCursor.foreground": cssVar("--primary", dark ? "#22C3DD" : "#00738A"),
+      "editor.selectionBackground": `${cssVar("--brand", "#FF8F6B")}${dark ? "40" : "59"}`,
+      "editorCodeLens.foreground": cssVar("--text-muted", dark ? "#9AB4BD" : "#3D5660"),
     },
   });
   return name;

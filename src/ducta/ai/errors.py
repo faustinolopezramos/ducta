@@ -34,6 +34,15 @@ class AIError(DuctaError):
     http_status = 502
 
 
+class AIProviderError(AIError):
+    """The model did not answer: unreachable, timed out, rate-limited, rejected the key,
+    or answered with an HTTP error or something unreadable.
+
+    Not a judgement of the model's work — an evaluation counts it apart from a
+    failed case.
+    """
+
+
 class AIConfigError(AIError):
     """The request or the configuration is wrong: no provider, no key, nothing to do."""
 

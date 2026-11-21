@@ -4,8 +4,8 @@ description: Install, configure, run and troubleshoot Ducta, the configuration-a
 license: Apache-2.0
 compatibility: Requires the ducta CLI (pip install ducta; Python 3.11-3.14). Works with any agent that can read files and run shell commands.
 metadata:
-  ducta-version: "0.3"
-  skill-version: "1.2.0"
+  ducta-version: "0.4"
+  skill-version: "1.3.0"
   homepage: https://github.com/faustinolopezramos/ducta
 ---
 
@@ -89,6 +89,7 @@ edit over long explanations.
 | Structured Streaming pipelines | [streaming](references/streaming.md) |
 | the web UI, the API server, auth and permissions | [server-and-ui](references/server-and-ui.md) |
 | run on Databricks / Unity Catalog | [databricks](references/databricks.md) |
+| say what a dataset must be and compile it (`ducta intent`, `ducta compile`) | [intents](references/intents.md) |
 | draft, fix, extend (add nodes) or review pipelines with `ducta ai` | [ai-builder](references/ai-builder.md) |
 | design several pipelines, or handle failed/late runs (Architect, Sentinel) | [agents](references/agents.md) |
 | conventions, testing, production readiness | [best-practices](references/best-practices.md) |
@@ -196,6 +197,11 @@ a parameter that does not match its `inputs` key…) appear per pipeline instead
   and Spark settings left unset that change results (ANSI mode on Spark 4, the session
   time zone), each sentence with its fix. Not counted in `ok`; tell the user before they
   run, and let them choose the value — do not set it for them.
+- `governance`: problems with `source: "governance"` — missing `metadata.owner`, shared
+  datasets with no contract, a `metadata.pii` column the dataset does not state
+  (`governance.pii_unknown_column`, a typo that masks nothing), a dataset built from
+  personal data with no `pii` of its own. Not counted in `ok`; ask the user who owns
+  what and which columns are personal — never guess an owner.
 - `fix.replace: [old, new]`: replace `old` with `new` at `file`:`line`; still read the
   line first.
 - `severity: warning` never fails a run; mention it, do not block on it.

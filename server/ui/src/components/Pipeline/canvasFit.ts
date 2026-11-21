@@ -14,3 +14,20 @@ export const FIT_MAX_ZOOM = 1;
  * (nodes only) — without this room the top band's label landed under the toolbar.
  */
 export const FIT_BAND_LABEL_PX = 40;
+
+/**
+ * Below this a pipeline's cards cannot be read (a 3-node pipeline was framed at
+ * 60%): the pipeline canvas never fits smaller and shows a tall graph from its
+ * top, to scroll, instead.
+ */
+export const PIPELINE_FIT_MIN_ZOOM = 0.85;
+
+/** The viewport that shows `bounds` at `zoom` from its top, centred across a canvas `width` wide. */
+export function topAnchoredViewport(
+  bounds: { x: number; y: number; width: number },
+  width: number,
+  zoom: number,
+  topPx: number = FIT_TOP_PX,
+): { x: number; y: number; zoom: number } {
+  return { zoom, x: (width - bounds.width * zoom) / 2 - bounds.x * zoom, y: topPx - bounds.y * zoom };
+}

@@ -32,17 +32,16 @@ from __future__ import annotations
 
 import hashlib
 import re
-import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from ducta.ai.config import AIConfig, config_path
 from ducta.ai.context import MAX_CHARS
-from ducta.ai.drafts import Attempt, Draft, add_usage, utc_now
+from ducta.ai.drafts import Attempt, Draft, add_usage
 from ducta.ai.errors import AICancelledError, AIConfigError, AIEnvironmentError, AIError
 from ducta.ai.providers import ChatMessage, Completion, LLMProvider
+from ducta.ai.store import new_id, now
 
 # ── the model's answer ──────────────────────────────────────────────────────
 
@@ -97,19 +96,25 @@ def parse_answer(text: str) -> ParsedAnswer:
 # ── what a draft may touch ──────────────────────────────────────────────────
 
 
+#: A draft adds one new pipeline, new modules and new datasets; nothing existing changes.
+ADD = "add"
+#: A draft may also rewrite the files in ``editable`` whole (a fix, an extension).
+REWRITE = "rewrite"
+#: A draft writes only the files in ``editable`` (a proposal, an intent's code).
+LISTED = "listed"
+
+
 @dataclass(frozen=True)
 class Scope:
-    """What a draft may touch."""
+    """What a draft may touch, and which kind of draft it makes."""
 
-    #: ``new``: one new pipeline, new modules, new datasets. ``fix``: also a
-    #: rewrite of the files in ``editable``.
-    kind: str = "new"
+    #: :data:`ADD`, :data:`REWRITE` or :data:`LISTED`.
+    access: str = ADD
     editable: FrozenSet[str] = frozenset()
-    #: The pipeline being fixed.
+    #: The draft's kind (:mod:`ducta.ai.kinds`): ``new``, ``fix``, ``extend``, ``quality``…
+    draft_kind: str = "new"
+    #: The pipeline it is about, and the node or intent, if one.
     pipeline: Optional[str] = None
-    #: What the draft is for, when not ``kind`` (``quality``, ``docs``: see
-    #: :mod:`ducta.ai.proposals`), and the node it is about, if one.
-    purpose: str = ""
     target: Optional[str] = None
 
 
@@ -154,7 +159,7 @@ def concerns(p: Dict[str, Any], scope: Scope) -> bool:
     Not for an extension: it adds to the pipeline as it is, problems included —
     only the errors it adds are its own.
     """
-    if scope.kind != "fix" or scope.purpose == "extend":
+    if scope.draft_kind != "fix":
         return False
     return p.get("pipeline") == scope.pipeline or p.get("file") in scope.editable
 
@@ -189,8 +194,9 @@ def message_budget(config: AIConfig, system: str) -> Optional[int]:
     """
     if config.provider != "ollama":
         return None
+    answer = config.max_output_tokens or ANSWER_TOKENS
     free: int = (
-        config.context_tokens - len(system) // CHARS_PER_TOKEN - 2 * ANSWER_TOKENS - FEEDBACK_TOKENS
+        config.context_tokens - len(system) // CHARS_PER_TOKEN - 2 * answer - FEEDBACK_TOKENS
     )
     return max(0, free) * CHARS_PER_TOKEN
 
@@ -370,11 +376,11 @@ def run_loop(
 
     rejected = [{"severity": "error", "message": r, "source": "ai"} for r in assembled.rejected]
     return Draft(
-        id=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
+        id=new_id(),
         request=request,
         provider=provider.config.provider,
         model=(completion.model if completion else provider.config.model) or "",
-        created_at=utc_now(),
+        created_at=now(),
         ok=bool(assembled.files) and not assembled.rejected and not blocking,
         files=assembled.files,
         base={rel: assembled.base.get(rel) for rel in assembled.files},
@@ -383,7 +389,7 @@ def run_loop(
         new_datasets=assembled.new_datasets,
         attempts=history,
         raw_answer=completion.text if completion else "",
-        kind=scope.purpose or scope.kind,
+        kind=scope.draft_kind,
         pipeline=scope.pipeline,
         target=scope.target,
         blocking=blocking + rejected,

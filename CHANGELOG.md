@@ -11,6 +11,161 @@ headline of everything else; `git log` has the detail.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-21
+
+Intent-compiled pipelines (ADR-0002): `ducta ai new` drafts an intent, `ducta compile` writes
+its code once and Ducta proves it without a model. A new palette and logo, quieter logs,
+and the AI module reorganised. Includes everything in 0.3.1.
+
+### Changed
+
+- **`ducta ai new` drafts an intent, not a pipeline** (ADR-0002, option A of the AI maturity
+  review). The model writes `intents/<name>.intent.yaml` — what the dataset must be, with
+  examples — and no code; Ducta checks it without a model (shape, catalog, free name, and
+  that the examples use the inputs' real columns, read from the files: names and types,
+  never rows). A new output gets a catalog entry with its description; its format comes
+  from `defaults.catalog`, else Parquet. The examples were proposed by the model: check
+  them, then `ducta compile <name>`. `--write` writes the intent only. The web's Build
+  with AI offers *New intent* (or Architect), shows the intent and its examples to check,
+  and opens it in Intents once written. Drafts made by the old `ai new` still apply and
+  revise; the eval's `new-*` and `revise-draft` cases now measure intents.
+- **One palette for the web UI and the docs: petrol + melon.** `server/ui/src/theme/ducta-theme.css`
+  is the single source; the docs read it at build time (`docs/_palette.py`) instead of keeping a copy.
+  A saturated petrol (`#00738A`, signal cyan `#22C3DD` in dark mode) is the action colour; a vivid
+  melon (`#FF8F6B`) is Ducta's signature: the mark, the active navigation item, the active tab, the
+  page-title rule, "new" chips and text selection. The navigation rail is deep petrol in both themes.
+  Danger is a crimson so an error never reads as melon. The logos and favicons share one mark, and
+  docs code blocks use a Pygments style in the same palette.
+- **New Ducta logo, "Confluencia".** Two sources (petrol and cyan) merge into one conduit and leave
+  as the melon dot, the certified output. It replaces the interlocked conduits, which blurred at
+  16px. Same drawing in the web UI rail, both favicons, the docs logos and the one-ink version.
+- Success is a true green (`#1E7B34`, `#4ADE80` in dark mode) instead of a teal that read like the
+  petrol links and buttons; secondary text is darker so it no longer looks like dim text.
+- **Pipeline canvas colours with one meaning each.** The dependency lens is orchid (upstream) and
+  indigo (downstream): it used to borrow the warning amber and a blue close to the petrol selection.
+  The silver medallion layer is a blue-grey metal instead of the text grey.
+- Docs: the sidebar logo is 64px instead of the full sidebar width; the logo PNGs in `docs/img` are
+  regenerated with the new mark, and the unused `logo.ico` / `logo-old.ico` are removed.
+- **`ducta start` log:** the "EXECUTION SUMMARY" banner now lists every node in the order it ran,
+  with its status, time and the rows it wrote (it printed nothing under it). After "Run Certificate
+  written" a line gives the command to verify it (`ducta certify verify --run-id …`).
+- Every command, not only `ducta stream run`, hides the Spark warnings a local run always prints
+  (loopback hostname, native Hadoop, the per-node scheduler pools Ducta itself creates). `-v` or
+  `DUCTA_SPARK_QUIET=0` shows them again. Engine plumbing lines (MLOps backends initialised, resource
+  cleanup, quality-output aggregation) are debug-level; `logs/ducta.log` keeps them.
+- `ducta ui` prints readable text log lines on a terminal. `LOG_FORMAT` defaults to `auto`: text on a
+  TTY, JSON when the output is piped or collected (containers); `json` and `text` still force one.
+- README: the logo heads it; the demo and the first Quick Start step are one block, followed by
+  the real end of a run's log, so the run id to verify is the one the run prints. The TOML/JSON
+  copies of the pipeline and the long notes on proof levels and fingerprints moved to the docs
+  (709 → 560 lines); it no longer says the default fingerprint is `exact` (it is `auto`).
+- `ducta init project` is the one documented way to start: README, `index`, `getting_started` and
+  `cli_usage` used `ducta template` (a different layout) in some places and `init project` in others.
+  `ducta template` stays, for its named starters.
+- Web UI: the environment chip shows the full name, with "not configured" as a separate badge
+  (it was cut to "staging · nc"). The pipeline canvas never frames below 85%: a graph that does not
+  fit is shown from its top, to scroll (3 nodes were framed at 60%); Fit does the same. The project
+  map's "No cross-pipeline dependencies" note no longer runs under the zoom bar.
+- **`ducta.ai` reorganised, one job per module (no behaviour change).** Applying and revising a
+  draft moved out of `builder` into `ducta.ai.apply` and `ducta.ai.revise` (`builder` still
+  re-exports `apply_draft` and `revise`). Credential detection (`find_secrets`, `redact_code`,
+  `redact_config`, `is_secret_name`) moved from `ducta.ai.context` to `ducta.redaction`, with the
+  engine's masking. One record store, `ducta.ai.store`, replaces `ducta.ai.fsutil`,
+  `ducta.ai.agents.store` and five copies of "write a JSON file atomically". `Scope.kind` /
+  `Scope.purpose` are now `Scope.access` (`add`, `rewrite`, `listed`) / `Scope.draft_kind`. Review
+  types (`Finding`, `ReviewFacts`, `code_findings`) and `new_code_problems` are imported from
+  `ducta.ai.review_rules`. The subagent definitions moved to `ducta/skills/agents/`. Intents
+  kind this Ducta does not know is refused when applied or revised, instead of being treated as a
+  new pipeline.
+- The setup wizard shows Java and PySpark, and the known problems of the pair with their fix
+  (Java 21 + PySpark 3.5 cannot run Arrow); `/health/platform` reports `java`, `pyspark` and
+  `stack_problems` to callers on this machine.
+
+### Added
+
+- **Six more intent cases in `ducta ai eval`** (18 cases, 8 of them intents): a run window
+  (`requires_dates`), two inputs joined with a default, the latest row per key, a share of
+  the total, a default for missing values, a boundary with an empty result. Each one was
+  proved solvable with a hand-written function before it was added.
+- `ducta intent new` says at once when `--from`/`--produces` name datasets the catalog
+  does not have (compile refused them later, with no earlier hint).
+- `docs/adr/0002-intent-compiled-pipelines.md` written again (the original was lost before
+  it was committed).
+- **Intent-compiled pipelines (ADR-0002).** An intent (`intents/<name>.intent.yaml`) says
+  what one dataset must be: inputs, typed columns, grain, rules in the syntax of Ducta's
+  checks, and examples of rows in and the exact rows out. `ducta compile <name>` asks the
+  configured model for the one function it needs; Ducta writes the pipeline YAML and its
+  checks itself and proves every attempt without a model, in a child process over a
+  copy of the project: the examples (order-insensitive, per-column `tolerance`), the
+  output types, and the rules on a sample of the real inputs (`--sample-rows`). A failed
+  example goes back to the model with its rows; a rule that fails on real data goes back
+  by name only. Applying the draft writes `intents/<name>.lock.json` (intent hash, model,
+  prompt version, attempts, file hashes, what was proved). `ducta compile --stub` writes
+  the files with an empty function and `ducta compile --verify` proves hand-written or
+  edited code with no model (`edited_by: human`). `ducta intent new|status` creates an
+  intent and shows each one's state (in sync, intent changed, code edited, source
+  changed; `--deep` reads the inputs' real schemas). `ducta start` checks the lock before
+  the first node: stale code does not run in a protected environment (exit 2) and warns
+  elsewhere. Certificates gain `compiled_from` (schema `1.12`, only for compiled
+  pipelines). Server: `GET /api/projects/{id}/intents[/{name}]`,
+  `POST …/intents/{name}/verify`, the AI job `kind: intent_compile`, and an **Intents**
+  page in the web app. Two `intent` cases join `ducta ai eval`.
+- **Intents: dated intents, helper code, ownership.** A `requires_dates` intent is proved on
+  a run window (`ducta compile --start-date/--end-date`, by default the span of its
+  examples, each of which must now give both dates); it used to be called with no dates
+  and could never be proved. The proof's copy of the project links every folder it does
+  not write into, so code importing from `lib/` is found and data folders are no longer
+  copied on each attempt. An intent's pipeline file and module belong to it: `ai fix`,
+  `ai extend`, quality proposals and Sentinel point at `ducta compile` instead, docs
+  proposals leave them out. The server proves at most 2 intents at a time (429 beyond).
+- **`max_output_tokens` in `~/.ducta/ai.toml`** (and `PUT /api/ai/settings`): the most one
+  answer may take — `max_tokens` for OpenAI-compatible servers (renamed `max_completion_tokens`
+  when a server asks for it), `num_predict` for Ollama, over Anthropic's 64000. Unset, the
+  server's own default applies: Groq stopped `gpt-oss-20b` at 4096 tokens, which cut every
+  pipeline review off. `ducta ai doctor` shows it, and a cut-off answer says to raise it.
+
+### Fixed
+
+- **A compiled intent's changed rule was locked but never ran.** `ducta compile --verify` (and
+  the server's `POST .../intents/{name}/verify`) proved the code against the intent's new
+  rules and wrote the lock as *in sync*, while `pipelines/<name>.yaml` kept the old checks.
+  Both now write that file again from the intent first (Ducta owns it; the code is kept).
+- **A protected chain wrote its upstream pipelines, then stopped at a stale intent.** The
+  stale-lock refusal now comes before the chain's first step (exit 2, nothing written);
+  each step is still checked when it runs.
+- **`ducta ai extend` refused sound answers** (it failed on every model measured): a node
+  written without its `nodes:` wrapper is taken as a node, and importing a name again from
+  where the module already imports it (`from typing import Any, Dict` over `Any`) is no
+  longer a change to existing code.
+- **`ducta ai eval --compare` totalled different cases**: two reports of different cases
+  read "pass rate −50%". Totals now cover only the cases both ran (`common_cases`). A
+  failed case's misses name the file they are in.
+- **AI evaluation scored the wrong thing** (measured on Groq `gpt-oss-20b` and Ollama
+  `qwen2.5-coder:7b`): a run the model never answered (429, timeout, unreachable — now
+  `AIProviderError`) counted as a failed case; it is now *no answer*, left out of the pass rate
+  (`summary.measured`, `summary.errors`, `inconclusive` in comparisons), and a provider's account
+  id is not kept in the report. Architect asking questions first failed `architect-plan`; the
+  case now answers them once. `revise-draft` looked for the new column only in the YAML, where it
+  never is.
+- **`ducta ai extend` failed with every model tried**: the model had to repeat the pipeline file
+  and its modules character for character, and any slip was rejected. It now answers with only
+  the new nodes, imports and functions, and Ducta puts them into the files (a whole-file answer
+  is still taken); an existing node or function still cannot change.
+- **A pipeline or node review lost all the model's findings over one malformed one**: a small
+  model pastes numbered code lines under `code:`, or writes `if x:  # comment` unquoted, and the
+  whole block failed to parse. The block is now mended and read finding by finding, and the
+  review block wins over a quoted node or JSON block before it.
+- README "add a pipeline of your own" failed on the project its first step creates: it added a
+  `catalog.yaml` next to `catalog/` (rejected) and read a `data/sales.csv` nobody told you to add.
+  It now uses `catalog/` and says where the file goes; run end to end.
+- Setup wizard: a warning row printed "[object Object]" before its value.
+- Web UI: a first visit started in the latest run's environment even if the project does not
+  declare it ("Run staging" as the main button of a project with no staging); and outside a project
+  the environment fell back to base, so it changed when the user changed page.
+- Dark mode: warning text showed the light-mode brown (2.6:1), white text on the cyan accent (2.1:1)
+  and on the danger fill; ANSI log colours were unreadable in light mode; several colour tokens were
+  used but never defined. `tests/test_docs_palette.py` and `npm run ui:quality` now guard the contrast.
+
 ## [0.3.1] - 2026-11-21
 
 Security fixes for the API server (most of them affect 0.3.0 servers others can reach),
@@ -312,7 +467,8 @@ First public release: batch, streaming, ML and hybrid pipelines from declarative
 configuration, with data quality, MLOps, run certificates, a CLI, a REST + WebSocket server
 and a web workspace.
 
-[Unreleased]: https://github.com/faustinolopezramos/ducta/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/faustinolopezramos/ducta/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/faustinolopezramos/ducta/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/faustinolopezramos/ducta/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/faustinolopezramos/ducta/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/faustinolopezramos/ducta/compare/v0.1.1...v0.2.0

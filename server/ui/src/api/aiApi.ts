@@ -191,7 +191,8 @@ export type AIJobRequest =
   | { kind: "architect_build"; draft_id: string }
   | { kind: "sentinel_propose"; incident_id: string }
   | { kind: "extend"; pipeline: string; request: string }
-  | { kind: "review_pipeline"; pipeline: string; env?: string; note?: string };
+  | { kind: "review_pipeline"; pipeline: string; env?: string; note?: string }
+  | { kind: "intent_compile"; intent: string; env?: string; note?: string };
 
 export interface AIProblem {
   severity: "error" | "warning" | "info";
@@ -207,9 +208,10 @@ export interface AIDraftSummary {
   id: string;
   /**
    * quality: a node's checks; docs: missing descriptions; blueprint: Ducta Architect's
-   * design (built, never applied); architect: the pipelines built from a blueprint.
+   * design (built, never applied); architect: the pipelines built from a blueprint;
+   * intent: an intent's compiled code; intent_spec: an intent drafted by `ai new` (no code).
    */
-  kind: "new" | "fix" | "extend" | "quality" | "docs" | "blueprint" | "architect";
+  kind: "new" | "fix" | "extend" | "quality" | "docs" | "blueprint" | "architect" | "intent" | "intent_spec";
   request: string;
   pipeline: string | null;
   /** quality: the node. */
@@ -419,7 +421,7 @@ export interface AIEvalComparison {
     /** "2/3": passes of runs; null when the case did not run in that report. */
     a: string | null;
     b: string | null;
-    change: "gained" | "lost" | "same" | "added" | "removed";
+    change: "gained" | "lost" | "same" | "added" | "removed" | "inconclusive";
     prompt_changed: boolean;
   }[];
   pass_rate: number;

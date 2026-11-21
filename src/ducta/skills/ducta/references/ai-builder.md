@@ -40,7 +40,8 @@ suggest removing it to get a draft.
 ## Draft, review, apply
 
 ```bash
-ducta ai new "silver pipeline that deduplicates orders and computes daily revenue"
+ducta ai new "paid amount per store; cancelled orders do not count"   # drafts an INTENT, no code
+ducta compile store_totals -e dev                     # after applying it and checking its examples
 ducta ai fix silver.clean                             # its validation problems
 ducta ai fix silver.clean --error-file failure.log    # a failed run's traceback
 ducta ai fix silver.clean --note "amounts come in cents"
@@ -60,8 +61,11 @@ on the measured data before the draft is shown: it passes on today's data. `qual
 `document` drafts only add — a node's `quality` block, or a missing `description` /
 `metadata.pii` — and keep the file's comments.
 
-Drafts are kept in `.ducta/ai/drafts/`. A `new` draft only adds (one pipeline file, new
-modules, new catalog entries); a `fix` may rewrite that pipeline's file and the modules
+Drafts are kept in `.ducta/ai/drafts/`. `ai new` drafts an intent (kind `intent_spec`):
+the intent file and, for a new output, its catalog entry (description; format from the
+defaults) — never code. Its examples were proposed by the model: have the user check
+every row before `ducta compile`, since the code is proved against them. An older `new`
+draft (pipeline + code) only adds (one pipeline file, new modules, new catalog entries); a `fix` may rewrite that pipeline's file and the modules
 its nodes run; an `extend` only adds to them — Ducta refuses (also at `apply`, even
 forced) a draft that changes an existing node, key, function or import. To grow a
 pipeline, prefer `extend` over a `fix` with a note. A pipeline review's ideas are the
@@ -97,6 +101,7 @@ and on a failed run), **Explain with AI** (on a failed run), **Propose with AI**
 | "Cannot reach … Is the local server running" | start it (`ollama serve`) or fix `--base-url` |
 | "does not serve model" | `ducta ai doctor` lists the models; `ollama pull NAME` |
 | "fills Ollama's context window" / "does not fit the model's context window" | raise `context_tokens` in `~/.ducta/ai.toml` |
+| "cut off by its output limit" (a review or explanation) | raise `max_output_tokens` in `~/.ducta/ai.toml` (e.g. `16384`) |
 | draft "still invalid after N attempts" | a bigger model, a more precise request, or `ducta ai revise` |
 | "The project does not validate now" | fix the project first (`ducta ai fix PIPELINE` can help) |
 | "This project turns Ducta AI off" / "allows only a local model" | the project's `ai:` block in `ducta.yaml` decides; use a local model, or ask its owner |

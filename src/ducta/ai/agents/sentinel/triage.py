@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ducta.ai.context import redact
+from ducta.redaction import redact
 
 L0, L1, L2 = "L0", "L1", "L2"
 
@@ -141,7 +141,7 @@ def event_from_execution(
 
 def diagnosis_of(root: Path, event: RunEvent) -> Dict[str, Any]:
     """Ducta's diagnosis of a failed run (no model), with its text masked."""
-    from ducta.ai.context import redact_config
+    from ducta.redaction import redact_config
     from ducta.runs.certificates import latest_successful
     from ducta.runs.diagnosis import diagnose
 

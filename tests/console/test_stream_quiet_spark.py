@@ -1,4 +1,4 @@
-"""`ducta stream run` quiets four harmless Spark warnings, and nothing else."""
+"""Every command quiets a few harmless Spark warnings, and nothing else (`-v` shows them)."""
 
 from __future__ import annotations
 
@@ -22,16 +22,14 @@ class TestWhenItApplies:
 
     @pytest.mark.parametrize(
         "sub,cmd",
-        [
-            ("stream", "status"),
-            ("stream", "plan"),
-            ("stream", "stop"),
-            ("start", None),
-            ("list", None),
-        ],
+        [("stream", "status"), ("stream", "plan"), ("start", None), ("list", None)],
     )
-    def test_only_stream_run_does(self, sub, cmd):
-        assert _wants_known_spark_noise_quieted(_args(sub, cmd)) is False
+    def test_every_command_does(self, sub, cmd):
+        # `start` printed the scheduler-pool warning once per node.
+        assert _wants_known_spark_noise_quieted(_args(sub, cmd)) is True
+
+    def test_no_command_does_not(self):
+        assert _wants_known_spark_noise_quieted(_args(None, None)) is False
 
     def test_verbose_shows_everything_again(self):
         assert _wants_known_spark_noise_quieted(_args(verbose=True)) is False

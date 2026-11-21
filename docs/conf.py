@@ -54,7 +54,7 @@ templates_path = ["_templates"]
 
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
+exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "adr"]  # decision records, read on GitHub
 
 # The suffix(es) of source filenames.
 source_suffix = {
@@ -71,131 +71,31 @@ html_theme = "furo"
 html_static_path = ["_static", "img"]
 html_css_files = ["custom.css"]
 html_title = "Ducta"
-html_favicon = "img/logo.ico"
+html_favicon = "img/ducta-favicon.svg"  # same mark as the web UI
 
 # ---------------------------------------------------------------------------
-# Brand palette — "Blueprint / Deep Petrol" theme:
-# Direct parity with Web UI (server/ui/src/theme/ducta-theme.css).
-#
-# Light mode: "Blueprint" cool paper ground (#F4F6F7), white surfaces (#FFFFFF),
-# ink text (#0F1B20), and deep Petrol accent (#0B5F73, 7.1:1 AAA on white).
-#
-# Dark mode: "Deep Petrol" cool charcoal ground (#0C1417), elevated surfaces
-# (#141F24), bright text (#E3EDF1), and signal Cyan accent (#38BDF8, 8.4:1).
+# Brand palette: petrol + melon. NOT defined here: the colours are read from
+# the web UI's theme (server/ui/src/theme/ducta-theme.css), the single source
+# of truth for both, so the docs can never drift from the app. To change a
+# colour, change it there. Mapping onto Furo: docs/_palette.py.
 # ---------------------------------------------------------------------------
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _palette import furo_palette, read_tokens  # noqa: E402
 
 # Typography matches the UI stacks (Inter + JetBrains Mono).
 _FONT_SANS = (
     "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 )
 _FONT_MONO = "'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Menlo, Consolas, monospace"
+_FONTS = {"font-stack": _FONT_SANS, "font-stack--monospace": _FONT_MONO}
 
-# Light palette (Blueprint)
-_LIGHT_PALETTE = {
-    "font-stack": _FONT_SANS,
-    "font-stack--monospace": _FONT_MONO,
-    "color-code-background": "#EAEEF0",
-    "color-code-foreground": "#0F1B20",
-    "color-brand-primary": "#0B5F73",
-    "color-brand-content": "#0B5F73",
-    "color-brand-visited": "#084453",
-    "color-background-primary": "#FFFFFF",
-    "color-background-secondary": "#F4F6F7",
-    "color-background-hover": "#E4E9EC",
-    "color-background-border": "#DDE4E7",
-    "color-foreground-primary": "#0F1B20",
-    "color-foreground-secondary": "#4E626A",
-    "color-foreground-muted": "#5C717A",
-    "color-foreground-border": "#C3CFD4",
-    # Sidebar & Navigation
-    "color-sidebar-background": "#F4F6F7",
-    "color-sidebar-background-border": "#DDE4E7",
-    "color-sidebar-brand-text": "#0F1B20",
-    "color-sidebar-caption-text": "#4E626A",
-    "color-sidebar-link-text": "#4E626A",
-    "color-sidebar-link-text--top-level": "#0B5F73",
-    "color-sidebar-item-background": "#F4F6F7",
-    "color-sidebar-item-background--hover": "#E4E9EC",
-    "color-sidebar-item-background--current": "#E4E9EC",
-    "color-sidebar-item-expander-background": "transparent",
-    "color-sidebar-search-text": "#0F1B20",
-    "color-sidebar-search-background": "#FFFFFF",
-    "color-sidebar-search-background--focus": "#FFFFFF",
-    "color-sidebar-search-border": "#DDE4E7",
-    "color-sidebar-search-icon": "#4E626A",
-    "color-toc-background": "#FFFFFF",
-    "color-toc-title-text": "#5C717A",
-    "color-toc-item-text": "#4E626A",
-    "color-toc-item-text--hover": "#0F1B20",
-    "color-toc-item-text--active": "#0B5F73",
-    # Semantic accents
-    "color-admonition-title--note": "#0B5F73",
-    "color-admonition-title--tip": "#0E7C66",
-    "color-admonition-title--important": "#0E7C66",
-    "color-admonition-title--warning": "#B4690E",
-    "color-admonition-title--caution": "#B4690E",
-    "color-admonition-title--attention": "#B4690E",
-    "color-admonition-title--danger": "#BE3A34",
-    "color-admonition-title--error": "#BE3A34",
-    # Decorative custom tokens
-    "ducta-accent": "#0B5F73",
-    "ducta-accent-light": "rgba(11, 95, 115, 0.08)",
-}
+_light_tokens, _dark_tokens = read_tokens()
+_LIGHT_PALETTE = {**_FONTS, **furo_palette(_light_tokens)}
+_DARK_PALETTE = {**_FONTS, **furo_palette(_dark_tokens)}
 
-# Dark palette (Deep Petrol)
-_DARK_PALETTE = {
-    "font-stack": _FONT_SANS,
-    "font-stack--monospace": _FONT_MONO,
-    "color-code-background": "#10191D",
-    "color-code-foreground": "#E3EDF1",
-    "color-brand-primary": "#38BDF8",
-    "color-brand-content": "#38BDF8",
-    "color-brand-visited": "#7DD3FC",
-    "color-background-primary": "#141F24",
-    "color-background-secondary": "#0C1417",
-    "color-background-hover": "#1B282E",
-    "color-background-border": "#26353B",
-    "color-foreground-primary": "#E3EDF1",
-    "color-foreground-secondary": "#95A9B1",
-    "color-foreground-muted": "#768B94",
-    "color-foreground-border": "#374950",
-    # Sidebar & Navigation
-    "color-sidebar-background": "#0C1417",
-    "color-sidebar-background-border": "#26353B",
-    "color-sidebar-brand-text": "#E3EDF1",
-    "color-sidebar-caption-text": "#95A9B1",
-    "color-sidebar-link-text": "#95A9B1",
-    "color-sidebar-link-text--top-level": "#38BDF8",
-    "color-sidebar-item-background": "#0C1417",
-    "color-sidebar-item-background--hover": "#1B282E",
-    "color-sidebar-item-background--current": "#1B282E",
-    "color-sidebar-item-expander-background": "transparent",
-    "color-sidebar-search-text": "#E3EDF1",
-    "color-sidebar-search-background": "#141F24",
-    "color-sidebar-search-background--focus": "#141F24",
-    "color-sidebar-search-border": "#26353B",
-    "color-sidebar-search-icon": "#95A9B1",
-    "color-toc-background": "#141F24",
-    "color-toc-title-text": "#768B94",
-    "color-toc-item-text": "#95A9B1",
-    "color-toc-item-text--hover": "#E3EDF1",
-    "color-toc-item-text--active": "#38BDF8",
-    # Semantic accents
-    "color-admonition-title--note": "#38BDF8",
-    "color-admonition-title--tip": "#34D399",
-    "color-admonition-title--important": "#34D399",
-    "color-admonition-title--warning": "#FBBF24",
-    "color-admonition-title--caution": "#FBBF24",
-    "color-admonition-title--attention": "#FBBF24",
-    "color-admonition-title--danger": "#F87171",
-    "color-admonition-title--error": "#F87171",
-    # Decorative custom tokens
-    "ducta-accent": "#38BDF8",
-    "ducta-accent-light": "rgba(56, 189, 248, 0.1)",
-}
-
-pygments_style = "friendly"
-pygments_dark_style = "monokai"
+# Code highlighting in the same palette (docs/_pygments_ducta.py).
+pygments_style = "_pygments_ducta.DuctaLight"
+pygments_dark_style = "_pygments_ducta.DuctaDark"
 
 html_theme_options = {
     "light_logo": "ducta-logo.svg",

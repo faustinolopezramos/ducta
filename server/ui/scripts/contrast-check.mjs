@@ -21,8 +21,11 @@ const cssFiles = ["src/theme/ducta-theme.css", "src/theme/tokens.css"];
 // --bg / --surface so inline `style={{color: X}}` usages are covered too.
 const PAIRS = {
   light: [
-    ["--primary", "#FFFFFF", 4.5, "Button/link text on terracotta"],
-    ["--primary", "--bg", 3.0, "Terracotta icon on page bg"],
+    ["--primary", "#FFFFFF", 4.5, "Petrol button/link text on white"],
+    ["--primary", "--bg", 3.0, "Petrol icon on page bg"],
+    ["--primary-foreground", "--primary", 4.5, "Text on a petrol button"],
+    ["--brand-strong", "#FFFFFF", 4.5, "Melon-strong text on white"],
+    ["--brand-ink", "--brand", 4.5, "Text on a melon fill"],
     ["--success", "#FFFFFF", 4.5, "Success text on white"],
     ["--success", "--bg", 4.5, "Success text on page bg"],
     ["--text", "--bg", 4.5, "Body text"],
@@ -30,15 +33,32 @@ const PAIRS = {
     ["--text-dim", "--bg", 4.5, "Tertiary text"],
     ["--warning-strong", "--bg", 4.5, "Warning text (light)"],
     ["--danger", "--bg", 4.5, "Danger text on page bg"],
+    ["--danger-foreground", "--danger", 4.5, "Text on a danger fill"],
+    ["--lens-up", "--surface", 3.0, "Upstream lens border/edge"],
+    ["--lens-down", "--surface", 3.0, "Downstream lens border/edge"],
+    ["--on-accent", "--lens-up", 4.5, "Text on the upstream lens tag"],
+    ["--on-accent", "--lens-down", 4.5, "Text on the downstream lens tag"],
+    ["--layer-silver", "--surface", 3.0, "Silver layer swatch/icon"],
   ],
   dark: [
-    ["--primary", "--surface", 4.5, "Terracotta text on dark surface"],
+    ["--primary", "--surface", 4.5, "Petrol-cyan text on dark surface"],
+    ["--primary-foreground", "--primary", 4.5, "Text on a petrol-cyan button"],
+    ["--brand-strong", "--surface", 4.5, "Melon text on dark surface"],
+    ["--brand-ink", "--brand", 4.5, "Text on a melon fill (dark)"],
     ["--success", "--surface", 4.5, "Success text on dark surface"],
     ["--text", "--surface", 4.5, "Body text (dark)"],
     ["--text-muted", "--surface", 4.5, "Secondary text (dark)"],
     ["--text-dim", "--surface", 4.5, "Tertiary text (dark)"],
-    ["--warning", "--surface", 4.5, "Warning text (dark)"],
+    // --warning-strong, not --warning: it is what warning TEXT uses, and the
+    // token that once leaked the light-mode brown into dark mode.
+    ["--warning-strong", "--surface", 4.5, "Warning text (dark)"],
     ["--danger", "--surface", 4.5, "Danger text (dark)"],
+    ["--danger-foreground", "--danger", 4.5, "Text on a danger fill (dark)"],
+    ["--lens-up", "--surface", 3.0, "Upstream lens border/edge (dark)"],
+    ["--lens-down", "--surface", 3.0, "Downstream lens border/edge (dark)"],
+    ["--on-accent", "--lens-up", 4.5, "Text on the upstream lens tag (dark)"],
+    ["--on-accent", "--lens-down", 4.5, "Text on the downstream lens tag (dark)"],
+    ["--layer-silver", "--surface", 3.0, "Silver layer swatch/icon (dark)"],
   ],
 };
 

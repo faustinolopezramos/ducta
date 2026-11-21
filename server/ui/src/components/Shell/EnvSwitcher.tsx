@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useEnvironments, useExecutionList } from "../../api/queries";
 import { useSourceStore } from "../../store/workspace";
+import { initialEnv, mustFallBackToBase } from "./envChoice";
 import { envKind } from "./envKind";
 
 /**
@@ -22,8 +23,8 @@ export function EnvSwitcher({ projectId }: { projectId?: string | null }) {
 
   useEffect(() => {
     // A fallback, not a choice: it leaves the first-visit pick below free to run.
-    if (data && activeEnv !== "base" && !envs.includes(activeEnv)) useSourceStore.setState({ activeEnv: "base" });
-  }, [data, envs, activeEnv]);
+    if (data && mustFallBackToBase(activeEnv, envs, projectId)) useSourceStore.setState({ activeEnv: "base" });
+  }, [data, envs, activeEnv, projectId]);
 
   // First visit (no environment ever chosen): start where the project's latest
   // run is, so its pages are not empty. After that the environment only changes
@@ -36,28 +37,39 @@ export function EnvSwitcher({ projectId }: { projectId?: string | null }) {
   );
   useEffect(() => {
     if (envPicked || !projectId || !data) return;
-    const latest = runs?.executions?.[0]?.env;
-    if (latest && (latest === "base" || envs.includes(latest))) pickInitialEnv(latest);
-  }, [envPicked, projectId, data, envs, runs, pickInitialEnv]);
+    const env = initialEnv(runs?.executions?.[0]?.env, envs, declared);
+    if (env) pickInitialEnv(env);
+  }, [envPicked, projectId, data, envs, declared, runs, pickInitialEnv]);
 
   const kind = envKind(activeEnv);
+  // The chosen environment shows its full name; "not configured" sits beside it
+  // as its own badge — inside the select it was cut to "staging · nc".
+  const notConfigured = Boolean(declared && !declared.includes(activeEnv));
+  const notConfiguredHint = `${activeEnv} is not configured in this project: it runs with the base settings`;
   return (
+    <>
     <label className="env-switcher" data-env-kind={kind} title="Environment for runs, previews and validation">
       <span className="env-switcher__dot" aria-hidden="true" />
       <span className="sr-only">Environment</span>
       <select
         className="env-switcher__select"
-        title={declared && !declared.includes(activeEnv) ? `${activeEnv} is not configured in this project: it runs with the base settings` : undefined}
+        title={notConfigured ? notConfiguredHint : undefined}
         value={activeEnv}
         onChange={(e) => setActiveEnv(e.target.value)}
         aria-label="Environment"
       >
         {options.map((env) => (
           <option key={env} value={env}>
-            {declared && !declared.includes(env) ? `${env} · not configured` : env}
+            {declared && !declared.includes(env) && env !== activeEnv ? `${env} · not configured` : env}
           </option>
         ))}
       </select>
     </label>
+    {notConfigured && (
+      <span className="env-switcher__badge" title={notConfiguredHint}>
+        not configured
+      </span>
+    )}
+    </>
   );
 }

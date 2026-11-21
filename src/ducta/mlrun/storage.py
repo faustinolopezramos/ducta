@@ -315,7 +315,7 @@ class LocalStorageBackend(StorageBackend):
             "errors": 0,
         }
 
-        logger.info(f"LocalStorageBackend initialized at {self.base_path}")
+        logger.debug(f"LocalStorageBackend initialized at {self.base_path}")
 
     def _get_full_path(self, path: str) -> Path:
         """

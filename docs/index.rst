@@ -98,7 +98,7 @@ Get running in three commands:
    pip install "ducta[spark]"
 
    # 2. Scaffold a project (Medallion layout: bronze → silver → gold)
-   ducta template --template medallion_basic --project-name my_pipeline
+   ducta init project --name my_pipeline
    cd my_pipeline
 
    # 3. Run the example pipeline
@@ -136,6 +136,7 @@ Getting help
 
    cli_usage
    configuration
+   intents
    quality
    streaming
    mlops

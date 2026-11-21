@@ -133,3 +133,13 @@ class PlatformInfoResponse(BaseModel):
     git_available: bool = Field(description="True if the git binary is on PATH")
     git_version: Optional[str] = Field(default=None, description="git version string")
     git_path: Optional[str] = Field(default=None, description="Absolute path to git binary")
+    java: Optional[str] = Field(
+        default=None, description="Major version of the Java Spark starts (loopback callers only)"
+    )
+    pyspark: Optional[str] = Field(
+        default=None, description="Installed PySpark version (loopback callers only)"
+    )
+    stack_problems: List[str] = Field(
+        default_factory=list,
+        description="Known problems with this Java/PySpark/pandas stack, each with its fix (loopback callers only)",
+    )

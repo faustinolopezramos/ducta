@@ -37,8 +37,10 @@
 }
 
 .tabs-tab.active {
-  color: var(--primary);
-  border-bottom-color: var(--primary);
+  /* Ink text, melon rule: the brand marks the current tab (as the rail does
+     the current section). Petrol stays for focus and actions. */
+  color: var(--text);
+  border-bottom-color: var(--brand);
   font-weight: var(--weight-semibold);
 }
 
@@ -69,8 +71,8 @@
 }
 
 .tabs-tab.active .tabs-count {
-  background: var(--primary-light);
-  color: var(--primary);
+  background: color-mix(in srgb, var(--brand) 18%, transparent);
+  color: var(--text);
 }
 
 /* A tab panel is focusable so keyboard users can reach its content directly

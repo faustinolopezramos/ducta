@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from ducta.ai.context import build_context, redact
+from ducta.ai.context import build_context
+from ducta.redaction import redact
 from tests.ai.test_builder import _project
 
 

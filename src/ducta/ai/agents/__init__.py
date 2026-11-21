@@ -25,7 +25,9 @@ Ducta's agents: rules decide, the model proposes.
   safe actions its policy allows outside protected environments, and leaves
   everything else as a proposal.
 
-Neither writes a project file on its own: what changes code is a draft,
-applied by a person. ``definitions/`` holds the same agents as subagent
-definitions for assistants (``ducta skill install --agents``).
+Intents (compiled once by a model, proved without one) are :mod:`ducta.ai.intent`.
+
+None writes a project file on its own: what changes code is a draft,
+applied by a person. The same agents as subagent definitions for other
+assistants are data in :mod:`ducta.skills` (``ducta skill install --agents``).
 """

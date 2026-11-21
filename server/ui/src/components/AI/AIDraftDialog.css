@@ -828,3 +828,51 @@
 @media (max-width: 640px) {
   .ai-review-group li { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* `ducta ai new`: a drafted intent — what it says, and the examples to check. */
+.intent-draft {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.intent-draft__card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.intent-draft__card p { margin: 0; }
+/* Attention, not identity: the warning hue, as every state in the theme. */
+.intent-draft__card--examples { border: 2px solid var(--warning); }
+.intent-draft__eyebrow {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.intent-draft__eyebrow--warn { color: var(--warning-strong); }
+.intent-draft__want { font-size: var(--text-sm); }
+.intent-draft__chip {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--brand);
+  color: var(--brand-ink);
+  font-size: var(--text-xs);
+}
+.intent-draft__example { display: flex; flex-direction: column; gap: 2px; }
+.intent-draft__example-name { font-size: var(--text-sm); font-weight: 600; }
+.intent-draft__row {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-xs);
+  padding-left: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .intent-draft { grid-template-columns: minmax(0, 1fr); }
+}

@@ -53,7 +53,7 @@ export function useGitGutter(editor: Editor | null, monaco: Monaco | null, fileP
           options: {
             isWholeLine: true,
             linesDecorationsClassName: `git-gutter git-gutter--${m.kind}`,
-            overviewRuler: { color: m.kind === "added" ? "#2f9e6e" : m.kind === "modified" ? "#3b82c4" : "#d64545", position: monaco.editor.OverviewRulerLane.Left },
+            overviewRuler: { color: rulerColor(m.kind), position: monaco.editor.OverviewRulerLane.Left },
           },
         })),
       );
@@ -102,4 +102,11 @@ export function useGitGutter(editor: Editor | null, monaco: Monaco | null, fileP
       blameIds.current = editor.deltaDecorations(blameIds.current, []);
     };
   }, [editor, monaco, base, byCommittedLine]);
+}
+
+/** Overview-ruler colour for a gutter mark. Monaco needs a real colour, not a
+ *  var(), so it reads the theme token (same as the `.git-gutter--*` classes). */
+function rulerColor(kind: string): string {
+  const token = kind === "added" ? "--success" : kind === "modified" ? "--primary" : "--danger";
+  return getComputedStyle(document.documentElement).getPropertyValue(token).trim() || "#888888";
 }

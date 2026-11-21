@@ -163,7 +163,11 @@ missing from the catalog…). Once it loads, preflight's problems appear per pip
 versions of Python, Spark, Java or pandas known not to work together, and the Spark
 settings a local project leaves unset that change results (ANSI mode on Spark 4, the
 session time zone) — sentences, each with its fix; they are warnings and do not change
-``ok``.
+``ok``. ``governance`` lists what the project leaves undeclared — pipelines and outputs
+with no ``metadata.owner``, shared datasets with no contract, a ``metadata.pii`` column the
+dataset does not state, a dataset built from personal data that lists no ``pii`` of its
+own (``governance.warnings`` in ``ducta.yaml`` switches each off); advice that does not
+change ``ok`` either.
 
 The exit codes are unchanged: ``0`` valid, ``2`` the project does not load
 (``config_error``), ``3`` problems found by preflight.

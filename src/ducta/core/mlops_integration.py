@@ -73,7 +73,7 @@ class MLOpsExecutorIntegration:
                         self.context,
                         pipeline_name=pipeline_name,
                     )
-                    logger.info("MLOpsContext initialized from execution context")
+                    logger.debug("MLOpsContext initialized from execution context")
                 except Exception as e:
                     logger.warning(f"Could not init MLOpsContext from context: {e}")
             else:

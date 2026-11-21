@@ -61,7 +61,7 @@ from ducta.ai.agents.sentinel.triage import (
     event_from_certificate,
     summary,
 )
-from ducta.ai.agents.store import agent_dir, now, read_json, write_json
+from ducta.ai.store import agent_dir, now, parse_time, read_json, safe_name, write_json
 
 AGENT = "sentinel"
 #: Runs that ended this long before the newest one seen are history: never
@@ -78,23 +78,13 @@ LOCK_WAIT = 60.0
 _RUNNING_FOR = timedelta(hours=24)
 
 
-def _at(value: Optional[str]) -> Optional[datetime]:
-    try:
-        found = datetime.fromisoformat(str(value)) if value else None
-    except ValueError:
-        return None
-    if found is not None and found.tzinfo is None:
-        found = found.replace(tzinfo=timezone.utc)
-    return found
-
-
 def _ended(cert: Dict[str, Any]) -> Optional[datetime]:
     """When a run ended (its start, for a certificate without an end)."""
-    return _at(cert.get("ended_at")) or _at(cert.get("started_at"))
+    return parse_time(cert.get("ended_at")) or parse_time(cert.get("started_at"))
 
 
 def _due(value: Optional[str]) -> bool:
-    at = _at(value)
+    at = parse_time(value)
     return at is not None and at <= datetime.now(timezone.utc)
 
 
@@ -200,7 +190,7 @@ class Sentinel:
         return found if found is not None and found.policy.enabled else None
 
     def _cursor_path(self, env: str) -> Path:
-        safe = "".join(c for c in env if c.isalnum() or c in "-_") or "base"
+        safe = safe_name(env, keep="-_") or "base"
         return agent_dir(self.root, AGENT) / f"cursor-{safe}.json"
 
     def _cursor(self, env: str) -> Optional[Dict[str, Any]]:
@@ -232,18 +222,18 @@ class Sentinel:
         """
         cursor = cursor or self._cursor(env) or {"after": None, "seen": {}}
         seen: Dict[str, str] = dict(cursor["seen"])
-        newest = _at(cursor.get("after"))
+        newest = parse_time(cursor.get("after"))
         for run in runs:
             run_id, ended = run if isinstance(run, tuple) else (run, None)
             if not run_id:
                 continue
-            when = _at(ended) if isinstance(ended, str) else ended
+            when = parse_time(ended) if isinstance(ended, str) else ended
             seen[str(run_id)] = when.isoformat() if when else seen.get(str(run_id), "")
             if when and (newest is None or when > newest):
                 newest = when
         if newest is not None:
             floor = newest - _GRACE
-            seen = {k: v for k, v in seen.items() if not v or (_at(v) or newest) >= floor}
+            seen = {k: v for k, v in seen.items() if not v or (parse_time(v) or newest) >= floor}
         undated = [k for k, v in seen.items() if not v]
         for k in undated[:-_UNDATED] if len(undated) > _UNDATED else []:
             seen.pop(k)
@@ -479,7 +469,7 @@ class Sentinel:
             if not pending:
                 continue
             if pending.get("action") == "running":
-                since = _at(pending.get("since"))
+                since = parse_time(pending.get("since"))
                 if since and datetime.now(timezone.utc) - since > _RUNNING_FOR:
                     self._escalate(incident, "the re-run's outcome never arrived")
                     self._save(incident)
@@ -584,7 +574,7 @@ class Sentinel:
                 env, [(c.get("run_id"), _ended(c)) for c in certs], cursor, scanned=True
             )
         else:
-            after = _at(cursor.get("after"))
+            after = parse_time(cursor.get("after"))
             floor = after - _GRACE if after else None
             known = set(cursor["seen"])
             for cert in certs:

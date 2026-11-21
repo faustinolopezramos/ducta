@@ -24,6 +24,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -61,6 +62,27 @@ def get_git_version() -> Optional[str]:
         return None
 
 
+# Spark stack
+
+
+@lru_cache(maxsize=1)
+def get_spark_stack() -> dict:
+    """Java and PySpark as Spark will see them, and what goes wrong with the pair.
+
+    What fails most often on a local machine (no Java, or Java 21 with PySpark
+    3.5, which cannot run Arrow), so the setup wizard shows it. Computed once:
+    finding Java runs ``java -version``.
+    """
+    from ducta.runtime_check import detect, problems
+
+    stack = detect()
+    return {
+        "java": str(stack.java) if stack.java is not None else None,
+        "pyspark": stack.pyspark,
+        "stack_problems": problems(stack),
+    }
+
+
 # Platform information
 
 
@@ -80,4 +102,5 @@ def get_platform_info() -> dict:
         "git_available": git_path is not None,
         "git_version": git_version,
         "git_path": git_path,
+        **get_spark_stack(),
     }

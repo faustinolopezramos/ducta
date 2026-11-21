@@ -56,8 +56,25 @@ function PlatformStep({ onNext }: { onNext: () => void }) {
             : "Not found on PATH",
           warn: !platform.git_available,
         },
+        // What breaks a local run most often. Only callers on this machine get
+        // these fields (like Python), so a remote browser shows no rows for them.
+        ...("pyspark" in platform
+          ? [
+              {
+                label: "Java",
+                value: platform.java ? String(platform.java) : platform.pyspark ? "Not found (JAVA_HOME or PATH)" : "Not checked (no PySpark)",
+                warn: Boolean(platform.pyspark) && !platform.java,
+              },
+              {
+                label: "PySpark",
+                value: platform.pyspark ?? "Not installed",
+                warn: (platform.stack_problems?.length ?? 0) > 0,
+              },
+            ]
+          : []),
       ]
     : [];
+  const stackProblems: string[] = platform?.stack_problems ?? [];
 
   return (
     <div>
@@ -122,10 +139,35 @@ function PlatformStep({ onNext }: { onNext: () => void }) {
                   fontWeight: row.warn ? 600 : 400,
                 }}
               >
-                {row.warn && `${ICONS.WARNING} `}{row.value}
+                {/* An icon element: inside a template string it printed "[object Object]". */}
+                {row.warn && <span style={{ display: "inline-flex", verticalAlign: "-2px", marginRight: 6 }}>{ICONS.WARNING}</span>}
+                {row.value}
               </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {stackProblems.length > 0 && (
+        <div
+          role="note"
+          style={{
+            padding: "12px 16px",
+            background: colors.amberA15,
+            border: `1px solid ${colors.amberA30}`,
+            borderRadius: 8,
+            ...styles.fontSans,
+            fontSize: "var(--text-xs)",
+            color: colors.warningStrong,
+            marginBottom: 24,
+          }}
+        >
+          <strong>Spark may not run as installed.</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+            {stackProblems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
         </div>
       )}
 

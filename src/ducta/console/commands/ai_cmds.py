@@ -200,6 +200,12 @@ class AICommands:
             if config.is_local
             else f"remote — project configuration and code are sent to {config.endpoint}",
         )
+        table.add_row(
+            "Answer limit",
+            f"{config.max_output_tokens:,} tokens"
+            if config.max_output_tokens
+            else "the server's default (max_output_tokens)",
+        )
         table.add_row("API key", f"{key.masked} ({key.source})" if key.value else "none")
         table.add_row("Keychain", "available" if keychain_available() else "not available")
         console.print(table)
@@ -223,15 +229,18 @@ class AICommands:
 
     @staticmethod
     def new(parsed_args) -> int:
-        from ducta.ai.builder import generate
+        # An intent, not code (ADR-0002): a person checks its examples, then
+        # `ducta compile` writes the code against them.
+        from ducta.ai.intent.draft import draft_intent
 
         return AICommands._draft(
             parsed_args,
-            "Drafting",
-            lambda root, provider, report: generate(
+            "Drafting an intent",
+            lambda root, provider, report: draft_intent(
                 root,
                 parsed_args.request,
                 provider,
+                env=getattr(parsed_args, "env", None) or "dev",
                 max_attempts=getattr(parsed_args, "attempts", None),
                 on_attempt=report,
             ),
@@ -280,8 +289,8 @@ class AICommands:
 
     @staticmethod
     def revise(parsed_args) -> int:
-        from ducta.ai.builder import revise
         from ducta.ai.drafts import load_draft
+        from ducta.ai.revise import revise
 
         root = _project_root(parsed_args)
         previous = load_draft(root, parsed_args.draft_id)
@@ -419,10 +428,14 @@ class AICommands:
         def report(result: Any) -> None:
             if as_json:
                 return
-            mark = "[green]✓[/]" if result.passed else "[red]✗[/]"
+            mark = {"passed": "[green]✓[/]", "error": "[yellow]![/]"}.get(
+                result.status, "[red]✗[/]"
+            )
             runs = f"{result.passes}/{result.runs} · " if result.runs > 1 else ""
             tries = f", {result.attempts} attempt(s)" if result.attempts else ""
             flaky = " [yellow]flaky[/]" if result.flaky else ""
+            if result.status == "error":
+                flaky += " [yellow]no answer — not counted[/]"
             console.print(
                 f"{mark} {result.case:<22} [dim]{runs}{result.seconds:.0f}s{tries}[/]{flaky}",
                 highlight=False,
@@ -446,8 +459,13 @@ class AICommands:
         summary = data["summary"]
         drafted = any(r.kind in evals.DRAFT_KINDS for r in evaluation.results)
         attempts = f"{summary['mean_attempts']} attempts per draft · " if drafted else ""
+        unanswered = (
+            f" ({len(summary['errors'])} without an answer, not counted)"
+            if summary["errors"]
+            else ""
+        )
         console.print(
-            f"\n[bold]{summary['passed']}/{summary['total']} passed[/] · "
+            f"\n[bold]{summary['passed']}/{summary['measured']} passed[/]{unanswered} · "
             f"{attempts}{summary['seconds']:.0f}s"
         )
         if summary["flaky"]:
@@ -521,6 +539,7 @@ class AICommands:
             "same": "[dim]= same[/]",
             "added": "[dim]new case[/]",
             "removed": "[dim]not run[/]",
+            "inconclusive": "[yellow]? no answer[/]",
         }
         for c in comparison["cases"]:
             prompt = " [dim](prompt changed)[/]" if c["prompt_changed"] else ""
@@ -530,15 +549,21 @@ class AICommands:
                 highlight=False,
             )
         rate = comparison["pass_rate"]
+        common = comparison.get("common_cases")
+        if common == 0:
+            console.print("  [dim]no case in common: nothing to total[/]", highlight=False)
+            return
+        scope = f" (on the {common} cases both ran)" if common is not None else ""
         console.print(
-            f"  pass rate {rate:+.0%} · attempts {comparison['mean_attempts']:+} · "
+            f"  pass rate {rate:+.0%}{scope} · attempts {comparison['mean_attempts']:+} · "
             f"tokens {comparison['tokens']:+,} · {comparison['seconds']:+.0f}s",
             highlight=False,
         )
 
     @staticmethod
     def review(parsed_args) -> int:
-        from ducta.ai.review import SEVERITIES, review_node, save_review
+        from ducta.ai.review import review_node, save_review
+        from ducta.ai.review_rules import SEVERITIES
 
         root = _project_root(parsed_args)
         provider = None
@@ -743,7 +768,7 @@ class AICommands:
 
     @staticmethod
     def _write(console, root: Path, draft, parsed_args) -> int:
-        from ducta.ai.builder import apply_draft
+        from ducta.ai.apply import apply_draft
 
         force = bool(getattr(parsed_args, "force", False))
         if not draft.ok and not force:
@@ -759,7 +784,12 @@ class AICommands:
             return ExitCode.SUCCESS.value
         written = apply_draft(root, draft, force=force)
         console.print(f"[green]✓[/] Wrote {', '.join(written)}. Nothing was committed or run.")
-        console.print("  Next: [bold]ducta config validate[/], then run it in dev.")
+        if draft.kind == "intent_spec":
+            from ducta.ai.intent.draft import next_step
+
+            console.print(f"  Next: {next_step(draft)}", highlight=False)
+        else:
+            console.print("  Next: [bold]ducta config validate[/], then run it in dev.")
         return ExitCode.SUCCESS.value
 
     @staticmethod
@@ -807,6 +837,11 @@ class AICommands:
         )
         if draft.ok and draft.kind == "fix":
             console.print("  Checked without running it: run the pipeline in dev to confirm.")
+        if draft.kind == "intent_spec" and draft.files:
+            console.print(
+                "[bold #FF8F6B]! The examples are the contract and the model proposed them: "
+                "check every row.[/]"
+            )
         _print_usage(console, draft.usage)
 
 

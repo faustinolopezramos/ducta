@@ -8,13 +8,14 @@ import os
 
 import pytest
 
-from ducta.ai import fsutil
+from ducta.ai import store
 from ducta.ai.config import AIConfig, save_config
-from ducta.ai.context import _imports, redact
+from ducta.ai.context import _imports
 from ducta.ai.drafts import Draft, list_drafts, load_draft
 from ducta.ai.errors import AIConfigError
-from ducta.ai.review import ReviewFacts, code_findings
+from ducta.ai.review_rules import ReviewFacts, code_findings
 from ducta.ai.secrets import keychain_user
+from ducta.redaction import redact
 
 # ── redact: a credential's name may carry a prefix ──────────────────────────
 
@@ -169,22 +170,22 @@ def test_a_draft_with_a_path_for_an_id_is_not_read(tmp_path):
 
 def test_atomic_write_replaces_and_leaves_nothing_behind(tmp_path):
     target = tmp_path / "a" / "x.json"
-    fsutil.atomic_write_text(target, "one")
-    fsutil.atomic_write_text(target, "two")
+    store.atomic_write_text(target, "one")
+    store.atomic_write_text(target, "two")
     assert target.read_text() == "two"
     assert [p.name for p in target.parent.iterdir()] == ["x.json"]
 
 
 def test_a_failed_write_keeps_the_old_file(tmp_path, monkeypatch):
     target = tmp_path / "ai.toml"
-    fsutil.atomic_write_text(target, "old")
+    store.atomic_write_text(target, "old")
 
     def boom(*_a, **_k):
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", boom)
     with pytest.raises(OSError):
-        fsutil.atomic_write_text(target, "new")
+        store.atomic_write_text(target, "new")
     assert target.read_text() == "old"
     assert [p.name for p in tmp_path.iterdir()] == ["ai.toml"]
 

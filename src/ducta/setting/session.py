@@ -324,7 +324,7 @@ class SparkSessionManager:
         with cls._lock:
             if not sys.is_finalizing():
                 try:
-                    logger.info("Cleaning up {} Spark session(s)", len(cls._sessions))
+                    logger.debug("Cleaning up {} Spark session(s)", len(cls._sessions))
                 except (ValueError, OSError):
                     pass
             for session_key in tuple(cls._sessions):
@@ -531,7 +531,7 @@ class SparkSessionFactory:
         ml_config: Optional[Dict[str, Any]] = None,
     ):
         """Create a Spark session based on the specified mode with ML configurations."""
-        logger.info(f"Attempting to create Spark session in {mode} mode")
+        logger.debug(f"Attempting to create Spark session in {mode} mode")
 
         if ml_config:
             logger.debug("Applying ML-specific Spark configurations")

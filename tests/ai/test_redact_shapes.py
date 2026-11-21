@@ -7,7 +7,7 @@ and ``password=…`` settings but not the keys whose prefix gives them away, whi
 
 import pytest
 
-from ducta.ai.context import find_secrets, redact, redact_code
+from ducta.redaction import find_secrets, redact, redact_code
 
 # (text, the secret part that must not survive)
 ERROR_TEXT = [

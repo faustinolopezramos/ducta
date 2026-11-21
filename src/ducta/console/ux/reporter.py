@@ -93,6 +93,41 @@ class ConsoleReporter(RunReporter):
         except Exception:  # noqa: BLE001
             pass
 
+    def run_summary(
+        self, nodes: Sequence[Tuple[str, str, float, List[Tuple[str, Optional[int]]]]]
+    ) -> None:
+        # The EXECUTION SUMMARY banner printed nothing under it.
+        if self.is_compact() or self._quiet() or not nodes:
+            return
+        try:
+            from rich.table import Table  # type: ignore
+
+            from ducta.console.ux.rich_logger import RichLoggerManager
+
+            icons = {"success": ("✓", "bright_green"), "failed": ("✗", "red")}
+            table = Table(box=None, show_header=False, padding=(0, 2, 0, 0))
+            for _ in range(4):
+                table.add_column()
+            table.columns[2].justify = "right"
+            for node, status, seconds, outputs in nodes:
+                icon, style = icons.get(status, ("↷", "yellow"))
+                written = "\n".join(
+                    f"{name}  {rows:,} rows" if rows is not None else name for name, rows in outputs
+                )
+                table.add_row(
+                    f"[{style}]{icon}[/]",
+                    node,
+                    f"[dim]{seconds:.2f}s[/]",
+                    f"[dim]{written}[/]" if written else (status if status != "success" else ""),
+                )
+            from rich.padding import Padding  # type: ignore
+
+            console = RichLoggerManager.get_console()
+            console.print(Padding(table, (0, 0, 0, 2)))
+            console.print()
+        except Exception:  # noqa: BLE001
+            super().run_summary(nodes)
+
     def schema(self, node: str, df: Any, is_spark: bool) -> None:
         from loguru import logger
 

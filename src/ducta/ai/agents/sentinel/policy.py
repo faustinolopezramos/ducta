@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from ducta.ai.agents import audit
-from ducta.ai.agents.store import agent_dir
+from ducta.ai.store import agent_dir
 
 AGENT = "sentinel"
 

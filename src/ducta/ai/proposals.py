@@ -38,17 +38,17 @@ import json
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import yaml  # type: ignore[import-untyped]
 
 from ducta.ai.builder import find_pipeline_file
-from ducta.ai.context import redact
 from ducta.ai.drafts import Draft, read_text, text_sha
 from ducta.ai.errors import AIConfigError, AINotFoundError
-from ducta.ai.loop import Assembled, ParsedAnswer, Scope, run_loop
+from ducta.ai.loop import LISTED, Assembled, ParsedAnswer, Scope, run_loop
 from ducta.ai.providers import LLMProvider
 from ducta.ai.yaml_edit import edit_yaml, mapping
+from ducta.redaction import redact
 
 #: The checks a proposal may use: the ones Ducta can run on the measured
 #: sample to prove they pass (``business_rules`` runs on Spark only; checks
@@ -394,13 +394,14 @@ def quality_assembler(root: Path, facts: QualityFacts) -> Callable[[ParsedAnswer
     return assemble
 
 
-def _quality_scope(facts: QualityFacts) -> Scope:
+def quality_scope(pipeline_rel: str, pipeline: Optional[str], node: Optional[str]) -> Scope:
+    """A quality proposal writes the pipeline's file only (the node's ``quality:`` block)."""
     return Scope(
-        kind="proposal",
-        editable=frozenset({facts.pipeline_rel}),
-        pipeline=facts.pipeline,
-        purpose="quality",
-        target=facts.node,
+        access=LISTED,
+        editable=frozenset({pipeline_rel}),
+        draft_kind="quality",
+        pipeline=pipeline,
+        target=node,
     )
 
 
@@ -417,7 +418,11 @@ def propose_quality(
     should_stop: Optional[Callable[[], bool]] = None,
 ) -> Draft:
     """A draft of the quality block for *node*'s output, proven on its data in *env*."""
+    from ducta.ai.intent.lock import refuse_owned_pipeline
+
     root = Path(root).resolve()
+    # An intent's checks are its columns and rules: they are added there.
+    refuse_owned_pipeline(root, pipeline)
     facts = quality_facts(root, pipeline, node, env)
     message = facts.render() + (f"\n\n# What the user says\n{note.strip()}" if note.strip() else "")
     system = QUALITY_PROMPT.format(
@@ -428,7 +433,7 @@ def propose_quality(
         provider,
         system=system,
         first_message=message,
-        scope=_quality_scope(facts),
+        scope=quality_scope(facts.pipeline_rel, facts.pipeline, facts.node),
         request=note.strip() or f"Quality checks for {pipeline}.{node}",
         max_attempts=max_attempts,
         on_attempt=on_attempt,
@@ -555,10 +560,14 @@ def docs_facts(root: Path, env: str = "dev", limit: int = 60, columns: bool = Tr
             fact["columns"] = found
         facts.datasets[name] = fact
         facts.dataset_files[name] = rel
+    from ducta.ai.intent.lock import owned_paths
+
+    owned = owned_paths(root)
     for pname, pdata in located.pipelines.items():
         pdata = pdata or {}
         rel = located.pipeline_files[pname].relative_to(root).as_posix()
-        if PurePosixPath(rel).suffix not in (".yaml", ".yml"):
+        if PurePosixPath(rel).suffix not in (".yaml", ".yml") or rel in owned:
+            # An intent's pipeline file is Ducta's: its descriptions come from the intent.
             continue
         missing_nodes = {
             n: {
@@ -684,12 +693,13 @@ def docs_assembler(root: Path, facts: DocsFacts) -> Callable[[ParsedAnswer], Ass
     return assemble
 
 
-def _docs_scope(facts: DocsFacts) -> Scope:
-    return Scope(
-        kind="proposal",
-        editable=frozenset({*facts.dataset_files.values(), *facts.pipeline_files.values()}),
-        purpose="docs",
-    )
+def docs_scope(files: Iterable[str]) -> Scope:
+    """A docs proposal writes these catalog and pipeline files only (their descriptions)."""
+    return Scope(access=LISTED, editable=frozenset(files), draft_kind="docs")
+
+
+def _docs_files(facts: DocsFacts) -> Set[str]:
+    return {*facts.dataset_files.values(), *facts.pipeline_files.values()}
 
 
 def propose_docs(
@@ -713,11 +723,13 @@ def propose_docs(
         provider,
         system=DOCS_PROMPT,
         first_message=message,
-        scope=_docs_scope(facts),
+        scope=docs_scope(_docs_files(facts)),
         request=note.strip() or "Document the project",
         max_attempts=max_attempts,
         on_attempt=on_attempt,
-        seen={rel: text_sha(read_text(root / rel)) for rel in _docs_scope(facts).editable},
+        seen={
+            rel: text_sha(read_text(root / rel)) for rel in docs_scope(_docs_files(facts)).editable
+        },
         should_stop=should_stop,
         assembler=docs_assembler(root, facts),
         again=AGAIN_PROPOSAL,
@@ -732,14 +744,19 @@ def propose_docs(
 def proposal_setup(
     root: Path, draft: Draft
 ) -> Tuple[Scope, str, Callable[[ParsedAnswer], Assembled], str]:
-    """What :func:`ducta.ai.builder.revise` needs to continue a proposal's conversation."""
+    """What :func:`ducta.ai.revise.revise` needs to continue a proposal's conversation."""
     root = Path(root).resolve()
     if draft.kind == "quality":
         facts = quality_facts(root, draft.pipeline or "", draft.target or "", draft.env or "dev")
         system = QUALITY_PROMPT.format(
             checks="\n".join(f"- {name}: {shape}" for name, shape in QUALITY_CHECKS.items())
         )
-        return _quality_scope(facts), system, quality_assembler(root, facts), AGAIN_PROPOSAL
+        return (
+            quality_scope(facts.pipeline_rel, facts.pipeline, facts.node),
+            system,
+            quality_assembler(root, facts),
+            AGAIN_PROPOSAL,
+        )
     docs = docs_facts(root, draft.env or "dev")
     # What the draft documented is no longer missing once applied; keep asking the same.
-    return _docs_scope(docs), DOCS_PROMPT, docs_assembler(root, docs), AGAIN_PROPOSAL
+    return docs_scope(_docs_files(docs)), DOCS_PROMPT, docs_assembler(root, docs), AGAIN_PROPOSAL

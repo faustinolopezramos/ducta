@@ -103,14 +103,14 @@
 
   /* ── Extended palette, harmonized with Blueprint ──────────────────────────
      No longer the node-type palette (those are neutral now — see --node-*).
-     What survives is the dependency lens, which needs two colours that mean
-     *direction*, not status: upstream and downstream. They're pulled toward the
-     petrol family so the canvas stays one temperature, and kept clear of
-     --success / --warning / --danger so a lens can never be misread as state. */
+     Kept for the few consumers that name a hue (tokens.ts, states.css). The
+     dependency lens has its own tokens below and no longer borrows from here. */
   --blue:   #2E6F99;
-  --green:  #0E7C66;
-  --amber:  #B4690E;
-  --red:    #BE3A34;
+  /* green / amber / red are the state colours under older names: aliases, so
+     there is exactly one success, one warning and one error colour. */
+  --green:  var(--success);
+  --amber:  var(--warning);
+  --red:    var(--danger);
   --purple: #6B6AA8;
   --teal:   #0E7C8A;
 
@@ -143,11 +143,15 @@
   --accent-bg: var(--primary-light);
 
   /* ── Dependency lens (upstream = where data comes from; downstream = blast
-   *    radius of a change). Directional colors, never reused for status. ────── */
-  --lens-up: var(--amber);
-  --lens-down: var(--blue);
-  --lens-up-soft: color-mix(in srgb, var(--amber) 10%, transparent);
-  --lens-down-soft: color-mix(in srgb, var(--blue) 10%, transparent);
+   *    radius of a change). Directional colours with hues of their own: orchid
+   *    and indigo. They used to borrow amber (identical to --warning, so a
+   *    warned node looked lens-highlighted) and a blue ΔE 16 from the petrol
+   *    selection. Now ΔE ≥ 44 from every state, brand and selection colour, and
+   *    ΔE 31–35 from each other. Borders/edges: 5.6–7.2:1 on the surface. ── */
+  --lens-up: #9C3FB0;
+  --lens-down: #3E5BC2;
+  --lens-up-soft: color-mix(in srgb, var(--lens-up) 10%, transparent);
+  --lens-down-soft: color-mix(in srgb, var(--lens-down) 10%, transparent);
 
   /* ── Pipeline canvas: node types + edges ─────────────────────────────────
    *    Semantic per node type, so a card's accent, its port dots and its
@@ -180,14 +184,16 @@
    *  (direction), and they must not be confusable. Each also carries a
    *  non-colour encoding, so greyscale and colour blindness lose nothing. */
   --layer-bronze: #8C5A2B;
-  --layer-silver: #6B7B85;
+  /* Silver is a blue-grey metal, not the text grey (ΔE 15 from --text-dim;
+     the old #6B7B85 was ΔE 4.8). 3.3:1 on --surface, a graphic. */
+  --layer-silver: #7A8FA8;
   --layer-gold:   #A8801F;
 
   /* Pipes are graphite so that only state and selection carry colour on the
-     canvas; #7D8E95 clears 3:1 on --bg, the floor for a meaningful graphic
+     canvas; #7A939B clears 3:1 on --bg, the floor for a meaningful graphic
      (WCAG 1.4.11). */
-  --edge:          #7D8E95;
-  --edge-strong:   #4E626A;
+  --edge:          #7A939B;
+  --edge-strong:   #45606A;
   --edge-hot:      var(--primary);
   --edge-dim-op:   0.15;
 
@@ -202,6 +208,11 @@
    *  rewritten at each call site so any other consumer is fixed too. */
   --bg-surface: var(--surface);
   --bg-subtle: var(--overlay-subtle);
+  /* Also referenced without a definition (DatasetPage badge, Breadcrumbs
+     hover, pipeline-focus, the error row in index.css). */
+  --surface-muted: color-mix(in srgb, var(--text) 5%, var(--surface));
+  --bg-muted: var(--surface-muted);
+  --errorBg: color-mix(in srgb, var(--danger) 10%, transparent);
 
   /* ── Canvas dot grid ─────────────────────────────────────────────────────── */
   --canvas-dot: color-mix(in srgb, var(--text) 7%, transparent);
@@ -217,8 +228,8 @@
   /* ── Surfaces / overlays / contrast ──────────────────────────────────────── */
   --surface-solid: var(--surface-elevated);
   --minimap-bg: var(--surface-elevated);
-  /* Previously used but never defined (states.css / glass.css). Warm-tinted so
-     hovers and glass panels stay on the Blueprint identity in both themes. */
+  /* Previously used but never defined (states.css / glass.css). Petrol-tinted
+     so hovers and glass panels stay on the Blueprint identity in both themes. */
   --surface-hover: color-mix(in srgb, var(--primary) 5%, var(--surface));
   --surface-glass: color-mix(in srgb, var(--surface) 82%, transparent);
   --glass-border: color-mix(in srgb, var(--border-hover) 60%, transparent);
@@ -229,19 +240,19 @@
   --glass-border-3: color-mix(in srgb, var(--primary) 18%, transparent);
   --danger-hover: color-mix(in oklab, var(--danger) 12%, transparent);
 
-  /* Text color to place on a filled accent / danger surface. */
-  --bg-contrast: #ffffff;
-  --bg-contrast-danger: #ffffff;
-  --on-accent: #ffffff;
+  /* Text color to place on a filled accent / danger surface. Aliases of the
+     one token per fill in ducta-theme.css, so they invert with the theme
+     (they were hardcoded, and white on the dark-mode cyan was 2.1:1). */
+  --bg-contrast: var(--primary-foreground);
+  --bg-contrast-danger: var(--danger-foreground);
+  --on-accent: var(--primary-foreground);
 
   /* ── Focus ring ──────────────────────────────────────────────────────────── */
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--primary);
 
-  /* ── Warning text on light surfaces ─────────────────────────────────────────
-     --warning (#B4690E) is a *surface* hue (dots, tints); as text on light it
-     is borderline, so text uses --warning-strong (#8A4F09 ≈ 5.4:1 on --bg).
-     In dark mode it resolves back to the vivid --warning. */
-  --warning-strong: #8A4F09;
+  /* --warning-strong lives in ducta-theme.css, per theme. It must NOT be set
+     here: this :root block loads later with the same specificity as
+     [data-theme="dark"], so a value here would override dark mode. */
 
   /* ── Semantic STATUS tokens (fg / bg / border) ───────────────────────────── */
   --status-idle-fg:     var(--text-dim);
@@ -281,34 +292,33 @@
  *    palette + status hues read well on dark as-is. ──────────────────────────── */
 [data-theme="dark"] {
   --canvas-dot: color-mix(in srgb, var(--text) 8%, transparent);
-  --edge: #587079;
-  --edge-strong: #95A9B1;
+  --edge: #4F6E79;
+  --edge-strong: #9AB4BD;
   --shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.4);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
   --shadow-xl: 0 20px 40px rgba(0, 0, 0, 0.6);
 
-  --overlay-subtle: rgba(255, 240, 230, 0.04);
-  --overlay-light: rgba(255, 240, 230, 0.06);
-  --overlay-light-strong: rgba(255, 240, 230, 0.12);
+  /* Cool white, the same family as the deep petrol ground (these were a warm
+     cream left over from an earlier terracotta palette). */
+  --overlay-subtle: rgba(227, 237, 241, 0.04);
+  --overlay-light: rgba(227, 237, 241, 0.06);
+  --overlay-light-strong: rgba(227, 237, 241, 0.12);
   --overlay-dark: rgba(0, 0, 0, 0.65);
   --glass-border-3: color-mix(in srgb, var(--primary) 22%, transparent);
 
-  --bg-contrast: #1A1513;
-  --bg-contrast-danger: #ffffff;
-  --on-accent: #1A1513;
-
   /* Lifted so the lens stays legible on the deep petrol surface. */
   --blue:   #7FB4DB;
-  --green:  #34D399;
-  --amber:  #FBBF24;
-  --red:    #F87171;
   --purple: #9E9DDB;
+
+  /* Dependency lens, lifted for the deep ground (7.2:1 / 6.9:1). */
+  --lens-up: #D98EE8;
+  --lens-down: #8DA2F5;
   --teal:   #45C5D6;
 
   /* Medallion layers, lifted for the same reason: the light-mode values are
      dark metals and read as near-black against the deep petrol ground. */
   --layer-bronze: #C08552;
-  --layer-silver: #9BB0BB;
+  --layer-silver: #B4C4D6;
   --layer-gold:   #D9B44A;
 }

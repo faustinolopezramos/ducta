@@ -88,3 +88,36 @@ class TestQualityTableRowsLevel:
 
         assert infer_process_output_level("Traceback (most recent call last):") == "ERROR"
         assert infer_process_output_level("26/11/18 WARN Utils: hostname") == "WARNING"
+
+
+class TestServerLogFormat:
+    """`ducta ui` printed raw loguru JSON on the terminal: `auto` is text on a
+    TTY, and the capture must still drop the server's own records then."""
+
+    def test_auto_is_text_on_a_terminal_and_json_otherwise(self, monkeypatch):
+        import sys
+
+        from ducta_server.utils.logging import resolve_log_format
+
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+        assert resolve_log_format("auto") == "text"
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: False, raising=False)
+        assert resolve_log_format("auto") == "json"
+        assert resolve_log_format("text") == "text"
+
+    def test_text_record_of_the_server_is_not_run_output(self):
+        from loguru import logger
+
+        from ducta_server.utils.logging import TEXT_LOG_FORMAT
+
+        lines = []
+        sink = logger.add(lambda m: lines.append(str(m).rstrip("\n")), format=TEXT_LOG_FORMAT)
+        try:
+            logger.info("node load finished")
+        finally:
+            logger.remove(sink)
+        capture = ProcessOutputCapture.__new__(ProcessOutputCapture)
+        capture.execution_id = "exec-1"
+        capture.manager = MagicMock()
+        capture._append_line(lines[0])
+        capture.manager._append_process_output.assert_not_called()

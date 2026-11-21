@@ -8,7 +8,7 @@ lists every option of a command.
 
 .. code-block:: bash
 
-   ducta template --template medallion_basic --project-name sales   # create a project
+   ducta init project --name sales                                  # create a project
    cd sales
    ducta check --env dev                                            # check it
    ducta start --env dev --pipeline etl \
@@ -32,9 +32,10 @@ of what it wrote, and an execution summary. ``-v`` / ``--verbose`` (before or
 after the command) adds debug lines; ``-q`` / ``--quiet`` keeps only errors.
 Everything is always in ``<project>/logs/ducta.log``, at debug level. Colour only
 on a terminal; ``FORCE_COLOR=1`` keeps it in a pipe. Spark's own console lines come
-from its JVM: ``DUCTA_SPARK_QUIET=known`` hides the few warnings every local run
-prints (loopback hostname, native Hadoop and the like) and keeps the rest, ``1``
-silences them all (the compact view below does that); errors still reach you.
+from its JVM: on a local run Ducta hides the few warnings every run prints (loopback
+hostname, native Hadoop, its own per-node scheduler pools and the like) and keeps
+the rest; ``-v`` shows them again. ``DUCTA_SPARK_QUIET=1`` silences them all (the
+compact view below does that), ``0`` keeps every one; errors still reach you.
 
 ``DUCTA_CONSOLE=compact`` is an optional short view — a header, one line per node
 (rows written, time, checks), a summary, and for a failure one block with the

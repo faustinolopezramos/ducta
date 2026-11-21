@@ -26,9 +26,9 @@ no backports to earlier versions.
 
 | Version | Supported |
 |---|---|
-| 0.3.1 and later 0.3.x | ✅ |
-| 0.3.0 | ❌ — upgrade to 0.3.1: its API server lets any signed-in account (a `viewer`) run code in the server process through `POST /api/projects/{id}/quality/failing-rows`, and so sign itself an admin token. |
-| ≤ 0.2.x | ❌ — upgrade: the same flaw. |
+| 0.4.x | ✅ |
+| 0.3.x | ❌ — upgrade to 0.4 (0.3.1 has the security fixes of its time; 0.3.0's API server lets any signed-in account (a `viewer`) run code in the server process through `POST /api/projects/{id}/quality/failing-rows`, and so sign itself an admin token). |
+| ≤ 0.2.x | ❌ — upgrade: the same flaw as 0.3.0. |
 
 ## Threat model
 

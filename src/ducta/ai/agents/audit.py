@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 
-from ducta.ai.agents.store import agent_dir, now
+from ducta.ai.store import agent_dir, now
 
 
 def audit_path(root: Path, agent: str) -> Path:

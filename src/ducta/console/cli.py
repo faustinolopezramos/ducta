@@ -214,8 +214,13 @@ def _wants_compact(parsed_args: argparse.Namespace) -> bool:
 
 
 def _wants_known_spark_noise_quieted(parsed_args: argparse.Namespace) -> bool:
-    """`ducta stream run`, unless ``-v`` / ``--log-level DEBUG`` asks to see everything."""
-    if parsed_args.subcommand != "stream" or getattr(parsed_args, "stream_command", None) != "run":
+    """Every command, unless ``-v`` / ``--log-level DEBUG`` asks to see everything.
+
+    Only `ducta stream run` used to get it, so a 3-node `start` printed the
+    scheduler-pool warning once per node (pools Ducta itself creates), plus the
+    hostname and native-hadoop notices. The filter applies to local sessions only.
+    """
+    if not parsed_args.subcommand:
         return False
     if getattr(parsed_args, "verbose", False):
         return False
@@ -360,9 +365,9 @@ class UnifiedCLI:
             os.environ["DUCTA_SPARK_QUIET"] = "1"
             self._set_spark_quiet = True
         if _wants_known_spark_noise_quieted(parsed_args) and "DUCTA_SPARK_QUIET" not in os.environ:
-            # Four harmless Spark warnings (hostname, native-hadoop, GC metrics, the
-            # adaptive-execution notice) that land in the middle of a running stream's
-            # output; see setting.session._KNOWN_NOISE_LOG4J2. `-v` shows them again.
+            # Harmless Spark warnings (hostname, native-hadoop, GC metrics, the
+            # adaptive-execution notice, Ducta's own per-node scheduler pools);
+            # see setting.session._KNOWN_NOISE_LOG4J2. `-v` shows them again.
             os.environ["DUCTA_SPARK_QUIET"] = "known"
             self._set_spark_quiet = True
         log_file = _log_file_for(parsed_args) if parsed_args.subcommand else None
@@ -394,6 +399,8 @@ class UnifiedCLI:
             "init": (validate_init_arguments, self._handle_init_command),
             "certify": (None, self._handle_certify_command),
             "profile": (validate_profile_arguments, self._handle_profile_command),
+            "intent": (None, self._handle_intent_command),
+            "compile": (None, self._handle_compile_command),
             "ai": (None, self._handle_ai_command),
             "skill": (None, self._handle_skill_command),
         }
@@ -604,6 +611,16 @@ class UnifiedCLI:
         from ducta.console.commands.profile_cmds import handle_profile
 
         return handle_profile(parsed_args)
+
+    def _handle_intent_command(self, parsed_args: argparse.Namespace) -> int:
+        from ducta.console.commands.intent_cmds import handle_intent
+
+        return handle_intent(parsed_args)
+
+    def _handle_compile_command(self, parsed_args: argparse.Namespace) -> int:
+        from ducta.console.commands.intent_cmds import handle_compile
+
+        return handle_compile(parsed_args)
 
     def _handle_ai_command(self, parsed_args: argparse.Namespace) -> int:
         from ducta.console.commands.ai_cmds import handle_ai
