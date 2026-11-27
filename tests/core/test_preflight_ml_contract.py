@@ -196,3 +196,54 @@ class TestHyperparamsConfig:
 
     def test_a_pipeline_with_none_is_untouched(self, tmp_path, monkeypatch):
         assert self._run(tmp_path, monkeypatch, "").ok
+
+    # ── what loads but does not do what was meant (warnings) ──────────────────
+
+    PATH_KEY = "hyperparams_config: {path: search.yaml, key: churn}\n"
+
+    def _warnings(self, tmp_path, monkeypatch, file, hyperparams=""):
+        report = self._run(tmp_path, monkeypatch, hyperparams + self.PATH_KEY, file=file)
+        assert report.ok, report.errors
+        return " | ".join(report.warnings)
+
+    def test_an_objective_on_a_test_metric_is_a_warning(self, tmp_path, monkeypatch):
+        file = self.GOOD_FILE.replace("val_auc", "test_auc")
+        assert "is a test metric" in self._warnings(tmp_path, monkeypatch, file)
+
+    def test_minimizing_a_negated_sklearn_score_is_a_warning(self, tmp_path, monkeypatch):
+        file = self.GOOD_FILE.replace(
+            "val_auc, type: maximize", "neg_mean_squared_error, type: minimize"
+        )
+        assert "would keep the worst model" in self._warnings(tmp_path, monkeypatch, file)
+
+    def test_a_fixed_hyperparameter_one_letter_off_the_space_is_a_warning(
+        self, tmp_path, monkeypatch
+    ):
+        warnings = self._warnings(
+            tmp_path, monkeypatch, self.GOOD_FILE, "hyperparams: {max_dept: 3}\n"
+        )
+        assert "'max_dept' is not in the search space" in warnings
+        assert "did you mean 'max_depth'?" in warnings
+
+    def test_a_number_written_as_text_is_a_warning(self, tmp_path, monkeypatch):
+        warnings = self._warnings(
+            tmp_path, monkeypatch, self.GOOD_FILE, "hyperparams: {max_depth: '4'}\n"
+        )
+        assert "max_depth is the text '4'" in warnings and "[2, 4]" in warnings
+
+    def test_unrelated_names_say_nothing(self, tmp_path, monkeypatch):
+        # Parameters only fixed, or only searched, are the common case.
+        assert (
+            self._warnings(
+                tmp_path, monkeypatch, self.GOOD_FILE, "hyperparams: {n_estimators: 100}\n"
+            )
+            == ""
+        )
+
+    def test_a_node_s_own_hyperparameters_are_checked_too(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "search.yaml").write_text(self.GOOD_FILE)
+        report = _report(
+            tmp_path, monkeypatch, NODE + "  hyperparams: {max_dept: 3}\n", self.PATH_KEY
+        )
+        assert any("hyperparams of the node 'train'" in w for w in report.warnings)

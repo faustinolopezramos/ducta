@@ -332,7 +332,7 @@ class TestACallerSuppliesItsOwnCertificateCheck:
             stores.context, pipeline="churn", certificate_check=lambda cid: cid == "cert-ok"
         )
 
-        by_id = dict(zip(frame["certificate_id"], frame["certificate_ok"]))
+        by_id = dict(zip(frame["certificate_id"], frame["certificate_ok"], strict=True))
         assert bool(by_id["cert-ok"]) is True
         assert bool(by_id["cert-bad"]) is False
         # A run with no certificate id is not asked about: the column stays empty for it.

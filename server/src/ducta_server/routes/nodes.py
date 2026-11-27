@@ -128,7 +128,7 @@ async def get_node(
     try:
         spec, commit_sha = node_svc.get_node(name)
     except NodeNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.message)
+        raise HTTPException(status_code=404, detail=exc.message) from exc
     return NodeResponse(name=name, spec=spec, commit_sha=commit_sha)
 
 
@@ -155,7 +155,7 @@ async def update_node(
             name, body.spec, expected_sha=body.expected_commit_sha, pipeline=pipeline
         )
     except (ConfigFileNotFoundError, ConfigValidationError) as exc:
-        raise HTTPException(status_code=400, detail=exc.message)
+        raise HTTPException(status_code=400, detail=exc.message) from exc
     return NodeResponse(name=name, spec=body.spec, commit_sha=commit_sha)
 
 
@@ -175,9 +175,9 @@ async def delete_node(
     try:
         node_svc.delete_node(name, expected_sha=expected_commit_sha)
     except NodeNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.message)
+        raise HTTPException(status_code=404, detail=exc.message) from exc
     except (ConfigFileNotFoundError, ConfigValidationError) as exc:
-        raise HTTPException(status_code=400, detail=exc.message)
+        raise HTTPException(status_code=400, detail=exc.message) from exc
 
 
 @router.get(
@@ -251,7 +251,7 @@ async def get_node_code_ast(
         else:
             info = node_svc.get_node_python_file(name)
     except NodeNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.message)
+        raise HTTPException(status_code=404, detail=exc.message) from exc
     except ValueError:
         return NodeAstResponse()
 
@@ -287,7 +287,7 @@ async def get_node_code_ast(
             if node.returns:
                 try:
                     return_type = ast.unparse(node.returns)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 — logged: answered as an error, the server keeps serving
                     logger.debug(
                         "Could not unparse return type annotation for function '{fn}': {exc}",
                         fn=node.name,

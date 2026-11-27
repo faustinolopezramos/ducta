@@ -25,7 +25,9 @@ Project layout
 
 - Past a few dozen datasets, split the catalog by layer (``catalog/bronze.yaml``,
   ``catalog/silver.yaml``, …) and move reusable quality profiles to
-  ``quality/profiles.yaml``; ``ducta init project`` writes that layout. The naming
+  ``quality/profiles.yaml``; ``ducta init project`` writes that layout. When a
+  pipeline's checks outgrow its file, move them to ``quality/pipelines/<pipeline>.yaml``
+  (same blocks, see :doc:`quality`). The naming
   conventions are in :ref:`configuration <catalog-folder>` (*Conventions*).
 - Keep a pipeline's YAML and its Python side by side: ``run: pipelines.daily:clean``
   points at ``pipelines/daily.py``.

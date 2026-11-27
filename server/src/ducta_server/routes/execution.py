@@ -644,7 +644,7 @@ async def stream_logs_ws(
                     await websocket.send_json({"type": "heartbeat", "timestamp": now.isoformat()})
 
                     last_activity = now
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 — logged: answered as an error, the server keeps serving
                     logger.debug(
                         "WebSocket heartbeat send failed (socket likely closed): {exc}", exc=exc
                     )
@@ -666,7 +666,7 @@ async def stream_logs_ws(
                         return
             except asyncio.CancelledError:
                 return
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — logged: answered as an error, the server keeps serving
                 logger.debug("WebSocket heartbeat loop exiting unexpectedly: {exc}", exc=exc)
                 return
 
@@ -683,7 +683,7 @@ async def stream_logs_ws(
                     await websocket.send_bytes(msgpack.packb(data, use_bin_type=True))
                 else:
                     await websocket.send_json(data)
-            except Exception:
+            except Exception:  # noqa: BLE001 — answered as an error, the server keeps serving
                 break
 
         await websocket.close(code=1000, reason="Stream completed")
@@ -691,15 +691,15 @@ async def stream_logs_ws(
     except ExecutionNotFoundError as exc:
         try:
             await websocket.close(code=1008, reason=f"Execution not found: {exc.message}")
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: answered as an error, the server keeps serving
             pass
     except WebSocketDisconnect:
         pass
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logged: answered as an error, the server keeps serving
         logger.exception("WebSocket error for execution {id}: {exc}", id=execution_id, exc=exc)
         try:
             await websocket.close(code=1011, reason="Internal server error")
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: answered as an error, the server keeps serving
             pass
     finally:
         hb_task.cancel()

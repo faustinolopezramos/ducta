@@ -177,7 +177,7 @@ class TestFailureBlock:
         )
         try:
             _raise_in(user_file, cause)
-        except Exception as caught:
+        except Exception as caught:  # noqa: BLE001 — captures the test's own raised cause
             cause = caught
         error = PipelineExecutionError(
             pipeline="etl", message="failed", failed_nodes=["transform"], cause=cause

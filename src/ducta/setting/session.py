@@ -178,7 +178,7 @@ class SparkSessionManager:
                 return False
             _ = session.version
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: Spark session cleanup is best-effort
             logger.debug("Session validation failed for {}: {}", session_key, e)
             return False
 
@@ -225,7 +225,7 @@ class SparkSessionManager:
                 is_active = getattr(query, "isActive", None)
                 if bool(is_active() if callable(is_active) else is_active):
                     return True
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: Spark session cleanup is best-effort
             return False
         return False
 
@@ -240,7 +240,7 @@ class SparkSessionManager:
         def context_of(candidate: Any) -> Any:
             try:
                 return getattr(candidate, "sparkContext", None)
-            except Exception:
+            except Exception:  # noqa: BLE001 — falls back: Spark session cleanup is best-effort
                 return None
 
         context = context_of(session)
@@ -268,7 +268,7 @@ class SparkSessionManager:
                 logger.debug("Stopped Spark session: {}", session_key)
             except (ValueError, OSError):
                 pass
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: Spark session cleanup is best-effort
                 logger.warning("Error stopping session {}: {}", session_key, e)
 
     @classmethod
@@ -290,7 +290,7 @@ class SparkSessionManager:
         try:
             streams = getattr(session, "streams", None)
             active_queries = getattr(streams, "active", []) if streams is not None else []
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: Spark session cleanup is best-effort
             return
 
         if not isinstance(active_queries, (list, tuple, set)):
@@ -313,9 +313,9 @@ class SparkSessionManager:
             except TypeError:
                 try:
                     query.awaitTermination()  # type: ignore[attr-defined]
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: Spark session cleanup is best-effort
                     pass
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: Spark session cleanup is best-effort
                 logger.debug("Could not stop active streaming query gracefully: {}", e)
 
     @classmethod
@@ -515,7 +515,7 @@ class SparkSessionFactory:
             if jars:
                 builder = builder.config("spark.jars", ",".join(jars))
                 logger.info("Registered {} JDBC driver JAR(s) with Spark", len(jars))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: Spark session cleanup is best-effort
             logger.debug("Could not register JDBC driver JARs: {}", e)
         return builder
 
@@ -660,7 +660,7 @@ class SparkSessionFactory:
                 continue
             try:
                 builder = builder.config(k, v)
-            except Exception:
+            except Exception:  # noqa: BLE001 — logged: Spark session cleanup is best-effort
                 # The name only: Spark settings carry keys and tokens (`fs.s3a.secret.key`…).
                 logger.debug("Failed to apply Spark config {}", k, exc_info=True)
         return builder

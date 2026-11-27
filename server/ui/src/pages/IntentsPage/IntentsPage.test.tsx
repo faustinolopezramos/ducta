@@ -11,6 +11,7 @@ const inSync: IntentSummary = {
   next_step: "",
   edited_by: "model",
   verified: { ok: true, examples: "3/3" },
+  type: "batch",
 };
 const changed: IntentSummary = {
   name: "customer_ltv",
@@ -19,12 +20,27 @@ const changed: IntentSummary = {
   next_step: "ducta compile customer_ltv",
   edited_by: "model",
   verified: {},
+  type: "batch",
+};
+const stream: IntentSummary = {
+  name: "events_clean",
+  state: "in_sync",
+  details: [],
+  next_step: "",
+  edited_by: "model",
+  verified: { ok: true, examples: "1/1" },
+  type: "streaming",
 };
 
 const detail: IntentDetail = {
   ...inSync,
   want: "Net sales per store and calendar day of the sale.",
   inputs: { raw_sales: "raw_sales", raw_returns: "raw_returns" },
+  stream_source: null,
+  lookups: {},
+  output_mode: null,
+  ml_stage: null,
+  input_intents: {},
   produces: "gold.sales.daily_store_sales",
   columns: [
     { name: "store_id", type: "string", not_null: true, min: null, max: null, tolerance: null, in_grain: true },
@@ -55,6 +71,19 @@ const detail: IntentDetail = {
   files: ["pipelines/daily_store_sales.yaml", "pipelines/daily_store_sales.py"],
 };
 
+const streamDetail: IntentDetail = {
+  ...detail,
+  ...stream,
+  want: "Valid events with the segment of their customer.",
+  inputs: { events: "raw.shop.events", customers: "silver.crm.customers" },
+  stream_source: "raw.shop.events",
+  lookups: { customers: "silver.crm.customers" },
+  output_mode: "append",
+  input_intents: { "silver.crm.customers": "customers_dim" },
+  produces: "bronze.shop.events_clean",
+  lock: { ...detail.lock!, verified: { ...detail.lock!.verified, examples: "1/1" } },
+};
+
 const calls: { method: string; url: string }[] = [];
 let permissions: string[] = ["*"];
 
@@ -63,7 +92,18 @@ vi.mock("../../api/client", () => {
     get: (url: string) => {
       calls.push({ method: "get", url });
       if (url === "/auth/me") return Promise.resolve({ data: { id: "u", username: "u", permissions } });
-      if (url.endsWith("/intents")) return Promise.resolve({ data: [inSync, changed] });
+      if (url.endsWith("/intents")) return Promise.resolve({ data: [inSync, changed, stream] });
+      if (url.endsWith("/intents/events_clean")) return Promise.resolve({ data: streamDetail });
+      if (url.endsWith("/intents/store_features"))
+        return Promise.resolve({
+          data: {
+            ...detail,
+            name: "store_features",
+            type: "ml",
+            ml_stage: "feature_engineering",
+            inputs: { raw_sales: "raw_sales" },
+          },
+        });
       if (url.endsWith("/intents/daily_store_sales")) return Promise.resolve({ data: detail });
       if (url.endsWith("/intents/customer_ltv"))
         return Promise.resolve({ data: { ...detail, ...changed, lock: null, files: [] } });
@@ -110,6 +150,43 @@ describe("IntentsPage", () => {
     expect(within(pane).getByText("Rules 5/5 on 5,000 sample rows")).toBeTruthy();
     expect(within(pane).getByText("freshness: checked when the pipeline runs")).toBeTruthy();
     expect(within(pane).getByText("ollama/qwen2.5-coder:14b")).toBeTruthy();
+  });
+
+  it("tags the intents that are not batch, in the list and in the header", async () => {
+    renderAt("/p/demo/intents?intent=events_clean");
+    const list = await screen.findByRole("list", { name: "Intents" });
+    expect(await within(list).findByText("stream")).toBeTruthy();
+    expect(within(list).getAllByText(/^(stream|ml)$/)).toHaveLength(1); // batch carries no tag
+    const pane = await screen.findByRole("region", { name: "Intent events_clean" });
+    expect(within(pane).getByText("stream")).toBeTruthy();
+  });
+
+  it("shows what a stream reads, links the intent behind a lookup, and how it was proved", async () => {
+    renderAt("/p/demo/intents?intent=events_clean");
+    const pane = await screen.findByRole("region", { name: "Intent events_clean" });
+    expect(await within(pane).findByText("raw.shop.events")).toBeTruthy();
+    expect(within(pane).getByText("Looks up")).toBeTruthy();
+    const link = within(pane).getByRole("link", { name: "← customers_dim" });
+    expect(link.getAttribute("href")).toBe("/p/demo/intents?intent=customers_dim");
+    expect(within(pane).getByText("append")).toBeTruthy();
+    expect(within(pane).getByText("Static check + preflight + stream plan")).toBeTruthy();
+    expect(within(pane).getByText("Examples 1/1 — each a real micro-batch (append)")).toBeTruthy();
+  });
+
+  it("shows a batch intent's inputs", async () => {
+    renderAt();
+    const pane = await screen.findByRole("region", { name: "Intent daily_store_sales" });
+    expect(within(pane).getByText("From")).toBeTruthy();
+    expect(within(pane).getByText("raw_returns")).toBeTruthy();
+    expect(within(pane).queryByText("ML stage")).toBeNull();
+  });
+
+  it("shows an ML intent's stage", async () => {
+    renderAt("/p/demo/intents?intent=store_features");
+    const pane = await screen.findByRole("region", { name: "Intent store_features" });
+    expect(await within(pane).findByText("ML stage")).toBeTruthy();
+    expect(within(pane).getByText(/feature engineering/)).toBeTruthy();
+    expect(within(pane).getByText("ml")).toBeTruthy();
   });
 
   it("says why a stale intent is stale, and offers to compile one never compiled", async () => {

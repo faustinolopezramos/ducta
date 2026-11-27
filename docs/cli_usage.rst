@@ -268,24 +268,30 @@ comments).
    ducta config list-pipelines [--env ENV] [--filter TEXT] [--output-format table|json|list]
    ducta config pipeline-info --pipeline NAME [--env ENV]
    ducta config schema [--out DIR]
-   ducta config show [--env ENV] [--pipeline NAME] [--format yaml|toml|json] [--engine | --ml]
+   ducta config show [--env ENV] [--pipeline NAME] [--format yaml|toml|json] [--engine | --ml | --quality]
    ducta config explain PATH [--env ENV]
    ducta config diff ENV_A ENV_B
    ducta config convert --to yaml|toml|json --out DIR
 
 - ``validate`` checks the schema and every reference between files, then
   imports each node's function and checks its signature — without starting
-  Spark. Every problem is reported with its file and line. ``--output-format json``
-  prints one JSON document instead (every problem with file, line, node and fix) for
-  CI and AI assistants; the exit code is the same.
-- ``schema`` prints the JSON Schema of ``ducta.yaml``, ``catalog.yaml`` and
-  pipeline files; ``--out .`` refreshes ``.ducta/schema/`` for editor
+  Spark. Every problem is reported with its file and line. It also prints warnings
+  that never fail it: ``Wiring:`` (a dataset no node writes, a stream writing a catalog
+  dataset by path, ``type: hybrid`` with no stream) and ``Quality:`` (a check naming a
+  column the dataset's contract does not declare). ``--output-format json`` prints one
+  JSON document instead (every problem with file, line, node and fix; the warnings
+  under ``wiring``) for CI and AI assistants; the exit code is the same.
+- ``schema`` prints the JSON Schema of ``ducta.yaml``, ``catalog.yaml``, pipeline
+  files, the search file (``hyperparams.yaml``) and the quality files
+  (``quality/pipelines/``); ``--out .`` refreshes ``.ducta/schema/`` for editor
   completion.
 - ``show`` prints the project as it resolves for an environment — templates,
   defaults and overrides applied — in any of the three formats; ``--engine``
   prints the five documents the engine reads; ``--ml`` prints what each ML node will
   be given (its split and where it was declared, whether it must apply it, its merged
-  hyperparameters and model version — see :doc:`mlops`).
+  hyperparameters and model version, and what a ``--search`` would run — see
+  :doc:`mlops`); ``--quality`` prints what each node checks (per input the block that
+  applies, per output its checks and gate, each with its file — see :doc:`quality`).
 - ``explain`` says where one value comes from (file, template, defaults or
   environment), with the file and line of each step.
 - ``diff`` lists every value that differs between two environments.

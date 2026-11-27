@@ -8,6 +8,7 @@ environment name derived by three subtly different precedence orders.
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 
 import pytest
@@ -170,7 +171,7 @@ class TestStrictModuleImport:
 class TestImmutability:
     def test_settings_cannot_be_mutated_mid_run(self):
         s = CoreSettings.from_context(_ctx())
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             s.max_parallel_nodes = 99
 
     def test_to_dict_round_trips_every_field(self):

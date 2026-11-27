@@ -67,6 +67,12 @@ goes under `metadata:` (allowed in `ducta.yaml`, on pipelines and on nodes).
 
 `input_path`/`output_path` are not settings: use `paths`.
 
+Most projects need only what `ducta init project` writes (`mode`, `max_parallel_nodes`,
+`evidence_level`, `spark_config`, `log_level`, `fail_on_error`, `mlops_*`); treat the rest
+as advanced. The blocks (`mlflow`, `run_lock`, `chain`, `quality`, `mlops`, `ingestion`,
+`format_policy`) take only the keys Ducta reads — any other is an error with a suggestion
+(`mlflow.tracking_urii` → `tracking_uri`). `ml_info` is set by Ducta, never in `settings`.
+
 ## Defaults and pipeline templates
 
 `defaults` in `ducta.yaml` (and, for nodes, in a pipeline file) gives datasets and nodes

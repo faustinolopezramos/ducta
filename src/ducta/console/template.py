@@ -84,7 +84,7 @@ class TemplateCommand:
         except TemplateError as e:
             logger.error("Template error: {}", e)
             return e.exit_code
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Unexpected error: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -215,7 +215,7 @@ class TemplateCommand:
 
             return ExitCode.SUCCESS.value
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Template generation failed: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -303,6 +303,11 @@ class TemplateCommand:
         )
         tip.append(". README.md walks through it.", style="dim")
         out.print(tip, soft_wrap=True)
+        agent = Text("  ")
+        agent.append("With a coding agent: ", style="dim")
+        agent.append("ducta skill install", style="cyan")
+        agent.append(" teaches it this project's format and checks.", style="dim")
+        out.print(agent, soft_wrap=True)
 
 
 def handle_template_command(parsed_args) -> int:

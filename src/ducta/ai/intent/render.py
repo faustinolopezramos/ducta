@@ -113,10 +113,40 @@ def owned_files(root: Path, intent: Intent) -> List[str]:
 
 
 def signature_params(intent: Intent) -> List[str]:
+    if intent.is_stream:
+        # A stream transform: the stream, and its params (the lookups are in them).
+        return ["df", "params"]
     params = list(intent.inputs)
     if intent.requires_dates:
         params += ["start_date", "end_date"]
     return params
+
+
+def signature(intent: Intent) -> str:
+    """The function the model writes, as a ``def`` line (without the colon)."""
+    if intent.is_stream:
+        return f"def {intent.node}(df, params)"
+    return f"def {intent.node}({', '.join(signature_params(intent) + ['**kwargs'])})"
+
+
+def registration(intent: Intent) -> str:
+    """What makes a streaming intent's transform runnable: Ducta registers it by name."""
+    return (
+        "\n\ndef register_transforms(registry):\n"
+        f"    registry.register({intent.node!r}, {intent.node})\n"
+    )
+
+
+def with_registration(intent: Intent, source: str) -> str:
+    """*source* with ``register_transforms`` at the end, unless it has one."""
+    if not intent.is_stream or "def register_transforms" in source:
+        return source
+    return source.rstrip("\n") + "\n" + registration(intent)
+
+
+def module_path(folder: str, intent: Intent) -> str:
+    """The dotted module a node runs: ``pipelines.daily_sales``."""
+    return f"{folder.replace('/', '.')}.{intent.name}"
 
 
 def module_header(intent: Intent) -> str:
@@ -135,38 +165,95 @@ def with_header(intent: Intent, source: str) -> str:
 
 
 def stub_module(intent: Intent) -> str:
-    params = ", ".join(signature_params(intent) + ["**kwargs"])
-    return f"{module_header(intent)}\n\ndef {intent.node}({params}):\n    {STUB}\n"
+    stub = f"{module_header(intent)}\n\n{signature(intent)}:\n    {STUB}\n"
+    return with_registration(intent, stub)
 
 
 def is_stub(source: str) -> bool:
     return STUB in source
 
 
-def pipeline_yaml(intent: Intent, folder: str) -> str:
+def lookup_writers(root: Path, intent: Intent) -> List[str]:
+    """The pipelines writing a streaming intent's lookups: it runs after them.
+
+    A stream's own input never makes it wait (it reads as data arrives), but the
+    tables it looks up must exist before it starts — a hybrid flow made of a
+    batch intent and a streaming one is ordered by this ``depends_on``.
+    """
+    if not intent.lookups:
+        return []
+    from ducta.setting.project.loader import read_project
+
+    wanted = set(intent.lookups.values())
+    try:
+        pipelines = read_project(Path(root), expand=False).pipelines or {}
+    except Exception:  # noqa: BLE001 — the project's own validation says why
+        return []
+    out: List[str] = []
+    for pname, pipe in pipelines.items():
+        if pname == intent.pipeline:
+            continue
+        for node in ((pipe or {}).get("nodes") or {}).values():
+            writes = list((node or {}).get("outputs") or []) if isinstance(node, dict) else []
+            if wanted & set(writes) and pname not in out:
+                out.append(pname)
+    return sorted(out)
+
+
+def pipeline_yaml(intent: Intent, folder: str, depends_on: Optional[List[str]] = None) -> str:
     quality: Dict[str, Any] = {"fail_fast": False, "checks": all_checks(intent)}
     quality["gate"] = {"max_errors": 0}
-    node: Dict[str, Any] = {
-        "description": _first_line(intent.want),
-        "run": f"{folder}.{intent.name}:{intent.node}",
-        "inputs": dict(intent.inputs),
-        "outputs": [intent.produces],
-        "quality": quality,
-    }
+    node: Dict[str, Any] = {"description": _first_line(intent.want)}
+    if intent.is_stream:
+        node.update(kind="stream", stream=_stream_block(intent, folder))
+    else:
+        node.update(
+            run=f"{module_path(folder, intent)}:{intent.node}",
+            inputs=dict(intent.inputs),
+            outputs=[intent.produces],
+        )
+        if intent.ml_stage:
+            node["ml_stage"] = intent.ml_stage
+    # A stream checks each micro-batch: a blocking gate sets the batch aside (quarantine).
+    node["quality"] = quality
     doc: Dict[str, Any] = {
         "description": _first_line(intent.want),
-        "type": "batch",
+        "type": intent.type,
         "requires_dates": intent.requires_dates,
-        "nodes": {intent.node: node},
     }
+    if depends_on:
+        doc["depends_on"] = list(depends_on)
+    doc["nodes"] = {intent.node: node}
     header = (
         f"# Compiled from {INTENTS_DIR}/{intent.name}{INTENT_SUFFIX} by `ducta compile`.\n"
         "# Change the intent and compile again; the checks below come from it.\n"
     )
+    if intent.is_stream and intent.grain:
+        # The checks run on each micro-batch: the grain holds within one, not across.
+        header += (
+            f"# grain [{', '.join(intent.grain)}] is checked per micro-batch: rows repeated "
+            "across batches are not caught (dedupe in the transform if it matters).\n"
+        )
     body = yaml.safe_dump(
         doc, sort_keys=False, allow_unicode=True, width=100, default_flow_style=None
     )
     return header + body
+
+
+def _stream_block(intent: Intent, folder: str) -> Dict[str, Any]:
+    """A streaming intent's ``stream:``: its datasets by catalog name, its transform."""
+    block: Dict[str, Any] = {
+        "input": intent.source[1],
+        "transform": {"key": intent.node, "module": module_path(folder, intent)},
+    }
+    if intent.lookups:
+        block["lookups"] = dict(intent.lookups)
+    block["output"] = intent.produces
+    streaming: Dict[str, Any] = {"output_mode": intent.output_mode}
+    if intent.stream.get("trigger"):
+        streaming["trigger"] = dict(intent.stream["trigger"])
+    block["streaming"] = streaming
+    return block
 
 
 def _first_line(text: str) -> str:
@@ -180,7 +267,7 @@ def render(root: Path, intent: Intent, module_source: Optional[str] = None) -> D
     """Project-relative path → full text, for the files *intent* compiles into."""
     folder = code_folder(root)
     return {
-        pipeline_rel(intent): pipeline_yaml(intent, folder),
+        pipeline_rel(intent): pipeline_yaml(intent, folder, lookup_writers(root, intent)),
         module_rel(folder, intent): module_source
         if module_source is not None
         else stub_module(intent),
@@ -202,7 +289,7 @@ def refresh_pipeline(root: Path, intent: Intent) -> Optional[str]:
     target = Path(root) / rel
     if not target.is_file():
         return None  # not compiled yet: `ducta compile` (or --stub) writes it
-    text = pipeline_yaml(intent, code_folder(root))
+    text = pipeline_yaml(intent, code_folder(root), lookup_writers(root, intent))
     if target.read_text(encoding="utf-8") == text:
         return None
     atomic_write_text(target, text)

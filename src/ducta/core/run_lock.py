@@ -164,11 +164,11 @@ class _FileLeaseStore(_LeaseStore):
         while True:
             try:
                 fd = os.open(str(guard), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            except FileExistsError:
+            except FileExistsError as exc:
                 if self._take_over_if_stale(guard):
                     continue
                 if time.monotonic() >= deadline:
-                    raise LeaseGuardBusy(f"lease guard {guard.name} is busy")
+                    raise LeaseGuardBusy(f"lease guard {guard.name} is busy") from exc
                 time.sleep(0.02)
                 continue
             try:

@@ -227,7 +227,9 @@ ducta start --env dev --pipeline sales_daily \
 
 Ducta reads `raw_sales`, runs `clean_sales`, validates the output, writes
 `silver.sales.clean_sales`, and records a run certificate — all from that
-configuration.
+configuration. Ducta accepts more than most projects need: the
+[recommended path](https://github.com/faustinolopezramos/ducta/blob/main/docs/configuration.rst#the-recommended-path)
+says what to use first and what to leave for later.
 
 ### YAML, TOML or JSON
 

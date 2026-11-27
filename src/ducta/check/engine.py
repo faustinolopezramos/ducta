@@ -224,7 +224,7 @@ def _execute_check(
             check_config._history = history if history is not None else []
         logger.debug(f"Executing check '{registry_key}' (as '{check_name}')")
         result = check.run(df, check_config, adapter, context_datasets)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
         logger.error(f"Error executing check '{check_name}': {e}")
         return _build_execution_error_result(check_name, e)
 
@@ -474,7 +474,7 @@ class SanityPhaseRunner:
 
         try:
             adapter = DFAdapter(df)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
             logger.error(f"Failed to create DFAdapter for node '{node_name}': {e}")
             return QualityReport(
                 dataset_name=node_name,
@@ -938,7 +938,7 @@ class ValidationPhaseRunner:
                     pipeline_name=pipeline_name,
                 )
                 logger.debug(f"Updated history for '{dataset_name}'")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
                 logger.warning(f"Failed to update history: {e}")
                 report.persistence_warnings.append(f"Failed to update history: {e}")
 
@@ -1029,7 +1029,7 @@ class ValidationPhaseRunner:
         except ImportError:
             logger.debug("Quality gate module not available, using default score")
             return 1.0
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
             logger.warning(f"Failed to compute quality score: {e}")
             return 1.0
 
@@ -1062,7 +1062,7 @@ class ValidationPhaseRunner:
         try:
             self.storage.save_report(report.to_dict(), run_id, dataset_name, pipeline_name)
             logger.debug(f"Saved validation report {run_id}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
             logger.warning(f"Failed to save validation report: {e}")
             report.persistence_warnings.append(f"Failed to save validation report: {e}")
 
@@ -1092,7 +1092,7 @@ class ValidationPhaseRunner:
         try:
             self._create_and_save_baseline(df, adapter, dataset_name, pipeline_name)
             logger.debug(f"Created baseline for '{dataset_name}'")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
             logger.warning(f"Failed to create baseline: {e}")
             report.persistence_warnings.append(f"Failed to create baseline: {e}")
 
@@ -1126,7 +1126,7 @@ class ValidationPhaseRunner:
                     self.storage.save_gate_result(
                         dq_gate_result.to_dict(), run_id, dataset_name, pipeline_name
                     )
-                except Exception as ge:
+                except Exception as ge:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
                     logger.warning(f"Failed to save gate result: {ge}")
                     report.persistence_warnings.append(f"Failed to save gate result: {ge}")
             return dq_gate_result
@@ -1224,7 +1224,7 @@ class ValidationPhaseRunner:
                             str(k): int(v) for k, v in col_data.value_counts().head(100).items()
                         },
                     }
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
                 logger.warning(f"Failed to profile column '{column}': {e}")
 
         self.storage.save_baseline(baseline, dataset_name, pipeline_name)

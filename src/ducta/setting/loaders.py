@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Union
 
 try:
     import yaml  # type: ignore
-except Exception:  # pragma: no cover - yaml is optional, handled in load()
+except Exception:  # pragma: no cover - yaml is optional, handled in load()  # noqa: BLE001 — falls back: an optional parser that fails means the text is not that format
     yaml = None  # type: ignore
 
 from ducta.setting.exceptions import ConfigLoadError
@@ -185,14 +185,14 @@ class ConfigLoaderFactory:
             if not isinstance(parsed, dict):
                 return None
             return parsed
-        except Exception:
+        except Exception:  # noqa: BLE001 — an optional parser that fails means the text is not that format
             if yaml is not None:
                 try:
                     parsed = load_yaml(text)
                     if not isinstance(parsed, dict):
                         return None
                     return parsed or {}
-                except Exception:
+                except Exception:  # noqa: BLE001 — falls back: an optional parser that fails means the text is not that format
                     return None
         return None
 

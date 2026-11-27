@@ -51,6 +51,7 @@ def test_the_list_shows_each_intent_and_its_state(workspace: Path):
             "next_step": "ducta compile daily_store_sales",
             "edited_by": None,
             "verified": {},
+            "type": "batch",
         }
     ]
 
@@ -105,3 +106,24 @@ def test_verify_answers_429_when_the_proofs_are_all_running(workspace: Path, mon
     finally:
         for _ in held:
             intents_route._VERIFYING.release()
+
+
+def test_a_streaming_intent_reads_with_its_stream_and_lookups(workspace: Path, project: Path):
+    from tests.intent.intent_kinds_support import STREAM_INTENT
+
+    (project / "intents" / "events_clean.intent.yaml").write_text(STREAM_INTENT)
+    client = _client(workspace, ["viewer"])
+    listed = {i["name"]: i["type"] for i in client.get("/api/projects/shop/intents").json()}
+    assert listed == {"daily_store_sales": "batch", "events_clean": "streaming"}
+    detail = client.get("/api/projects/shop/intents/events_clean").json()
+    assert detail["type"] == "streaming"
+    assert detail["stream_source"] == "raw.shop.events"
+    assert detail["lookups"] == {"customers": "silver.crm.customers"}
+    assert detail["output_mode"] == "append" and detail["ml_stage"] is None
+    assert detail["input_intents"] == {}
+    # A batch intent producing the looked-up table: the stream's detail names it.
+    (project / "intents" / "customers_dim.intent.yaml").write_text(
+        "intent: 1\nwant: x\nfrom: [raw_sales]\nproduces: silver.crm.customers\n"
+    )
+    detail = client.get("/api/projects/shop/intents/events_clean").json()
+    assert detail["input_intents"] == {"silver.crm.customers": "customers_dim"}

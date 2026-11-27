@@ -52,8 +52,8 @@ class QualityReportSerializer:
     def to_spark_dataframe(report: QualityReport, context: Any):
         try:
             spark = context.spark
-        except AttributeError:
-            raise ValueError("context must have 'spark' attribute (SparkSession)")
+        except AttributeError as exc:
+            raise ValueError("context must have 'spark' attribute (SparkSession)") from exc
         records = QualityReportSerializer.to_dict_records(report)
         if not records:
             return spark.createDataFrame(
@@ -95,8 +95,8 @@ class GateResultSerializer:
     def to_spark_dataframe(gate_result: Any, context: Any):
         try:
             spark = context.spark
-        except AttributeError:
-            raise ValueError("context must have 'spark' attribute (SparkSession)")
+        except AttributeError as exc:
+            raise ValueError("context must have 'spark' attribute (SparkSession)") from exc
         data = GateResultSerializer.to_dict(gate_result)
         data["triggered_rules"] = json.dumps(data.get("triggered_rules", []))
         return spark.createDataFrame([data])

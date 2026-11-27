@@ -120,10 +120,10 @@ class ConnectionManager:
 
                 with open(self.config_path, "r") as f:
                     return toml.load(f)
-            except ImportError:
+            except ImportError as exc:
                 raise ImportError(
                     "toml library required for TOML format. Install with: pip install toml"
-                )
+                ) from exc
         else:
             raise ValueError(f"Unsupported format: {suffix}. Use: .yaml, .yml, .json, or .toml")
 
@@ -179,12 +179,12 @@ class ConnectionManager:
                 jvm.java.lang.Class.forName(driver_class, True, url_class_loader)
                 logger.info(f"Loaded JDBC driver via URLClassLoader: {driver_class}")
 
-            except Exception:
+            except Exception:  # noqa: BLE001 — driver probing falls back
                 # Fallback: try simple Class.forName
                 jvm.java.lang.Class.forName(driver_class)
                 logger.info(f"Loaded JDBC driver: {driver_class}")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: driver probing falls back
             logger.debug(f"Could not load driver class {connector.source_type}: {e}")
 
     def _create_connector(self, source_name: str) -> JDBCConnector:
@@ -244,7 +244,7 @@ class ConnectionManager:
         try:
             connector.download_driver(self._lib_dir)
             self._load_driver_class(connector)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: driver probing falls back
             logger.warning(f"Could not download driver for {source_name}: {e}")
 
         return connector

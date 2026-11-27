@@ -82,7 +82,7 @@ class StreamingProgressSink:
             # durationMs may be a Java map proxy; .get works on both dict and proxy.
             value = duration_map.get(key)
             return float(value) if value is not None else None
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: a Spark listener must never break the stream
             return None
 
     @staticmethod
@@ -113,7 +113,7 @@ class StreamingProgressSink:
             if hasattr(event_time, "get"):
                 out["watermark"] = event_time.get("watermark")
                 out["eventTimeMax"] = event_time.get("max")
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: a Spark listener must never break the stream
             pass
         try:
             operators = list(cls._attr(progress, "stateOperators") or [])
@@ -125,7 +125,7 @@ class StreamingProgressSink:
                 out["lateRowsDropped"] = sum(
                     int(cls._attr(o, "numRowsDroppedByWatermark") or 0) for o in operators
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: a Spark listener must never break the stream
             pass
         try:
             sources = list(cls._attr(progress, "sources") or [])
@@ -143,7 +143,7 @@ class StreamingProgressSink:
                         except (TypeError, ValueError):
                             pass
                 out["sourceLag"] = max(lags) if lags else None
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: a Spark listener must never break the stream
             pass
         return out
 
@@ -216,7 +216,7 @@ class StreamingProgressSink:
             listener = self.listener
             if new_batch and listener is not None:
                 listener(query_name, dict(summary))
-        except Exception as e:  # never let a metrics callback break the stream
+        except Exception as e:  # never let a metrics callback break the stream  # noqa: BLE001 — logged: a Spark listener must never break the stream
             logger.debug(f"StreamingProgressSink.record ignored an event: {e}")
 
     def seed(self, history_key: str, trigger_ms: Iterable[float]) -> None:
@@ -291,7 +291,7 @@ class DuctaProgressListener(StreamingQueryListener):  # type: ignore[misc]
     def onQueryStarted(self, event: Any) -> None:  # noqa: N802 (Spark API name)
         try:
             logger.debug(f"Streaming query started: {getattr(event, 'name', None)}")
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: a Spark listener must never break the stream
             pass
 
     def onQueryProgress(self, event: Any) -> None:  # noqa: N802 (Spark API name)
@@ -306,5 +306,5 @@ class DuctaProgressListener(StreamingQueryListener):  # type: ignore[misc]
     def onQueryTerminated(self, event: Any) -> None:  # noqa: N802 (Spark API name)
         try:
             logger.debug(f"Streaming query terminated: {getattr(event, 'id', None)}")
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: a Spark listener must never break the stream
             pass

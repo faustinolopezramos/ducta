@@ -82,11 +82,11 @@ async def sentinel_watch(workspace: Any, interval_seconds: float) -> None:
             svc = ProjectService(Path(workspace))
 
             def run_all() -> None:
-                for item in svc.list_projects_paginated(limit=10_000).projects:
+                for item in svc.list_projects_paginated(limit=10_000).projects:  # noqa: B023 — run_all is awaited in this iteration
                     if getattr(item, "config_status", "ok") == "invalid":
                         continue
                     try:
-                        store = svc.store(item.id)
+                        store = svc.store(item.id)  # noqa: B023 — run_all is awaited in this iteration
                         if store is None or not _enabled(store.root):
                             continue
                         executor = ServerExecutor(get_execution_manager(), item.id)

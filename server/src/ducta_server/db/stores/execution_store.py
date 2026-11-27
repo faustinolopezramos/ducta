@@ -95,7 +95,7 @@ class DatabaseExecutionStore:
         await session.merge(row)
         try:
             await session.commit()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — the database store is best-effort beside the files
             await session.rollback()
             logger.warning(
                 "DbExecutionStore.add merge failed for {id}: {exc}", id=record.id, exc=exc
@@ -117,7 +117,7 @@ class DatabaseExecutionStore:
             result.error_message = record.error_message
         try:
             await session.commit()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — the database store is best-effort beside the files
             await session.rollback()
             logger.warning("DbExecutionStore.update failed for {id}: {exc}", id=record.id, exc=exc)
 

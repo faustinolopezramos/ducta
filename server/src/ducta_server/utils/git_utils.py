@@ -91,7 +91,7 @@ def commit_files(root: Path, files: list, message: str) -> str:
         short_sha = commit.hexsha[:8]
         logger.info("Git commit {sha}: {msg}", sha=short_sha, msg=message)
         return short_sha
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logged: an optional probe returns nothing
         logger.warning("Git commit failed ({msg}): {exc}", msg=message, exc=exc)
         return ""
 
@@ -106,7 +106,7 @@ def file_commit_sha(root: Path, file_path: Path) -> str:
         repo = get_repo(root)
         commits = list(repo.iter_commits(max_count=1, paths=[posix_relative(file_path, root)]))
         return commits[0].hexsha[:8] if commits else ""
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logged: an optional probe returns nothing
         logger.warning("Could not get commit SHA for {path}: {exc}", path=file_path, exc=exc)
         return ""
 

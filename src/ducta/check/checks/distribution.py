@@ -171,7 +171,7 @@ class DriftDetectionCheck(BaseQualityCheck):
                 if drift_distance > threshold:
                     drifts.append(f"Column '{column}': drift {drift_distance:.3f} > {threshold}")
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
                 logger.exception(f"Error detecting drift in column '{column}': {e}")
                 column_errors[column] = str(e)
 
@@ -236,12 +236,12 @@ class DriftDetectionCheck(BaseQualityCheck):
                 baseline_dist = [v / baseline_sum for v in baseline_vals]
 
                 return float(jensenshannon(current_dist, baseline_dist))
-            except ImportError:
+            except ImportError as exc:
                 raise QualityEngineError(
                     "SciPy is required for DriftDetectionCheck with Jensen-Shannon divergence. "
                     "Run `pip install scipy`.",
                     engine_type="",
-                )
+                ) from exc
         else:
             return DriftDetectionCheck._compute_chi_square_distance(current, baseline)
 
@@ -349,7 +349,7 @@ class StatisticalCheck(BaseQualityCheck):
                     self._test_chi_square(data, alpha, column, details)
                 columns_evaluated += 1
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
                 logger.warning(
                     f"Error in statistical test '{test_type}' for column '{column}': {e}"
                 )
@@ -411,11 +411,11 @@ class StatisticalCheck(BaseQualityCheck):
                 "alpha": float(alpha),
                 "passed": p_value > alpha,
             }
-        except ImportError:
+        except ImportError as exc:
             raise QualityEngineError(
                 "SciPy is required for StatisticalCheck (Shapiro test). Run `pip install scipy`.",
                 engine_type="",
-            )
+            ) from exc
 
     @staticmethod
     def _test_ks(data: Any, alpha: float, column: str, details: Dict) -> None:
@@ -431,11 +431,11 @@ class StatisticalCheck(BaseQualityCheck):
                 "alpha": float(alpha),
                 "passed": p_value > alpha,
             }
-        except ImportError:
+        except ImportError as exc:
             raise QualityEngineError(
                 "SciPy is required for StatisticalCheck (KS test). Run `pip install scipy`.",
                 engine_type="",
-            )
+            ) from exc
 
     @staticmethod
     def _test_chi_square(data: Any, alpha: float, column: str, details: Dict) -> None:
@@ -456,9 +456,9 @@ class StatisticalCheck(BaseQualityCheck):
                 "alpha": float(alpha),
                 "passed": p_value > alpha,
             }
-        except ImportError:
+        except ImportError as exc:
             raise QualityEngineError(
                 "SciPy is required for StatisticalCheck (Chi-square test). "
                 "Run `pip install scipy`.",
                 engine_type="",
-            )
+            ) from exc

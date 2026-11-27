@@ -376,6 +376,10 @@ class V2ProjectStore:
         node = self._to_v2_node(name, spec, project)
         path = self.pipeline_path(owner)
         validate_version(self.repo_root, self.pipelines_dir, expected_sha)
+        homes = read_project(self.root).quality_homes
+        quality_edits, quality_deletes = _quality_file_edits(
+            homes, _blocks_of({(owner, name): node}, homes)
+        )
 
         def edit(doc: Any) -> None:
             from ruamel.yaml.comments import CommentedMap
@@ -387,7 +391,11 @@ class V2ProjectStore:
             else:
                 nodes[name] = node
 
-        self._transaction({path: edit}, f"chore: update node '{name}'")
+        self._transaction(
+            {path: edit, **quality_edits},
+            f"chore: update node '{name}'",
+            deletes=quality_deletes,
+        )
         return self.commit_sha(self.pipelines_dir)
 
     def delete_node(self, name: str, expected_sha: Optional[str] = None) -> str:
@@ -396,8 +404,15 @@ class V2ProjectStore:
             raise NodeNotFoundError(f"Node '{name}' not found", detail={"name": name})
         path = self.pipeline_path(owner)
         validate_version(self.repo_root, self.pipelines_dir, expected_sha)
+        # Its checks go with it, wherever they live.
+        homes = read_project(self.root).quality_homes
+        quality_edits, quality_deletes = _quality_file_edits(
+            homes, {(owner, name): {}} if (owner, name) in homes else {}
+        )
         self._transaction(
-            {path: lambda doc: doc["nodes"].pop(name)}, f"chore: delete node '{name}'"
+            {path: lambda doc: doc["nodes"].pop(name), **quality_edits},
+            f"chore: delete node '{name}'",
+            deletes=quality_deletes,
         )
         return self.commit_sha(self.pipelines_dir)
 
@@ -495,7 +510,13 @@ class V2ProjectStore:
             raise PipelineNotFoundError(f"Pipeline '{name}' not found", detail={"pipeline": name})
         path = self.pipeline_path(name)
         validate_version(self.repo_root, self.pipelines_dir, expected_sha)
-        self._transaction({}, f"chore: delete pipeline '{name}'", deletes=[path])
+        homes = read_project(self.root).quality_homes
+        quality_files = sorted({str(p) for (pl, _), (p, _) in homes.items() if pl == name})
+        self._transaction(
+            {},
+            f"chore: delete pipeline '{name}'",
+            deletes=[path, *(Path(p) for p in quality_files)],
+        )
         return self.commit_sha(self.pipelines_dir)
 
     # ── canvas edits ─────────────────────────────────────────────────────────
@@ -759,7 +780,8 @@ class V2ProjectStore:
             )
         base_env = env in (None, "base")
         intended = {
-            v: copy.deepcopy(d) for v, d in zip(_DOC_KEYS.values(), self.documents(env).values())
+            v: copy.deepcopy(d)
+            for v, d in zip(_DOC_KEYS.values(), self.documents(env).values(), strict=True)
         }
         intended[_DOC_KEYS[doc_name]] = copy.deepcopy(data)
         project = self.project()
@@ -798,9 +820,21 @@ class V2ProjectStore:
             catalog_edits, catalog_deletes = self._catalog_edits(tree["catalog"])
             edits.update(catalog_edits)
             existing = set(project.pipelines)
+            # A node's checks that live in quality/pipelines/ go back there, not inline.
+            homes = located.quality_homes
+            nodes_now = {
+                (pname, nname): ndoc
+                for pname, pdoc in tree["pipelines"].items()
+                for nname, ndoc in (pdoc.get("nodes") or {}).items()
+            }
+            assignments = _blocks_of(nodes_now, homes)
+            assignments.update({key: {} for key in homes if key not in nodes_now})
+            quality_edits, quality_deletes = _quality_file_edits(homes, assignments)
+            edits.update(quality_edits)
             for pname, pdoc in tree["pipelines"].items():
                 edits[self.pipeline_path(pname)] = _pipeline_sync(pdoc)
             deletes = [self.pipeline_path(p) for p in existing - set(tree["pipelines"])]
+            deletes += quality_deletes
             deletes += catalog_deletes
         else:
             base_docs = compile_project(project)
@@ -945,6 +979,69 @@ def _add_entries(entries: Dict[str, Dict[str, Any]]) -> Callable[[Any], None]:
             doc[name] = CommentedMap(entry)
 
     return edit
+
+
+def _blocks_of(
+    nodes: Dict[Tuple[str, str], Dict[str, Any]],
+    homes: Dict[Tuple[str, str], Tuple[Path, str]],
+) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """Take out of each node (in place) the blocks that live in a quality file."""
+    from ducta.setting.project.reader import QUALITY_FILE_KEYS
+
+    out: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for key, node in nodes.items():
+        if key in homes and isinstance(node, dict):
+            out[key] = {k: node.pop(k) for k in QUALITY_FILE_KEYS if k in node}
+    return out
+
+
+def _quality_file_edits(
+    homes: Dict[Tuple[str, str], Tuple[Path, str]],
+    assignments: Dict[Tuple[str, str], Dict[str, Any]],
+) -> "tuple[Dict[Path, Callable[[Any], None]], List[Path]]":
+    """Edits that write each node's blocks to the quality file they came from.
+
+    ``assignments`` maps (pipeline, node) to its blocks; ``{}`` removes them. A file left
+    with nothing in it is deleted. Blocks sent back unchanged keep their written form.
+    """
+    by_file: Dict[Path, Tuple[str, Dict[str, Dict[str, Any]]]] = {}
+    for (pipeline, node), blocks in assignments.items():
+        if (pipeline, node) not in homes:
+            continue
+        path, kind = homes[(pipeline, node)]
+        by_file.setdefault(path, (kind, {}))[1][node] = blocks
+    edits: Dict[Path, Callable[[Any], None]] = {}
+    deletes: List[Path] = []
+    for path, (kind, per_node) in by_file.items():
+        if kind == "node":
+            ((_, blocks),) = per_node.items()
+            if not blocks:
+                deletes.append(path)
+                continue
+
+            def edit_node(doc: Any, blocks: Dict[str, Any] = blocks) -> None:
+                _keep_written_checks(doc, blocks)
+                sync_mapping(doc, blocks)
+
+            edits[path] = edit_node
+            continue
+        in_file = {n for (_, n), (p, _) in homes.items() if p == path}
+        if all(not per_node.get(n, True) for n in in_file) and in_file <= set(per_node):
+            deletes.append(path)
+            continue
+
+        def edit_pipeline(doc: Any, per_node: Dict[str, Dict[str, Any]] = per_node) -> None:
+            for node, blocks in per_node.items():
+                if not blocks:
+                    doc.pop(node, None)
+                elif isinstance(doc.get(node), dict):
+                    _keep_written_checks(doc[node], blocks)
+                    sync_mapping(doc[node], blocks)
+                else:
+                    doc[node] = blocks
+
+        edits[path] = edit_pipeline
+    return edits, deletes
 
 
 def _pipeline_sync(desired: Dict[str, Any]) -> Callable[[Any], None]:

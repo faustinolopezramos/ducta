@@ -261,7 +261,7 @@ async def get_report(
             pipeline_name=pipeline_name,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.delete(
@@ -291,7 +291,7 @@ async def delete_report(
             pipeline_name=pipeline_name,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get(
@@ -319,7 +319,9 @@ async def get_trend(
         )
     except (OSError, ValueError) as exc:
         # A name no file can have (too long, a NUL): there is no history under it.
-        raise HTTPException(status_code=404, detail=f"No quality history for '{dataset}': {exc}")
+        raise HTTPException(
+            status_code=404, detail=f"No quality history for '{dataset}': {exc}"
+        ) from exc
 
 
 @router.get(
@@ -341,7 +343,7 @@ async def get_score(
             run_id=run_id, workspace=str(manager.root), storage=storage, pipeline_name=pipeline_name
         )
     except (OSError, ValueError) as exc:  # includes FileNotFoundError
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post(

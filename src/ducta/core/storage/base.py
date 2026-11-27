@@ -21,7 +21,6 @@ SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
 import os
-import tempfile
 import threading
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -30,6 +29,7 @@ from typing import Any, List, Optional, cast
 from loguru import logger
 
 from ducta import state
+from ducta.fsio import atomic_write_bytes
 
 
 class StorageBackend(ABC):
@@ -81,17 +81,7 @@ class LocalStorageBackend(StorageBackend):
         self, key: str, data: bytes, content_type: str = "application/octet-stream"
     ) -> str:
         target = self._resolve_path(key)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
-        )
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-            os.replace(tmp_name, target)
-        finally:
-            if os.path.exists(tmp_name):
-                os.remove(tmp_name)
+        atomic_write_bytes(target, data)
         return str(target)
 
     def get_object(self, key: str) -> bytes:
@@ -157,10 +147,10 @@ class S3StorageBackend(StorageBackend):
                     endpoint_url=self.endpoint_url,
                     region_name=self.region_name,
                 )
-            except ImportError:
+            except ImportError as exc:
                 raise RuntimeError(
                     "boto3 is required for S3StorageBackend. Install with: pip install boto3"
-                )
+                ) from exc
         return self._client
 
     def _full_key(self, key: str) -> str:

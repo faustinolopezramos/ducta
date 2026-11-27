@@ -102,8 +102,17 @@ ducta start --env dev --pipeline ml.churn --sweep sweep.yaml          # cartesia
 ducta start --env dev --pipeline ml.churn --search --search-trials 30 # uses hyperparams_config
 ```
 
-`hyperparams_config` (in the pipeline) defines `algorithm: grid|random|bayesian`,
-`n_trials` and `objective.metric`. Optimise a **validation** metric, never a test one.
+`hyperparams_config` (in the pipeline) names a search in `hyperparams.yaml`:
+`algorithm: grid|random|bayesian`, `n_trials` (>= 1), `cv_folds` (>= 2),
+`objective: {metric, type: maximize|minimize}` and `search_space`. The file is strict
+(unknown key, `min >= max`, a misspelt `type` are errors in `ducta check`) and has an
+editor schema (`.ducta/schema/hyperparams.json`). **`objective.type` is never assumed**:
+`--search`, and a `--sweep` ranked by a metric, refuse to start without it. Optimise a
+**validation** metric, never a test one (`test_*` is a warning; so is minimizing a
+scikit-learn `neg_*` score). `ducta config show --ml` shows what a search would run:
+runs, objective and direction, searched parameters, what every run keeps from
+`hyperparams`. A `hyperparams` name one letter off a `search_space` name
+(`max_dept`/`max_depth`), or a number written as text, is a warning.
 
 What each option does (`ducta start --help` keeps them to one line):
 
@@ -121,7 +130,8 @@ What each option does (`ducta start --help` keeps them to one line):
   `--no-sweep-reuse` recomputes them on every trial. The nodes of the trial's own pipeline
   run every trial: put slow feature preparation in a pipeline of its own.
 - A sweep ends naming its best run when it has a metric (`--search-metric`, or the
-  objective of `hyperparams_config`). Trials register their models, never promote them.
+  objective of `hyperparams_config`) and `objective.type`; a metric without a direction
+  stops the sweep before its first run. Trials register their models, never promote them.
 - `--sweep-parallel N` runs N trials at once, each in its own process and output
   directory. It excludes upstream reuse and does not apply to Bayesian search (each
   trial needs the previous result). Use it when training dominates the runtime.

@@ -112,7 +112,9 @@ class TestConfigValidation:
         validate_project(_project(tmp_path, "{positive_values: {column: amount}}"))
 
     def test_common_parameters_are_accepted_on_any_check(self, tmp_path):
-        validate_project(_project(tmp_path, "{row_count: {min: 1, enabled: true, severity: warn}}"))
+        validate_project(
+            _project(tmp_path, "{row_count: {min: 1, enabled: true, severity: warning}}")
+        )
 
     def test_a_check_with_no_parameters_accepts_true(self, tmp_path):
         validate_project(_project(tmp_path, "{empty_dataset: true}"))

@@ -82,7 +82,7 @@ def _project_owns_pipeline(project_dir: Path, pipeline_name: str) -> bool:
         return False
     try:
         return pipeline_name in read_project(root).pipelines
-    except Exception:
+    except Exception:  # noqa: BLE001 — falls back: a run's failure is recorded, the server keeps running
         return False
 
 
@@ -185,7 +185,7 @@ def _execution_module_isolation_scope(execution_id: str, manager: Any) -> Iterat
         try:
             removed = manager._isolation_manager.cleanup(execution_id)
             logger.debug("Module cleanup: removed {count} modules", count=removed)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
             logger.debug("Module isolation cleanup failed: {exc}", exc=exc)
 
 
@@ -295,7 +295,7 @@ def _link_certificate(ctx: Any, manager: Any, execution_id: str) -> None:
         retrain = get_context_value(ctx, RETRAIN_ATTR)
         if retrain:
             manager.attach_retrain(execution_id, retrain)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
         logger.debug("Could not attach certificate run_id: {}", e)
 
 
@@ -304,7 +304,7 @@ def _shutdown_engine(engine: Any, manager: Any, execution_id: str) -> None:
     manager.unregister_active_engine(execution_id)
     try:
         engine.shutdown()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
         logger.error(f"Error shutting down pipeline engine: {e}")
 
 
@@ -364,7 +364,7 @@ def print_run_header(spec: RunSpec) -> None:
             end_date=spec.end_date,
             node=spec.node_name,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
         logger.debug("Failed to print execution header: {exc}", exc=exc)
 
 
@@ -383,7 +383,7 @@ def print_run_finished(outcome: Optional[Dict[str, Any]], pipeline_name: str) ->
             console,
         )
         console.print()
-    except Exception:
+    except Exception:  # noqa: BLE001 — ignored: a run's failure is recorded, the server keeps running
         pass
     if finished:
         # gate_blocked / skipped: it finished, but did not do all its work.

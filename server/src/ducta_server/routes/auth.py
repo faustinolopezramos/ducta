@@ -201,18 +201,18 @@ async def refresh_token(
 
     try:
         payload = auth_svc.decode_access_token(token)
-    except ExpiredTokenError:
+    except ExpiredTokenError as exc:
         raise HTTPException(
             status_code=401,
             detail="Session expired. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"},
-        )
-    except InvalidTokenError:
+        ) from exc
+    except InvalidTokenError as exc:
         raise HTTPException(
             status_code=401,
             detail="Invalid session token. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from exc
 
     user = await store.get_by_id(payload["sub"])
     if user is None or not user.is_active:

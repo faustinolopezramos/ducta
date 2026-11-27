@@ -101,7 +101,7 @@ def run_node_in_process(payload: Dict[str, Any]) -> Dict[str, Any]:
                 ]
                 # Fingerprints, code hash, quality: the parent's certificate needs them.
                 outcome["evidence"] = ledger.worker_evidence()
-            except Exception:
+            except Exception:  # noqa: BLE001 — falls back: bookkeeping is best-effort
                 outcome["node_trace"] = None
 
     except Exception as e:  # noqa: BLE001 — a worker must always answer

@@ -142,7 +142,7 @@ class QualityCommands:
         except (FileNotFoundError, ValueError) as e:
             logger.error("Quality check error: {}", e)
             return ExitCode.VALIDATION_ERROR.value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Quality run failed: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -194,7 +194,7 @@ class QualityCommands:
         except FileNotFoundError as e:
             logger.error("{}", e)
             return ExitCode.GENERAL_ERROR.value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Failed to get report: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -241,7 +241,7 @@ class QualityCommands:
                 project_root=str(project),
                 env=getattr(parsed_args, "env", None),
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Validation failed: {}", e)
             # No project here is a configuration problem (2), as everywhere else.
             return int(getattr(e, "exit_code", ExitCode.GENERAL_ERROR.value))
@@ -280,7 +280,7 @@ class QualityCommands:
                 storage=storage,
                 pipeline_name=pipeline_name,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Failed to get trend: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -329,7 +329,7 @@ class QualityCommands:
         except FileNotFoundError as e:
             logger.error("{}", e)
             return ExitCode.GENERAL_ERROR.value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Failed to get pipeline score: {}", e)
             return ExitCode.GENERAL_ERROR.value
 

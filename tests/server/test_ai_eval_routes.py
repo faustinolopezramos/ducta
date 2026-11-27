@@ -11,7 +11,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai"))
 from test_ai_routes import _client, home  # noqa: E402,F401
-from test_evals_2026_10_24 import GOOD_EXPLANATION, Canned, _report  # noqa: E402
+
+from tests.ai.eval_support import GOOD_EXPLANATION, Canned, _report  # noqa: E402
 
 
 @pytest.fixture
@@ -124,7 +125,7 @@ def test_compare_and_report_ids_are_never_paths(local):
 def test_cases_say_what_they_are_about_and_server_reports_say_so(local, monkeypatch):
     admin = _client("admin")
     cases = admin.get("/api/ai/evals/cases").json()
-    assert all(c["about"] for c in cases) and len(cases) == 18  # 10 + 8 intent cases
+    assert all(c["about"] for c in cases) and len(cases) == 23  # 13 + 10 intent cases
     _use(monkeypatch, GOOD_EXPLANATION)
     job_id = admin.post("/api/ai/evals", json={"cases": ["explain-keyerror"]}).json()["id"]
     _wait(admin, job_id)

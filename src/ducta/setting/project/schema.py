@@ -405,6 +405,7 @@ class ProjectFile(_Strict):
         if gate is not None:
             # The project-wide gate is written like a node's (``on_fail``, strict keys).
             GateSpec.model_validate(gate)
+        _check_settings_blocks(value)
         mlops = value.get("mlops")
         policy = mlops.get("promotion_policy") if isinstance(mlops, dict) else None
         if policy is not None:
@@ -523,10 +524,18 @@ class GateSpec(_Strict):
     )
     enabled: Optional[bool] = None
     name: Optional[str] = None
-    consume_from: Optional[str] = Field(
-        default=None, description="Accepted but not used: the engine does not read it"
-    )
     output: Optional[Dict[str, Any]] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_consume_from(cls, value: Any) -> Any:
+        # Accepted for a while and read by nothing: a setting that looked applied.
+        if isinstance(value, dict) and "consume_from" in value:
+            raise ValueError(
+                "gate.consume_from is not read by Ducta and had no effect — remove it (a "
+                "gate judges the checks of its own block)"
+            )
+        return value
 
 
 #: The keys of a checks block; any other key in it is the name of a check.
@@ -544,7 +553,9 @@ class ChecksBlock(_Strict):
     fail_fast: Optional[bool] = None
     profile: Optional[str] = None
     dataset_name: Optional[str] = Field(
-        default=None, description="Which output the checks apply to (default: the node's first)"
+        default=None,
+        description="The name its quality reports are stored under (default: the node's "
+        "name). The checks run on what the node returns, which every output receives.",
     )
     output: Optional[Dict[str, Any]] = Field(default=None, description="Quality report output")
 
@@ -1114,8 +1125,22 @@ class StreamSpec(_Strict):
         "transform as ml_context, or applied by the built-in scorer when there is none. "
         "Resolved when the query starts; a restart resolves it again.",
     )
-    input: StreamInput = Field(default_factory=StreamInput)
-    output: StreamOutput = Field(default_factory=StreamOutput)
+    lookups: Dict[str, str] = Field(
+        default_factory=dict,
+        description="The static side of a stream-static join: {parameter: catalog dataset}. "
+        "Each reaches the transform as params[parameter] = {dataset, format, path, options} "
+        "(read it with ducta.stream.read_lookup), re-read on every micro-batch.",
+    )
+    input: Union[str, StreamInput] = Field(
+        default_factory=StreamInput,
+        description="A catalog dataset's name (Ducta connects it to the node writing it), "
+        "or a source: {format, path, options, ...}",
+    )
+    output: Union[str, StreamOutput] = Field(
+        default_factory=StreamOutput,
+        description="A catalog dataset's name (nodes reading it are connected to this "
+        "stream), or a sink: {format, path, options, ...}",
+    )
     quarantine: Optional[StreamQuarantine] = Field(
         default=None,
         description="Rows matching reject_when, and whole batches the node's quality gate "
@@ -1129,10 +1154,62 @@ class StreamSpec(_Strict):
         _misplaced_streaming_keys(value, "stream")
         return value
 
+    @field_validator("input", "output")
+    @classmethod
+    def _dataset_name(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("a dataset name cannot be empty")
+        return value
+
+    @model_validator(mode="after")
+    def _lookups_go_to_the_transform(self) -> "StreamSpec":
+        if not self.lookups:
+            return self
+        if self.transform is None:
+            raise ValueError(
+                "lookups are handed to the transform (params), so they need a transform: "
+                "stream: {transform: {key: ..., module: ...}}"
+            )
+        params = self.transform.params if isinstance(self.transform, StreamTransform) else None
+        clash = sorted(set(self.lookups) & set(params or {}))
+        if clash:
+            raise ValueError(
+                f"{', '.join(repr(c) for c in clash)} is both a lookup and a transform "
+                "parameter — a lookup reaches the transform as params[<name>]; rename one"
+            )
+        for name, dataset in self.lookups.items():
+            if not isinstance(dataset, str) or not dataset.strip():
+                raise ValueError(f"lookup '{name}' must name a catalog dataset")
+        return self
+
+    @property
+    def input_dataset(self) -> Optional[str]:
+        """The catalog dataset this stream reads, when its input names one."""
+        return self.input if isinstance(self.input, str) else None
+
+    @property
+    def output_dataset(self) -> Optional[str]:
+        """The catalog dataset this stream writes, when its output names one."""
+        return self.output if isinstance(self.output, str) else None
+
 
 class StreamNode(_NodeBase):
     kind: Literal["stream"]
     stream: StreamSpec
+
+    @model_validator(mode="after")
+    def _writes_through_its_output(self) -> "StreamNode":
+        # `outputs:` used to replace the sink in the compiled node: the query then
+        # had nowhere to write ("writes ?" in `ducta stream plan`).
+        if self.outputs:
+            name = self.outputs[0]
+            raise ValueError(
+                "a stream node writes through 'stream.output', not 'outputs:' — write "
+                f"'stream: {{output: {name}}}' to write the catalog dataset '{name}'"
+            )
+        return self
 
 
 Node = Annotated[Union[TransformNode, IngestNode, StreamNode], Field(discriminator="kind")]
@@ -1197,7 +1274,12 @@ class PipelineFile(_Strict):
         default_factory=PipelineDefaults,
         description="Values every node of this pipeline gets unless it sets its own",
     )
-    type: Literal["batch", "ml", "hybrid", "streaming"] = "batch"
+    type: Optional[Literal["batch", "ml", "hybrid", "streaming"]] = Field(
+        default=None,
+        description="Optional: deduced from the nodes — only stream nodes: streaming; "
+        "stream and other nodes: hybrid; a node with ml_stage or model: ml; otherwise "
+        "batch. Declared, it must agree with the nodes.",
+    )
     requires_dates: bool = True
     depends_on: List[str] = Field(
         default_factory=list, description="Pipelines to run before this one (chains)"
@@ -1234,6 +1316,14 @@ class PipelineFile(_Strict):
     def _known_metadata(cls, value: Dict[str, Any]) -> Dict[str, Any]:
         return check_metadata(value)
 
+    @model_validator(mode="after")
+    def _deduce_type(self) -> "PipelineFile":
+        # Assigned without validation so `model_fields_set` keeps telling a declared
+        # type from a deduced one.
+        if self.type is None:
+            object.__setattr__(self, "type", deduced_pipeline_type(self.nodes.values()))
+        return self
+
     @field_validator("nodes", mode="before")
     @classmethod
     def _default_kind(cls, value: Any) -> Any:
@@ -1252,6 +1342,24 @@ class PipelineFile(_Strict):
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
+
+
+def deduced_pipeline_type(nodes: Any) -> str:
+    """The pipeline type its nodes call for: the executor that can run them.
+
+    Only stream nodes: ``streaming``; stream and other nodes: ``hybrid``; a node with an
+    ``ml_stage`` or a ``model``: ``ml``; otherwise ``batch``.
+    """
+    nodes = list(nodes)
+    streams = [n for n in nodes if isinstance(n, StreamNode)]
+    if streams:
+        return "streaming" if len(streams) == len(nodes) else "hybrid"
+    if any(
+        isinstance(n, TransformNode) and (n.ml_stage is not None or n.model is not None)
+        for n in nodes
+    ):
+        return "ml"
+    return "batch"
 
 
 def _check_ml_stage(value: Optional[str]) -> Optional[str]:
@@ -1282,6 +1390,82 @@ def _check_split(value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     _reject_unknown(value, set(SplitConfig.model_fields), "split")
     SplitConfig.model_validate(value)
     return value
+
+
+#: The keys anything reads from ``settings.mlops``.
+#: The keys anything reads from each block of ``settings``, and where. A block used to
+#: accept any key and ignore the ones nothing reads (``mlflow.tracking_urii`` left MLflow
+#: on its default); a key outside these sets is now an error. Guarded both ways by
+#: tests/setting/test_settings_blocks_are_read.py: add a key here when code reads it.
+SETTINGS_BLOCK_KEYS: Dict[str, frozenset] = {
+    # core/settings.py (enabled), mlrun/model_registry.py (promotion_policy),
+    # console/mlops_commands.py and the server's mlops routes (storage_path)
+    "mlops": frozenset({"enabled", "promotion_policy", "storage_path"}),
+    # core/settings.py (enabled), mlrun/mlflow.py, mlrun/serving.py (tracking_uri,
+    # registry_uri: where a `source: mlflow` model is looked up)
+    "mlflow": frozenset(
+        {
+            "enabled",
+            "experiment_name",
+            "tracking_uri",
+            "registry_uri",
+            "tags",
+            "artifact_location",
+            "enable_autolog",
+            "nested_runs",
+            "required",
+        }
+    ),
+    # core/settings.py
+    "run_lock": frozenset(
+        {"enabled", "backend", "dir", "ttl_seconds", "on_conflict", "wait_timeout_seconds"}
+    ),
+    # core/settings.py
+    "chain": frozenset({"reuse_materialized", "staleness_check", "state_dir", "on_gate_blocked"}),
+    # core/execution/ingestion.py, setting/contexts.py, setting/connections.py
+    "ingestion": frozenset({"sources_path"}),
+    # setting/validators.py FormatPolicy
+    "format_policy": frozenset(
+        {"supported_inputs", "supported_outputs", "compatibility_map", "checkpoint_required_inputs"}
+    ),
+    # core/execution/quality.py, core/executors/base.py (output, global_summary: an older
+    # spelling still honoured), check/profiles.py, core/certificate.py (extensions)
+    "quality": frozenset({"enabled", "output", "profiles", "gate", "extensions", "global_summary"}),
+}
+
+#: What a block's keys are not for, said in the error.
+_BLOCK_HINTS = {
+    "mlops": "; the backend and its tuning are DUCTA_MLOPS_* environment variables",
+}
+
+
+def _check_settings_blocks(settings: Dict[str, Any]) -> None:
+    """A key of a ``settings`` block that nothing reads is an error, not a no-op."""
+    from ducta.setting.schemas import GlobalConfigSchema
+
+    if "ml_info" in settings:
+        raise ValueError(
+            "settings.ml_info is set by Ducta for each run, not in ducta.yaml — remove it "
+            "(a pipeline's ML settings are split, hyperparams, model_version...)"
+        )
+    for block, known in SETTINGS_BLOCK_KEYS.items():
+        values = settings.get(block)
+        if not isinstance(values, dict):
+            continue
+        for key in values:
+            if key in known:
+                continue
+            flat = f"{block}_{key}"
+            if flat in GlobalConfigSchema.model_fields:
+                raise ValueError(
+                    f"settings.{block}.{key} is not read — write it as settings.{flat}"
+                )
+            close = difflib.get_close_matches(str(key), sorted(known), n=1, cutoff=0.6)
+            hint = f" — did you mean '{close[0]}'?" if close else ""
+            raise ValueError(
+                f"unknown settings.{block} key '{key}'{hint} (it reads only "
+                f"{', '.join(sorted(known))}{_BLOCK_HINTS.get(block, '')})"
+            )
 
 
 def _reject_unknown(
@@ -1339,8 +1523,38 @@ def _with_node_templates(schema: Dict[str, Any]) -> Dict[str, Any]:
     return schema
 
 
+class QualityBlocks(_Strict):
+    """A node's checks, in ``quality/pipelines/<pipeline>/<node>.*`` (or, per node, in
+    ``quality/pipelines/<pipeline>.*``): the same blocks a node takes."""
+
+    quality: Optional[ChecksBlock] = Field(
+        default=None, description="Checks on what the node returns, and their gate"
+    )
+    input_checks: Dict[str, ChecksBlock] = Field(
+        default_factory=dict,
+        description="Checks on one input, for this node only (replaces its contract)",
+    )
+
+
+def _quality_file_schemas() -> Dict[str, Any]:
+    """Editor schemas of the two quality-file kinds (one node; a pipeline's nodes)."""
+    node = _with_check_params(QualityBlocks.model_json_schema())
+    defs = node.pop("$defs", {})
+    node["description"] = "quality/pipelines/<pipeline>/<node>: this node's checks"
+    return {
+        "quality_node": {**node, "$defs": defs},
+        "quality_pipeline": {
+            "type": "object",
+            "description": "quality/pipelines/<pipeline>: node name → its checks",
+            "additionalProperties": node,
+            "$defs": defs,
+        },
+    }
+
+
 def json_schema() -> Dict[str, Any]:
     """JSON Schema for the file kinds, for editor autocompletion."""
+    from ducta.mlrun.hyperparams import search_config_json_schema
     from ducta.setting.schemas import QualityProfileSchema
 
     return {
@@ -1353,6 +1567,10 @@ def json_schema() -> Dict[str, Any]:
                 "additionalProperties": _with_check_params(CatalogEntry.model_json_schema()),
             },
             "pipeline": _with_node_templates(_with_check_params(PipelineFile.model_json_schema())),
+            # The search file a pipeline's hyperparams_config names.
+            "hyperparams": search_config_json_schema(),
+            # A pipeline's checks kept outside its file (quality/pipelines/...).
+            **_quality_file_schemas(),
             "pipeline_template": {
                 "type": "object",
                 "description": "templates/pipelines/<name>.yaml: a subpipeline, used as "

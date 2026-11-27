@@ -209,5 +209,5 @@ class _LifecycleMixin(_Base):
         except asyncio.CancelledError:
             logger.debug("ExecutionManager maintenance loop cancelled")
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
             logger.warning("ExecutionManager maintenance loop failed: {exc}", exc=exc)

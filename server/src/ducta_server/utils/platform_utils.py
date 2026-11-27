@@ -58,7 +58,7 @@ def get_git_version() -> Optional[str]:
         )
         # "git version 2.44.0.windows.1" → "2.44.0.windows.1"
         return result.stdout.strip().removeprefix("git version ").strip()
-    except Exception:
+    except Exception:  # noqa: BLE001 — falls back: an optional probe returns nothing
         return None
 
 

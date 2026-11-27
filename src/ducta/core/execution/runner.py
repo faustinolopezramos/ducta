@@ -446,7 +446,7 @@ class NodeExecutor:
             return None
         raw_inputs = node_config.get("input") or []
         own_keys = list(raw_inputs.values()) if isinstance(raw_inputs, dict) else list(raw_inputs)
-        references = {k: df for k, df in zip(own_keys, input_dfs) if k in wanted}
+        references = {k: df for k, df in zip(own_keys, input_dfs, strict=False) if k in wanted}
         to_load = [name for name in wanted if name not in references]
         if to_load:
             try:
@@ -454,7 +454,7 @@ class NodeExecutor:
                     {"input": to_load, "on_missing_input": "fail"},
                     f"{node_name} (check references)",
                 )
-                references.update(zip(to_load, loaded))
+                references.update(zip(to_load, loaded, strict=False))
             except Exception as e:  # noqa: BLE001 — the check reports the missing reference
                 logger.warning(
                     "Node '{}': could not load check reference(s) {}: {}", node_name, to_load, e
@@ -749,7 +749,7 @@ class NodeExecutor:
             return
         try:
             spark.sparkContext.setLocalProperty("spark.scheduler.pool", f"node_{node_name}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: bookkeeping is best-effort
             logger.debug("Could not set scheduler pool for node '{}': {}", node_name, e)
 
     def _get_node_config(self, node_name: str) -> Dict[str, Any]:

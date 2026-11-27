@@ -94,7 +94,7 @@ async def verify_standalone(body: StandaloneVerifyRequest) -> StandaloneVerifyRe
     try:
         data = json.loads(body.certificate_json)
     except (json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=f"Not valid JSON: {exc}")
+        raise HTTPException(status_code=422, detail=f"Not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise HTTPException(status_code=422, detail="Certificate JSON must be an object")
 

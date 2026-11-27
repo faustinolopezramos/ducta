@@ -112,10 +112,10 @@ class AuthService:
         """Decode and validate an access token."""
         try:
             payload = jwt.decode(token, self._secret, algorithms=[self._algorithm])
-        except ExpiredSignatureError:
-            raise ExpiredTokenError("Token has expired")
-        except _JWTInvalidTokenError:
-            raise InvalidTokenError("Token is invalid or has been tampered with")
+        except ExpiredSignatureError as exc:
+            raise ExpiredTokenError("Token has expired") from exc
+        except _JWTInvalidTokenError as exc:
+            raise InvalidTokenError("Token is invalid or has been tampered with") from exc
 
         if payload.get("type") != self._TOKEN_TYPE_ACCESS:
             raise InvalidTokenError(

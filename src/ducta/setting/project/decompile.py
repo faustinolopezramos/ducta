@@ -152,9 +152,43 @@ _HANDLED = {
 def dataset_producers(nodes: Dict[str, Any]) -> Dict[str, str]:
     out: Dict[str, str] = {}
     for name, node in nodes.items():
-        for ds in _as_list((node or {}).get("output")):
+        raw = (node or {}).get("output")
+        if isinstance(raw, dict):
+            # A stream's sink: a catalog dataset when it names one.
+            named = raw.get("dataset")
+            if isinstance(named, str) and named:
+                out.setdefault(named, name)
+            continue
+        for ds in _as_list(raw):
             out.setdefault(ds, name)
     return out
+
+
+def _split_lookups(function: Any) -> "tuple[Any, Dict[str, str]]":
+    """A compiled transform back to ``(transform, lookups)``: the params the loader built
+    from ``lookups`` (a mapping with the dataset's name) go back to their names."""
+    if not isinstance(function, dict) or not isinstance(function.get("params"), dict):
+        return function, {}
+    params = dict(function["params"])
+    lookups = {
+        name: spec["dataset"]
+        for name, spec in params.items()
+        if isinstance(spec, dict) and isinstance(spec.get("dataset"), str)
+    }
+    if not lookups:
+        return function, {}
+    rest = {k: v for k, v in params.items() if k not in lookups}
+    function = {k: v for k, v in function.items() if k != "params"}
+    if rest:
+        function["params"] = rest
+    return function, lookups
+
+
+def _stream_end(spec: Any) -> Any:
+    """A compiled stream input/output back to the dataset name it came from, if any."""
+    if isinstance(spec, dict) and isinstance(spec.get("dataset"), str) and spec["dataset"]:
+        return spec["dataset"]
+    return spec
 
 
 def decompile_node(
@@ -163,6 +197,9 @@ def decompile_node(
     where = f"node '{name}'"
     ntype = str(node.get("type") or "batch").lower()
     reads = _as_list(node.get("input")) if ntype not in ("streaming",) else []
+    if ntype == "streaming":
+        # A lookup's batch writer is a dependency the loader infers: not an `after`.
+        reads = list(_split_lookups(node.get("function"))[1].values())
     inferred = {producers[ds] for ds in reads if ds in producers}
     declared = _as_list(node.get("dependencies")) + _as_list(node.get("depends_on"))
     after = [d for d in dict.fromkeys(declared) if d not in inferred]
@@ -176,8 +213,10 @@ def decompile_node(
         out["kind"] = "stream"
         stream = {k: v for k, v in node.items() if k not in _HANDLED and k not in _TRANSFORM_KEYS}
         if "function" in node:
-            stream["transform"] = node["function"]
-        stream.update({k: node[k] for k in ("input", "output") if k in node})
+            stream["transform"], lookups = _split_lookups(node["function"])
+            if lookups:
+                stream["lookups"] = lookups
+        stream.update({k: _stream_end(node[k]) for k in ("input", "output") if k in node})
         out["stream"] = stream
         handled = set(node)  # the stream block carries everything else
     else:
@@ -345,6 +384,18 @@ def _decompile_dataset(
     return cast(Dict[str, Any], _back(entry))
 
 
+def _deduced_type(pnodes: Dict[str, Any]) -> Optional[str]:
+    """The type format 2 deduces for these (decompiled) nodes; None when they do not load."""
+    from pydantic import ValidationError
+
+    from ducta.setting.project.schema import PipelineFile
+
+    try:
+        return PipelineFile.model_validate({"nodes": copy.deepcopy(pnodes)}).type
+    except (ValidationError, ValueError, TypeError):
+        return None
+
+
 def _fmt(value: Any) -> Optional[str]:
     if value is None:
         return None
@@ -429,6 +480,8 @@ def decompile(
             "model_version",
         )
         pipelines[pname] = _clean({k: pdoc.get(k) for k in keys})
+        if pipelines[pname].get("type") == _deduced_type(pnodes):
+            pipelines[pname].pop("type")  # format 2 deduces it from the nodes
         pipelines[pname]["nodes"] = pnodes
         for key in pdoc:
             if key not in (*keys, "nodes", "inputs", "outputs", "name"):

@@ -149,7 +149,7 @@ class TriggerScheduler:
             gs = get_context_value(self.context, "global_config", {}) or {}
             if isinstance(gs, dict) and gs.get(key) is not None:
                 return gs.get(key)
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: an unreadable Spark setting falls back to the default
             pass
         return default
 
@@ -184,7 +184,7 @@ class TriggerScheduler:
         if lookup and self.progress_sink is not None:
             try:
                 avg_trigger_ms = self.progress_sink.avg_trigger_ms(lookup)
-            except Exception:
+            except Exception:  # noqa: BLE001 — falls back: an unreadable Spark setting falls back to the default
                 avg_trigger_ms = None
 
         if avg_trigger_ms is not None and avg_trigger_ms > 0:
@@ -231,7 +231,7 @@ class TriggerScheduler:
                 return None
         try:
             parallelism = int(spark.sparkContext.defaultParallelism)
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: an unreadable Spark setting falls back to the default
             return None
         return max(8, min(64, 2 * parallelism))
 
@@ -263,7 +263,7 @@ class TriggerScheduler:
             previous_pool = sc.getLocalProperty("spark.scheduler.pool")
             sc.setLocalProperty("spark.scheduler.pool", f"streaming_{node_name}")
             restores.append(lambda: sc.setLocalProperty("spark.scheduler.pool", previous_pool))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: an unreadable Spark setting falls back to the default
             logger.debug("Could not set scheduler pool for '{}': {}", node_name, e)
 
         partitions = self._effective_shuffle_partitions(spark_session, streaming_config)
@@ -276,14 +276,14 @@ class TriggerScheduler:
                     restores.append(
                         lambda: spark_session.conf.set("spark.sql.shuffle.partitions", previous)
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: an unreadable Spark setting falls back to the default
                 logger.debug("Could not set shuffle.partitions for '{}': {}", node_name, e)
 
         def restore() -> None:
             for undo in restores:
                 try:
                     undo()
-                except Exception as e:  # best effort: never mask the query's own outcome
+                except Exception as e:  # best effort: never mask the query's own outcome  # noqa: BLE001 — logged: an unreadable Spark setting falls back to the default
                     logger.debug("Could not restore session setting for '{}': {}", node_name, e)
 
         return restore
@@ -292,7 +292,7 @@ class TriggerScheduler:
     def _read_conf(spark_session: Any, key: str) -> Optional[str]:
         try:
             value = spark_session.conf.get(key, None)
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: an unreadable Spark setting falls back to the default
             return None
         return value if isinstance(value, str) else None
 

@@ -1,5 +1,14 @@
 # Conventions and production readiness
 
+## The recommended path
+
+Start with `ducta init project` (YAML). Declare each dataset once in the catalog; connect
+nodes only by dataset name (streams too: `input`/`output`/`lookups`); leave `type` out;
+contracts on datasets you do not produce, checks + `gate` on outputs others read (in the
+node, or `quality/pipelines/` when they grow); `environments` for differences; then
+`ducta check` and `ducta config show --ml | --quality`. TOML/JSON, `templates`/`extends`,
+glob `defaults` and the rarer settings are advanced — use them when a project needs them.
+
 ## Naming
 
 | What | Convention | Example |
@@ -16,7 +25,7 @@
 my_project/
 ├── ducta.yaml              # aim for < 40 lines
 ├── catalog/                # sources.yaml, bronze.yaml, silver.yaml, gold.yaml
-├── quality/profiles.yaml
+├── quality/profiles.yaml   # + quality/pipelines/<pipeline>.yaml when checks outgrow a pipeline
 ├── pipelines/              # <layer>.<domain>.yaml (+ their Python, or src/)
 ├── templates/              # pipelines written once, used with extends/params
 ├── tests/

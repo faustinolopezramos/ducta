@@ -9,6 +9,8 @@ import pytest
 from ducta.mlrun.exceptions import (
     ArtifactNotFoundError,
     ArtifactValidationError,
+    ModelNotFoundError,
+    ModelRegistrationError,
     ProtectedVersionError,
 )
 from ducta.mlrun.gc import ModelGarbageCollector
@@ -97,13 +99,13 @@ class TestDeleteProtectsProduction:
 
         registry.delete_model_version("my-model", v1.version, force=True)
 
-        with pytest.raises(Exception):
+        with pytest.raises(ModelNotFoundError):
             registry.get_model_version("my-model", v1.version)
 
     def test_delete_non_production_version_succeeds(self, registry, tmp_path):
         v1 = _register(registry, tmp_path, content=b"v1")
         registry.delete_model_version("my-model", v1.version)
-        with pytest.raises(Exception):
+        with pytest.raises(ModelNotFoundError):
             registry.get_model_version("my-model", v1.version)
 
 
@@ -205,7 +207,7 @@ class TestRegisterPromoteHaveNoAutoRetry:
 
         monkeypatch.setattr(registry.storage, "write_artifact", failing_write_artifact)
 
-        with pytest.raises(Exception):
+        with pytest.raises(ModelRegistrationError):
             registry.register_model(
                 name="flaky-model",
                 artifact_path=str(artifact),
@@ -216,7 +218,7 @@ class TestRegisterPromoteHaveNoAutoRetry:
 
         # No half-registered version left behind in the index.
         monkeypatch.setattr(registry.storage, "write_artifact", original_write_artifact)
-        with pytest.raises(Exception):
+        with pytest.raises(ModelNotFoundError):
             registry.get_model_version("flaky-model")
 
     def test_promote_model_does_not_retry_on_failure(self, registry, tmp_path, monkeypatch):
@@ -230,7 +232,7 @@ class TestRegisterPromoteHaveNoAutoRetry:
 
         monkeypatch.setattr(registry.storage, "write_json", failing_write_json)
 
-        with pytest.raises(Exception):
+        with pytest.raises(OSError):
             registry.promote_model("my-model", v1.version, ModelStage.PRODUCTION)
         assert calls["n"] == 1
 

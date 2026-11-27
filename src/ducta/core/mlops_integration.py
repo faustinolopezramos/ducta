@@ -74,7 +74,7 @@ class MLOpsExecutorIntegration:
                         pipeline_name=pipeline_name,
                     )
                     logger.debug("MLOpsContext initialized from execution context")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
                     logger.warning(f"Could not init MLOpsContext from context: {e}")
             else:
                 logger.debug(
@@ -164,7 +164,7 @@ class MLOpsExecutorIntegration:
             logger.info(f"Created MLOps experiment {pipeline_name} (ID: {exp.experiment_id})")
             return cast(Optional[str], exp.experiment_id)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
             logger.error(f"Failed to create experiment: {e}")
             return None
 
@@ -225,7 +225,7 @@ class MLOpsExecutorIntegration:
                         "_environment_snapshot",
                         json.dumps(env_snapshot.to_dict(), default=str),
                     )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
                     logger.debug(f"Could not log environment snapshot parameter: {e}")
 
             if self.context:
@@ -244,7 +244,7 @@ class MLOpsExecutorIntegration:
                         tmp_path = f.name
                     self._tracker.log_artifact(run.run_id, tmp_path, destination="config_snapshot")
                     os.unlink(tmp_path)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
                     logger.debug(f"Config snapshot skipped: {e}")
 
             self._stash_previous_fingerprints(experiment_id, pipeline_name, run.run_id)
@@ -252,7 +252,7 @@ class MLOpsExecutorIntegration:
             logger.info(f"Started MLOps run {pipeline_name} (ID: {run.run_id})")
             return cast(Optional[str], run.run_id)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
             logger.error(f"Failed to start run: {e}")
             return None
 
@@ -339,7 +339,7 @@ class MLOpsExecutorIntegration:
                 f"Loaded input fingerprints from previous run {candidates[0]['run_id']} "
                 f"for fingerprint_policy enforcement"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
             logger.debug(f"Could not load previous fingerprints: {e}")
 
     def _capture_environment(self) -> Optional[Any]:
@@ -348,7 +348,7 @@ class MLOpsExecutorIntegration:
             from ducta.mlrun.environment import EnvironmentSnapshot
 
             return EnvironmentSnapshot.capture(include_packages=True)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
             logger.debug(f"Environment capture skipped: {e}")
             return None
 
@@ -377,7 +377,7 @@ class MLOpsExecutorIntegration:
             logger.info(f"Logged artifact {artifact_type}: {artifact_uri}")
             return cast(Optional[str], artifact_uri)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
             logger.warning(f"Could not log artifact: {e}")
             return None
 
@@ -429,7 +429,7 @@ class MLOpsExecutorIntegration:
                     latest = tracker.get_latest_metric(run_id, metric_name)
                     if latest is not None:
                         final_metrics[metric_name] = float(latest.value)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
                 logger.debug(f"Could not snapshot final metrics for run {run_id}: {e}")
 
             # End the run
@@ -442,7 +442,7 @@ class MLOpsExecutorIntegration:
             if run_id in self.node_artifacts:
                 del self.node_artifacts[run_id]
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
             logger.error(f"Failed to end run: {e}")
 
         return final_metrics

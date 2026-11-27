@@ -79,7 +79,8 @@ core may import only `ducta.ai.intent.guard`, lazily, from
 
 - Easier: reviewing what a dataset must be (the intent), trusting generated code
   (it is proved and locked), auditing (certificate → intent → model → evidence).
-- Harder: intents with several nodes or streaming are not covered; other AI tools
+- Harder: intents with several nodes are not covered (streaming and ML features
+  are, since scope v2); other AI tools
   must not edit a compiled intent's files (they refuse, see `owned_paths`).
 - Target: at least 8/10 on the intent eval cases with a local model.
 
@@ -87,3 +88,15 @@ core may import only `ducta.ai.intent.guard`, lazily, from
 
 - 2026-11-20: code moved from `src/ducta/intent` to `src/ducta/ai/intent` (one
   home for AI adoption).
+- 2026-11-26: scope v2 — `type: streaming | ml` besides batch, still one intent →
+  one node → one dataset. Streaming: the first `from` is the stream, the rest
+  lookups; the model writes a `(df, params)` transform; examples are proved through
+  a real micro-batch (`availableNow`, memory sink), so what a streaming query
+  refuses fails the proof. ML: feature engineering only (training depends on the
+  model, so its rows cannot be stated). Hybrid: by composition (a batch intent + a
+  streaming one looking up its table; Ducta writes `depends_on`), not a type.
+- 2026-11-26: freeze. No new draft kinds, intent types or AI screens until every
+  eval case is measured with the current prompts (on 2026-11-26 only 5 of 23 were;
+  the 8/10 target rested on 2 intent cases). The 8/10 target is measured on all
+  the intent cases, and a case whose prompt changed counts as unmeasured until it
+  runs again (`ducta ai eval --compare` flags the change).

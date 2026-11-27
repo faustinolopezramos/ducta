@@ -37,7 +37,7 @@ class TestSurface:
         # The lazy `__getattr__` must not turn a typo into an ImportError from
         # somewhere deep in the package.
         with pytest.raises(AttributeError, match="no attribute 'NotAThing'"):
-            ducta.NotAThing
+            _ = ducta.NotAThing
 
     def test_dir_matches_all(self):
         assert dir(ducta) == sorted(ducta.__all__)

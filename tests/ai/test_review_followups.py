@@ -12,7 +12,7 @@ from ducta.ai import store
 from ducta.ai.config import AIConfig, save_config
 from ducta.ai.context import _imports
 from ducta.ai.drafts import Draft, list_drafts, load_draft
-from ducta.ai.errors import AIConfigError
+from ducta.ai.errors import AIConfigError, AIConflictError
 from ducta.ai.review_rules import ReviewFacts, code_findings
 from ducta.ai.secrets import keychain_user
 from ducta.redaction import redact
@@ -161,7 +161,7 @@ def test_a_draft_with_a_path_for_an_id_is_not_read(tmp_path):
     folder.mkdir(parents=True)
     (folder / "20261019-000000-abcdef.json").write_text(json.dumps(_draft_dict("../../x")))
     assert list_drafts(tmp_path) == []
-    with pytest.raises(Exception):
+    with pytest.raises(AIConflictError):
         load_draft(tmp_path, "20261019-000000-abcdef")
 
 

@@ -56,5 +56,5 @@ async def list_environments(
         envs = manager.list_environments()
         declared = manager.declared_environments()
     except WorkspaceNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.message)
+        raise HTTPException(status_code=404, detail=exc.message) from exc
     return EnvironmentsResponse(environments=envs, count=len(envs), declared=declared)

@@ -57,7 +57,7 @@ class ConfigLockManager:
             try:
                 self._release_lock()
                 logger.debug("Lock released: {path}", path=self.lock_file)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: bookkeeping is best-effort
                 logger.error("Error releasing lock: {err}", err=e)
 
     def _acquire_lock(self, timeout: float = 5.0) -> None:
@@ -75,7 +75,7 @@ class ConfigLockManager:
             if self._lock_fd is not None:
                 os.close(self._lock_fd)
                 self._lock_fd = None
-            raise ConfigLockError(f"Failed to acquire lock: {e}")
+            raise ConfigLockError(f"Failed to acquire lock: {e}") from e
 
     def _acquire_lock_unix(self, timeout: float = 5.0) -> None:
         self._acquire_polling(timeout)

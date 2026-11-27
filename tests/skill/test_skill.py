@@ -110,79 +110,56 @@ def test_every_relative_link_resolves(path):
 
 
 # ── commands and flags exist ─────────────────────────────────────────────────
+# One checker for every document: scripts/check_cli_docs.py (the docs, the READMEs
+# and this skill). Loaded from the script so the test and the tool cannot drift.
 
 
-def _subparsers(parser: argparse.ArgumentParser) -> Dict[str, argparse.ArgumentParser]:
-    for action in parser._actions:
-        if isinstance(action, argparse._SubParsersAction):
-            return dict(action.choices)
-    return {}
+def _cli_docs():
+    spec = importlib.util.spec_from_file_location(
+        "check_cli_docs", REPO / "scripts" / "check_cli_docs.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def _options(parser: argparse.ArgumentParser) -> set:
-    return {o for a in parser._actions for o in a.option_strings}
-
-
-def _commands(text: str) -> Iterator[str]:
-    """``ducta …`` invocations in code blocks and inline code."""
-    for block in re.findall(r"```(?:bash|sh|shell|console)?\n(.*?)```", text, re.DOTALL):
-        joined = re.sub(r"\\\n\s*", " ", block)
-        for line in joined.splitlines():
-            line = line.split("#", 1)[0].strip()
-            m = re.search(r"(?:^|[;&|(]\s*|\$\s*)(ducta\s.*)$", line) or re.match(
-                r"(ducta\s.*)", line
-            )
-            if m:
-                yield m.group(1)
-    for span in re.findall(r"`(ducta [^`]+)`", text):
-        yield span
-
-
-def _check(command: str) -> List[str]:
-    try:
-        tokens = shlex.split(command)[1:]  # quotes keep "$(date -d …)" one value
-    except ValueError:
-        tokens = command.split()[1:]
-    tokens = [t.split("=", 1)[0] if t.startswith("--") else t for t in tokens]
-    parser = UnifiedArgumentParser.create()
-    chain = [parser]
-    path = ["ducta"]
-    problems: List[str] = []
-    for token in tokens:
-        subs = _subparsers(chain[-1])
-        if not token.startswith("-") and token in subs and len(path) == len(chain):
-            chain.append(subs[token])
-            path.append(token)
-            continue
-        if token.startswith("-") and not re.fullmatch(r"-\d.*", token):
-            flag = token.split("=", 1)[0]
-            if not any(flag in _options(p) for p in chain):
-                problems.append(f"`{command}`: {' '.join(path)} has no option {flag}")
-        elif (
-            len(path) == len(chain)
-            and subs
-            and not token.startswith(("<", "-"))
-            and token.islower()
-        ):
-            # A lower-case word where a subcommand is expected: one that does not exist.
-            if re.fullmatch(r"[a-z][a-z-]*", token):
-                problems.append(f"`{command}`: {' '.join(path)} has no subcommand {token!r}")
-        if not token.startswith("-"):
-            path.append(token)  # anything else is a positional value: stop descending
-    return problems
+CLI_DOCS = _cli_docs()
 
 
 @pytest.mark.parametrize("path", [p for p in DOCS if p.name != "cli.md"], ids=lambda p: p.name)
 def test_every_command_and_flag_exists(path):
     text = path.read_text(encoding="utf-8")
-    problems = [p for command in _commands(text) for p in _check(command)]
+    problems = [p for command in CLI_DOCS.commands(text) for p in CLI_DOCS.check(command)]
     assert not problems, "\n".join(problems)
 
 
+def test_every_command_in_the_docs_and_readmes_exists():
+    checked, problems = CLI_DOCS.problems(REPO)
+    assert checked > 300, "the checker found almost no commands: is its extraction broken?"
+    assert not problems, "run: python scripts/check_cli_docs.py\n" + "\n".join(problems)
+
+
 def test_the_checker_catches_a_wrong_flag_and_a_wrong_subcommand():
-    assert _check("ducta config validate --env dev --output-format json") == []
-    assert _check("ducta config validat --env dev")
-    assert _check("ducta start --pipeline etl --date 2026-01-01")
+    check = CLI_DOCS.check
+    assert check("ducta config validate --env dev --output-format json") == []
+    assert check("ducta config validat --env dev")
+    assert check("ducta start --pipeline etl --date 2026-01-01")
+    assert check("ducta config show [--engine | --ml | --quality]") == []
+    assert check("ducta config show [--engine | --mll]")
+    # A pipe starts another command; `-` is stdin, not an option.
+    assert [
+        p
+        for c in CLI_DOCS.commands(
+            "```bash\nducta start -p etl 2>&1 | ducta ai explain --error-file -\n```"
+        )
+        for p in CLI_DOCS.check(c)
+    ] == []
+
+
+def test_rst_code_blocks_and_inline_literals_are_read():
+    text = ".. code-block:: bash\n\n   ducta start --nope\n\nSee ``ducta check --zzz``.\n"
+    found = list(CLI_DOCS.commands(text, rst=True))
+    assert found == ["ducta start --nope", "ducta check --zzz"]
 
 
 def test_cli_reference_is_up_to_date():
@@ -377,7 +354,7 @@ def test_agent_definitions_are_valid_subagents(path):
     tools = {t.strip() for t in meta["tools"].split(",")}
     if path.stem == "ducta-sentinel":
         assert not tools & {"Edit", "Write"}  # Sentinel never writes project files
-    problems = [p for command in _commands(text) for p in _check(command)]
+    problems = [p for command in CLI_DOCS.commands(text) for p in CLI_DOCS.check(command)]
     assert not problems, "\n".join(problems)
 
 

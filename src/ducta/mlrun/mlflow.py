@@ -283,7 +283,7 @@ class MLflowPipelineTracker:
                         tags=self.tags,
                     )
                     logger.info(f"Created new experiment: {self.experiment_name}")
-            except Exception:
+            except Exception:  # noqa: BLE001 — MLflow tracking must never fail the run
                 mlflow.set_experiment(self.experiment_name)
                 experiment = mlflow.get_experiment_by_name(self.experiment_name)
                 if experiment:
@@ -303,7 +303,7 @@ class MLflowPipelineTracker:
             try:
                 getattr(mlflow, framework).autolog(silent=True)
                 logger.debug(f"Enabled MLflow autologging for {framework}")
-            except Exception:
+            except Exception:  # noqa: BLE001 — ignored: MLflow tracking must never fail the run
                 pass
 
     @contextmanager
@@ -342,7 +342,7 @@ class MLflowPipelineTracker:
                 tags=run_tags,
                 nested=False,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: MLflow tracking must never fail the run
             logger.warning(
                 f"MLflow bridge could not start pipeline run '{run_name}' "
                 f"(tracking server unreachable?): {e}. Continuing without "
@@ -375,7 +375,7 @@ class MLflowPipelineTracker:
             if pipeline_run_id:
                 try:
                     self._tracking_client.set_terminated(pipeline_run_id, status="FAILED")
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: MLflow tracking must never fail the run
                     pass
             raise
         finally:
@@ -448,7 +448,7 @@ class MLflowPipelineTracker:
                     with mlflow.start_run(run_id=node_run_id_for_error, nested=True):
                         mlflow.log_param("error_message", str(e))
                     self._tracking_client.set_terminated(node_run_id_for_error, status="FAILED")
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: MLflow tracking must never fail the run
                     pass
             raise
         finally:
@@ -472,7 +472,7 @@ class MLflowPipelineTracker:
             else:
                 mlflow.log_metric(key, value, step=step)
             logger.debug(f"Logged metric {key}={value}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — MLflow tracking must never fail the run
             self._not_recorded(f"metric '{key}'", e)
 
     def log_node_param(
@@ -490,7 +490,7 @@ class MLflowPipelineTracker:
             else:
                 mlflow.log_param(key, value)
             logger.debug(f"Logged param {key}={value}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — MLflow tracking must never fail the run
             self._not_recorded(f"param '{key}'", e)
 
     def log_model(
@@ -528,7 +528,7 @@ class MLflowPipelineTracker:
             else:
                 _log_model_by_flavor(model, artifact_path, flavor, **kwargs)
             logger.info(f"Logged model to: {artifact_path}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — MLflow tracking must never fail the run
             self._not_recorded(f"model '{artifact_path}'", e)
 
     def log_pipeline_metric(
@@ -544,7 +544,7 @@ class MLflowPipelineTracker:
         try:
             self._tracking_client.log_metric(self._active_pipeline_run, key, value, step=step or 0)
             logger.debug(f"Logged pipeline metric {key}={value}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — MLflow tracking must never fail the run
             self._not_recorded(f"pipeline metric '{key}'", e)
 
     def _not_recorded(self, what: str, error: Exception) -> None:

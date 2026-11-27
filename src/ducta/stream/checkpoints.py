@@ -94,7 +94,7 @@ class CheckpointManager:
             if isinstance(raw_gs, dict):
                 gs = raw_gs
                 checkpoints_base = gs.get("checkpoints_base")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: a checkpoint probe that fails is treated conservatively
             logger.debug(f"Could not read global_config.checkpoints_base: {e}")
             checkpoints_base = None
 
@@ -264,7 +264,7 @@ class CheckpointManager:
             return False
         try:
             return bool(is_active(query))
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: a checkpoint probe that fails is treated conservatively
             return True
 
     def release_reservation(

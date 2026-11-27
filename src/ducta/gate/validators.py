@@ -179,13 +179,13 @@ class DataValidator:
         """Extract column names from various DataFrame types."""
         try:
             return list(dataframe.columns)
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: I/O bookkeeping is best-effort
             pass
 
         try:
             if hasattr(dataframe, "schema") and hasattr(dataframe.schema, "names"):
                 return list(dataframe.schema.names)  # type: ignore[attr-defined]
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: I/O bookkeeping is best-effort
             pass
 
         return []

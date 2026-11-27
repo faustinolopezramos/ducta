@@ -131,7 +131,7 @@ def validate_pipeline_spec(name: str, spec: Dict[str, Any]) -> None:
         raise ConfigValidationError(
             f"Invalid pipeline spec for '{name}' — {_format_errors(exc)}",
             detail={"pipeline": name},
-        )
+        ) from exc
 
     if parsed.type not in PIPELINE_TYPES:
         raise ConfigValidationError(
@@ -228,7 +228,7 @@ def validate_node_spec(name: str, spec: Dict[str, Any]) -> None:
         raise ConfigValidationError(
             f"Invalid node spec for '{name}' — {_format_errors(exc)}",
             detail={"node": name},
-        )
+        ) from exc
 
     if parsed.ml_stage is not None and parsed.ml_stage not in ML_STAGES:
         raise ConfigValidationError(

@@ -81,7 +81,7 @@ class TimeoutHandler:
                 if affected > 1:
                     # Undo if more than the target thread was affected (shouldn't happen).
                     ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_long(self.thread_id), None)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
                 logger.debug("Could not inject timeout exception: {e}", e=e)
 
         # Schedule timer for remaining timeout

@@ -101,7 +101,7 @@ class BusinessRulesCheck(BaseQualityCheck):
                 violations_by_rule[rule] = violations
                 total_violations += int(violations)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
                 logger.warning(f"Error executing rule '{rule}': {e}")
                 rule_errors[rule] = str(e)
 
@@ -172,7 +172,7 @@ class BusinessRulesCheck(BaseQualityCheck):
             violations = adapter.filter_where(f"NOT COALESCE(({rule}), FALSE)")
             return violations
         except Exception as e:
-            raise ValueError(f"SQL rule execution failed for rule '{rule}': {e}")
+            raise ValueError(f"SQL rule execution failed for rule '{rule}': {e}") from e
 
     @staticmethod
     def _validate_sql_rule(rule: str) -> None:
@@ -264,7 +264,7 @@ class BusinessRulesCheck(BaseQualityCheck):
         except ValueError:
             raise
         except Exception as e:
-            raise ValueError(f"Python rule execution failed for rule '{rule}': {e}")
+            raise ValueError(f"Python rule execution failed for rule '{rule}': {e}") from e
 
     _MAX_AST_NODES = 200
     _MAX_NUMERIC_LITERAL = 1_000_000
@@ -304,7 +304,7 @@ class BusinessRulesCheck(BaseQualityCheck):
         try:
             tree = ast.parse(expression, mode="eval")
         except SyntaxError as e:
-            raise ValueError(f"Invalid lambda expression: {e}")
+            raise ValueError(f"Invalid lambda expression: {e}") from e
 
         if not isinstance(tree.body, ast.Lambda):
             raise ValueError("Expression must be a lambda, not an arbitrary expression")

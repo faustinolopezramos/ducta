@@ -42,7 +42,7 @@ def collect_jdbc_jars(
     if download and sources_path.exists():
         try:
             _download_drivers_for_sources(sources_path, lib_dir)
-        except Exception as e:  # pragma: no cover - best-effort
+        except Exception as e:  # pragma: no cover - best-effort  # noqa: BLE001 — logged: driver probing falls back
             logger.debug("Could not pre-download JDBC drivers: {}", e)
 
     if not lib_dir.exists():
@@ -81,5 +81,5 @@ def _download_drivers_for_sources(sources_path: Path, lib_dir: Path) -> None:
                 driver=driver,
             )
             connector.download_driver(lib_dir)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: driver probing falls back
             logger.warning("Failed to prepare JDBC driver for '{}': {}", source_name, e)

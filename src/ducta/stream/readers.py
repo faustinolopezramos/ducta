@@ -111,7 +111,7 @@ class BaseStreamingReader(ABC, _StreamingSparkMixin):
         try:
             gs = get_context_value(ctx, "global_config", {}) or {}
             return self._coerce_bool(gs.get("streaming_disable_backpressure_defaults", False))
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: the reader keeps Spark's own error
             return False
 
     def _merge_backpressure_defaults(
@@ -148,7 +148,7 @@ class BaseStreamingReader(ABC, _StreamingSparkMixin):
             return reader
         except Exception as e:
             logger.error(f"Error applying options {list((options or {}).keys())}: {str(e)}")
-            raise StreamingError(f"Failed to apply reader options: {str(e)}")
+            raise StreamingError(f"Failed to apply reader options: {str(e)}") from e
 
     def _ensure_schema(self, schema_cfg: Any) -> Optional["StructType"]:
         """Accept StructType or DDL string; return StructType or None."""
@@ -173,7 +173,7 @@ class BaseStreamingReader(ABC, _StreamingSparkMixin):
             return None
         except Exception as e:
             logger.error(f"Error parsing json_schema: {str(e)}")
-            raise StreamingError(f"Failed to parse json_schema: {str(e)}")
+            raise StreamingError(f"Failed to parse json_schema: {str(e)}") from e
 
 
 class KafkaStreamingReader(BaseStreamingReader):
@@ -193,7 +193,7 @@ class KafkaStreamingReader(BaseStreamingReader):
             if detected:
                 major_minor = ".".join(detected.split(".")[:2])
                 spark_version = f"{major_minor}.0" if major_minor else detected
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: the reader keeps Spark's own error
             pass
 
         # Spark 4 is built for Scala 2.13: a _2.12 connector does not exist for it.
@@ -338,7 +338,7 @@ class DeltaStreamingReader(BaseStreamingReader):
                 # Don't try to replay history that was never CDF-tracked.
                 if "startingVersion" not in options and "startingTimestamp" not in options:
                     options["startingVersion"] = "latest"
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the reader keeps Spark's own error
             # This failure is easy to miss: the caller proceeds to start the
             # stream regardless, but CDF is still disabled on the table and
             # `startingVersion=latest` (meant to skip non-CDF history) was
@@ -367,9 +367,11 @@ class FileStreamReader(BaseStreamingReader):
         try:
             self._validate_options(config, self.FORMAT_NAME)
             options = config.get("options", {}) or {}
-            path = options.get("path")
+            # `input.path` is what the project schema documents; `input.options.path`
+            # is the older spelling. Only the latter used to be read.
+            path = config.get("path") or options.get("path")
             if not path:
-                raise StreamingError(f"{self.FORMAT_NAME} requires 'path' in input.options")
+                raise StreamingError(f"{self.FORMAT_NAME} requires 'input.path'")
 
             file_format = config.get("file_format", "parquet")
 

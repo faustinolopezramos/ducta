@@ -53,7 +53,7 @@ def validate_json_string(
     except json.JSONDecodeError as e:
         error_msg = f"Invalid {field_name} JSON: {e}"
         if raise_error:
-            raise CoreValidationError(error_msg)
+            raise CoreValidationError(error_msg) from e
         return False, error_msg
 
 

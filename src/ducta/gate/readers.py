@@ -76,7 +76,7 @@ class SparkReaderBase(BaseIO):
         try:
             dataframe = dataframe.filter(partition_filter)
             logger.debug("Partition filter applied successfully")
-        except Exception as filter_exc:
+        except Exception as filter_exc:  # noqa: BLE001 — logged: I/O bookkeeping is best-effort
             logger.warning(
                 "filter() failed for partition_filter '{}': {}. Trying where() fallback.",
                 partition_filter,

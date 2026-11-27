@@ -18,6 +18,7 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 """
 
+import difflib
 import itertools
 import math
 from pathlib import Path
@@ -73,6 +74,19 @@ class HyperparamConfig:
 
     VALID_ALGORITHMS = ("grid", "random", "bayesian")
     VALID_PRUNERS = ("median", "hyperband", "none")
+    VALID_DIRECTIONS = ("maximize", "minimize")
+    #: Every key a search configuration may hold; any other was ignored before.
+    KEYS = (
+        "algorithm",
+        "cv_folds",
+        "n_trials",
+        "objective",
+        "search_space",
+        "storage",
+        "pruner",
+        "study_name",
+    )
+    OBJECTIVE_KEYS = ("metric", "type")
 
     def __init__(
         self,
@@ -91,9 +105,15 @@ class HyperparamConfig:
                 f"Unknown algorithm '{algorithm}'. Valid: {self.VALID_ALGORITHMS}"
             )
         self.algorithm = algorithm
-        self.cv_folds = cv_folds
+        self.cv_folds = _whole_number("cv_folds", cv_folds, minimum=2)
+        if n_trials is not None:
+            # `n_trials: 0` used to become the algorithm's default (30 for random).
+            n_trials = _whole_number("n_trials", n_trials, minimum=1)
         self.n_trials = n_trials or {"grid": 1, "random": 30, "bayesian": 50}.get(algorithm, 30)
-        self.objective = objective or {"metric": "", "type": "minimize"}
+        # No direction is assumed: a missing `objective` used to read as "minimize"
+        # here and "maximize" in the search, and a sweep ranked by val_auc picked its
+        # worst run. `direction` is None until the configuration states one.
+        self.objective = self._valid_objective(objective)
         self.search_space = dict(search_space or {})
         self.storage = storage
         self.study_name = study_name
@@ -117,14 +137,61 @@ class HyperparamConfig:
         if algorithm == "bayesian":
             try:
                 import optuna  # noqa: F401
-            except ImportError:
+            except ImportError as exc:
                 raise HyperparamConfigError(
                     "Bayesian search requires 'optuna'. Install with: pip install optuna"
-                )
+                ) from exc
 
         self._validate_specs()
         self._validate_dependencies()
         self._validate_ranges()
+
+    @property
+    def direction(self) -> Optional[str]:
+        """``maximize`` or ``minimize`` as the configuration states it; None if it does not."""
+        value = self.objective.get("type")
+        return str(value) if value else None
+
+    @classmethod
+    def _valid_objective(cls, objective: Any) -> Dict[str, Any]:
+        if objective is None:
+            return {}
+        if not isinstance(objective, dict):
+            raise HyperparamConfigError(
+                f"objective must be {{metric: <name>, type: maximize | minimize}}, "
+                f"got {objective!r}"
+            )
+        _reject_unknown(objective, cls.OBJECTIVE_KEYS, "objective")
+        out = dict(objective)
+        if out.get("type") is not None:
+            direction = str(out["type"]).strip().lower()
+            if direction not in cls.VALID_DIRECTIONS:
+                close = difflib.get_close_matches(direction, cls.VALID_DIRECTIONS, n=1)
+                hint = f" — did you mean '{close[0]}'?" if close else ""
+                raise HyperparamConfigError(
+                    f"objective.type '{out['type']}' is not maximize or minimize{hint}"
+                )
+            out["type"] = direction
+        return out
+
+    def advice(self) -> List[str]:
+        """What loads but probably does not do what was meant (warnings, not errors)."""
+        out: List[str] = []
+        metric = str(self.objective.get("metric") or "")
+        if metric.startswith("test_"):
+            out.append(
+                f"objective.metric '{metric}' is a test metric: a search that picks on the "
+                "test set reports a score no unseen data will match. Point it at a "
+                "validation metric (val_...)."
+            )
+        bare = metric.removeprefix("val_")
+        if bare.startswith("neg_") and self.direction == "minimize":
+            out.append(
+                f"objective.metric '{metric}' is negated by scikit-learn (higher is better), "
+                "but objective.type is minimize: the search would keep the worst model. "
+                "Use type: maximize."
+            )
+        return out
 
     #: The keys a range may carry besides ``min`` and ``max``.
     _RANGE_KEYS = frozenset({"min", "max", "step", "log"})
@@ -159,13 +226,37 @@ class HyperparamConfig:
                 raise HyperparamConfigError(
                     f"Param '{name}': unknown key(s) {extra}; it must be {shapes}"
                 )
+            if self._is_range_spec(spec):
+                low, high = spec["min"], spec["max"]
+                if not all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) for v in (low, high)
+                ):
+                    raise HyperparamConfigError(
+                        f"Param '{name}': a range's min and max are numbers, got {low!r}, {high!r}"
+                    )
+                if low >= high:
+                    # It built an empty grid, and the run failed inside the search.
+                    raise HyperparamConfigError(
+                        f"Param '{name}': min ({low}) must be below max ({high})"
+                    )
+                step = spec.get("step", 1)
+                if isinstance(step, bool) or not isinstance(step, (int, float)) or step <= 0:
+                    raise HyperparamConfigError(
+                        f"Param '{name}': step must be above 0, got {step!r}"
+                    )
 
     @classmethod
     def from_dict(cls, data: dict) -> "HyperparamConfig":
         """Build from a dict (loaded from YAML or JSON)."""
+        if not isinstance(data, dict):
+            raise HyperparamConfigError(
+                f"a search configuration is a mapping (algorithm, search_space, objective...), "
+                f"got {type(data).__name__}"
+            )
+        _reject_unknown(data, cls.KEYS, "search configuration")
         return cls(
             algorithm=data.get("algorithm", "grid"),
-            cv_folds=int(data.get("cv_folds", 5)),
+            cv_folds=data.get("cv_folds", 5),
             n_trials=data.get("n_trials"),
             objective=data.get("objective"),
             search_space=data.get("search_space"),
@@ -336,7 +427,7 @@ class HyperparamConfig:
         parent_keys = list(parent_grid.keys())
         parent_combos = (
             [
-                dict(zip(parent_keys, combo))
+                dict(zip(parent_keys, combo, strict=True))
                 for combo in itertools.product(*(parent_grid[k] for k in parent_keys))
             ]
             if parent_keys
@@ -369,11 +460,11 @@ class HyperparamConfig:
         if needs_scipy:
             try:
                 from scipy.stats import loguniform, uniform  # type: ignore
-            except ImportError:
+            except ImportError as exc:
                 raise HyperparamConfigError(
                     "Range-spec ('min'/'max') parameters require 'scipy'. "
                     "Install with: pip install scipy"
-                )
+                ) from exc
 
         for name, spec in self.search_space.items():
             if self._is_int_range(spec):
@@ -445,6 +536,107 @@ class HyperparamConfig:
         }
 
 
+def search_config_json_schema() -> Dict[str, Any]:
+    """JSON Schema of one entry of a search file (``hyperparams.yaml``), for the editor.
+
+    Built from the keys ``HyperparamConfig`` accepts, so the two cannot drift apart.
+    """
+    number = {"type": "number"}
+    range_spec = {
+        "type": "object",
+        "description": "A range: whole numbers when min, max and step are whole",
+        "required": ["min", "max"],
+        "additionalProperties": False,
+        "properties": {
+            "min": number,
+            "max": number,
+            "step": {"type": "number", "exclusiveMinimum": 0},
+            "log": {"type": "boolean", "description": "Sample on a log scale (min > 0)"},
+        },
+    }
+    conditional = {
+        "type": "object",
+        "description": "Searched only with its parent's value (one level)",
+        "required": ["depends_on"],
+        "additionalProperties": False,
+        "properties": {
+            "depends_on": {
+                "type": "object",
+                "required": ["param", "mapping"],
+                "additionalProperties": False,
+                "properties": {
+                    "param": {"type": "string"},
+                    "mapping": {
+                        "type": "object",
+                        "description": "Parent value -> the values of this parameter",
+                        "additionalProperties": {"type": "array", "minItems": 1},
+                    },
+                },
+            }
+        },
+    }
+    entry: Dict[str, Any] = {
+        "type": "object",
+        "description": "A search: name it in the pipeline with hyperparams_config",
+        "additionalProperties": False,
+        "properties": {
+            "algorithm": {"enum": list(HyperparamConfig.VALID_ALGORITHMS), "default": "grid"},
+            "n_trials": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Default: grid 1, random 30, bayesian 50",
+            },
+            "cv_folds": {"type": "integer", "minimum": 2, "default": 5},
+            "objective": {
+                "type": "object",
+                "required": ["metric", "type"],
+                "additionalProperties": False,
+                "properties": {
+                    "metric": {
+                        "type": "string",
+                        "description": "A validation metric the training node logs (val_...)",
+                    },
+                    "type": {"enum": list(HyperparamConfig.VALID_DIRECTIONS)},
+                },
+            },
+            "search_space": {
+                "type": "object",
+                "description": "Parameter -> a list of values, a range or a condition",
+                "additionalProperties": {
+                    "anyOf": [{"type": "array", "minItems": 1}, range_spec, conditional]
+                },
+            },
+            "storage": {"type": "string", "description": "bayesian: Optuna storage URL"},
+            "pruner": {"enum": list(HyperparamConfig.VALID_PRUNERS)},
+            "study_name": {"type": "string", "description": "bayesian: resumed from storage"},
+        },
+    }
+    assert set(entry["properties"]) == set(HyperparamConfig.KEYS)
+    return {
+        "type": "object",
+        "description": "hyperparams.yaml: one search per key; a pipeline names its key "
+        "with hyperparams_config",
+        "additionalProperties": entry,
+    }
+
+
+def _whole_number(key: str, value: Any, minimum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise HyperparamConfigError(f"{key} must be a whole number >= {minimum}, got {value!r}")
+    return int(value)
+
+
+def _reject_unknown(values: Dict[str, Any], known: Sequence[str], where: str) -> None:
+    for key in values:
+        if key in known:
+            continue
+        close = difflib.get_close_matches(str(key), list(known), n=1, cutoff=0.6)
+        hint = f" — did you mean '{close[0]}'?" if close else ""
+        raise HyperparamConfigError(
+            f"unknown {where} key '{key}'{hint} (one of: {', '.join(known)})"
+        )
+
+
 class SweepLimitError(ValueError):
     """Raised when a sweep spec expands beyond the maximum number of runs."""
 
@@ -477,7 +669,7 @@ def expand_sweep_grid(
     combos = []
     for combo_values in itertools.product(*(swept[k] for k in keys)):
         combo = dict(fixed)
-        combo.update(dict(zip(keys, combo_values)))
+        combo.update(dict(zip(keys, combo_values, strict=True)))
         combos.append(combo)
     return combos
 

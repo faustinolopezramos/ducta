@@ -13,13 +13,14 @@ import httpx
 import pytest
 
 from ducta.ai import secrets
-from ducta.ai.builder import apply_draft, assemble, fix, generate
+from ducta.ai.builder import apply_draft, assemble, fix
 from ducta.ai.config import AIConfig, build_config, load_config, save_config, update_config
 from ducta.ai.context import build_context
 from ducta.ai.errors import AICancelledError, AIConfigError, AIError
 from ducta.ai.loop import parse_answer
 from ducta.ai.providers import AnthropicProvider, ChatMessage, OpenAICompatibleProvider
 from ducta.redaction import find_secrets, redact_code
+from tests.ai.new_draft import generate
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_builder import GOOD, FakeProvider, _broken, _project  # noqa: E402

@@ -143,7 +143,7 @@ def _not_in_catalog(root: Path, sources: list, produces: Optional[str]) -> list:
 
 def _status(parsed_args) -> int:
     from ducta.ai.intent.lock import intent_state
-    from ducta.ai.intent.spec import list_intents
+    from ducta.ai.intent.spec import intent_type_of, list_intents
 
     root = _root(parsed_args)
     if root is None:
@@ -163,12 +163,13 @@ def _status(parsed_args) -> int:
     from rich.table import Table
 
     table = Table(box=None, pad_edge=False, header_style="bold dim")
-    for col in ("INTENT", "STATE", "SINCE LOCK", "DO"):
+    for col in ("INTENT", "TYPE", "STATE", "SINCE LOCK", "DO"):
         table.add_column(col)
     for s in states:
         style, label = _STATE_STYLE.get(s.state, ("", s.state))
         table.add_row(
             s.name,
+            intent_type_of(root, s.name),
             f"[{style}]● {label}[/]",
             "; ".join(s.details) if not s.in_sync else "—",
             s.next_step or "—",
@@ -194,6 +195,9 @@ def _observed_schemas(root: Path, names: list, env: str) -> Dict[str, Dict[str, 
         node = (getattr(ctx, "nodes_config", {}) or {}).get(name)
         if lock is None or not node:
             continue
+        if not node.get("input"):
+            # A stream node reads through its stream: read its inputs as tables.
+            node = {"input": {f"input_{i}": ds for i, ds in enumerate(lock.inputs)}}
         setattr(ctx, "sample_rows", 1)
         try:
             frames = InputLoader(ctx).load_inputs(node, name)
@@ -204,7 +208,7 @@ def _observed_schemas(root: Path, names: list, env: str) -> Dict[str, Dict[str, 
             setattr(ctx, "sample_rows", None)
         raw = node.get("input")
         datasets = list(raw.values()) if isinstance(raw, dict) else list(raw or [])
-        for ds, frame in zip(datasets, frames):
+        for ds, frame in zip(datasets, frames, strict=False):
             out[ds] = {f.name: f.dataType.simpleString() for f in frame.schema.fields}
     return out
 

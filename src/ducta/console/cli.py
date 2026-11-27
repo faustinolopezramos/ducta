@@ -84,7 +84,7 @@ def validate_start_arguments(args: argparse.Namespace) -> None:
             args.end_date = parse_iso_date(args.end_date) if args.end_date else None
             validate_date_range(args.start_date, args.end_date)
         except Exception as e:
-            raise ValidationError(f"Date validation error: {e}")
+            raise ValidationError(f"Date validation error: {e}") from e
     if args.validate_only and args.dry_run:
         logger.warning("Both --validate-only and --dry-run specified. Will validate only.")
 
@@ -309,7 +309,7 @@ class UnifiedCLI:
         except KeyboardInterrupt:
             logger.warning("Interrupted")
             return ExitCode.GENERAL_ERROR.value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             # `logger.error` is a no-op when no sink is attached, and there is a
             # real window where that is the case: LoggerManager.setup() calls
             # `logger.remove()` before adding its handlers, so anything raising
@@ -568,7 +568,7 @@ class UnifiedCLI:
         except ValidationError as e:
             logger.error(str(e))
             return ExitCode.VALIDATION_ERROR.value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Unexpected error in streaming logic: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -589,7 +589,7 @@ class UnifiedCLI:
         except ImportError as e:
             logger.error("The web UI could not start, a dependency is missing: {}", e)
             return ExitCode.DEPENDENCY_ERROR.value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Error launching UI: {}", e)
             return ExitCode.GENERAL_ERROR.value
 

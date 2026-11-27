@@ -100,7 +100,7 @@ def _git_commit_files(workspace_path: Path, message: str, files: List[Path]) -> 
         return
     try:
         commit_files(workspace_path, existing, message)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logged: one project's failure must not stop the others
         logger.warning("Git commit skipped (non-fatal): {exc}", exc=exc)
 
 
@@ -122,7 +122,7 @@ class ProjectService:
                 items.append(
                     _build_response(self._workspace_path, project_id, settings, self._repo)
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — logged: one project's failure must not stop the others
                 # Listed, not hidden: a project whose configuration is broken is
                 # the one its owner most needs to open.
                 logger.warning("Project '{name}' does not load: {exc}", name=project_id, exc=exc)
@@ -233,7 +233,7 @@ class ProjectService:
                 git_repo.index.commit(f"chore: delete project '{project_id}'")
                 logger.info("Git commit: deleted project '{id}'", id=project_id)
                 return
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — logged: one project's failure must not stop the others
                 logger.warning("Git-tracked delete failed, falling back to rm: {exc}", exc=exc)
 
         self._repo.delete_dir(project_id)

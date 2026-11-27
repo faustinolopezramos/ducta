@@ -66,7 +66,7 @@ async def list_configs(
             for name, cfg in config_svc.list_configs(env).items()
         }
     except ConfigFileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.message)
+        raise HTTPException(status_code=404, detail=exc.message) from exc
 
 
 @router.get(
@@ -85,7 +85,7 @@ async def get_config(
     try:
         return ConfigFileResponse.model_validate(config_svc.get_config(name, env))
     except ConfigFileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.message)
+        raise HTTPException(status_code=404, detail=exc.message) from exc
 
 
 @router.put(
@@ -107,11 +107,11 @@ async def update_config(
             config_svc.save_config(name, body.content, env, expected_sha=body.expected_commit_sha)
         )
     except ConfigFileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.message)
+        raise HTTPException(status_code=404, detail=exc.message) from exc
     except ConfigValidationError as exc:
-        raise HTTPException(status_code=400, detail=exc.message)
+        raise HTTPException(status_code=400, detail=exc.message) from exc
     except ConcurrencyError as exc:
-        raise HTTPException(status_code=409, detail=exc.message)
+        raise HTTPException(status_code=409, detail=exc.message) from exc
 
 
 @router.post(

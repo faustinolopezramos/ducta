@@ -153,6 +153,22 @@ git push origin my-change          # 3. open a Pull Request on GitHub
 Keep changes focused, add or update tests for what you touch, and make sure the
 four checks above are green before opening the PR.
 
+ruff also runs bugbear (`B`) and blind-except (`BLE`): a new `except Exception:` needs
+`# noqa: BLE001 — <why it may catch everything>`, or a narrower exception. Tests go in
+a file named after the behaviour they check (`test_stream_restarts.py`), never after a
+date or a review; see `tests/README.md`.
+
+**Document what you change, everywhere it is described** — `docs/`, the module's
+`README.md`, the AI skill (`src/ducta/skills/ducta/`) and `CHANGELOG.md` (one short line
+per change, under the version's *Upgrade notes*, *Added*, *Changed* or *Fixed*) — so the docs
+say what the code does. Three checks keep them honest (the tests run all three):
+
+```bash
+python scripts/check_cli_docs.py                     # every `ducta …` the docs quote exists, flags included
+python scripts/gen_skill_cli_reference.py            # regenerate the skill's CLI reference after a parser change
+poetry run pytest tests/setting/test_doc_snippets_format2.py   # every config example validates
+```
+
 `pre-commit install` (once) runs most of them for you: ruff, file hygiene, secret
 detection, the skill's CLI reference and `poetry.lock` on every commit, and mypy on
 every push. Formatting is `ruff format` only — do not add Black next to it.

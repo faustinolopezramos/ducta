@@ -98,6 +98,6 @@ class ThresholdAdvisor:
 
             return result
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: quality reporting is best-effort
             logger.error(f"Failed to analyze history for '{dataset_name}': {e}")
             return {"ready": False, "error": str(e)}

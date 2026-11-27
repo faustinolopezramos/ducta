@@ -150,7 +150,7 @@ class QueryHealthMonitor:
             except (AttributeError, RuntimeError) as e:
                 logger.debug(f"Query '{self.query_name}' progress check failed: {str(e)}")
                 return False
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
                 # Unexpected error - log but don't fail the health check
                 logger.warning(
                     f"Unexpected error checking progress for '{self.query_name}': {str(e)}"
@@ -180,7 +180,7 @@ class QueryHealthMonitor:
     def check_health(self) -> Tuple[bool, Optional[str]]:
         try:
             return self._build_health_check_result()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — falls back: one query's failure must not stop the stream manager
             self.error_message = f"Error checking query health: {str(e)}"
             logger.error(f"Health check failed for '{self.query_name}': {self.error_message}")
             return False, self.error_message
@@ -194,7 +194,7 @@ class QueryHealthMonitor:
                 "last_batch_id": self.last_batch_id,
                 "last_progress": getattr(self.query, "lastProgress", None),
             }
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: one query's failure must not stop the stream manager
             return {"query_name": self.query_name, "error": "Failed to get status"}
 
 
@@ -310,7 +310,7 @@ class StreamingPipelineManager:
         """Resolve the SparkSession from the context (dict or object form)."""
         try:
             return get_context_value(self.context, "spark")
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: one query's failure must not stop the stream manager
             return None
 
     def _register_progress_listener(self) -> None:
@@ -325,7 +325,7 @@ class StreamingPipelineManager:
             spark.streams.addListener(listener)
             self._progress_listener = listener
             logger.debug("Registered DuctaProgressListener on SparkSession")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.debug(f"Could not register streaming progress listener: {e}")
 
     def _is_transient_start_error(self, node_config: Dict[str, Any], exc: Exception) -> bool:
@@ -494,7 +494,7 @@ class StreamingPipelineManager:
             if isinstance(e, StreamingError):
                 try:
                     e.add_context("operation_context", context)
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: one query's failure must not stop the stream manager
                     pass
                 raise
             raise StreamingPipelineError(
@@ -861,7 +861,7 @@ class StreamingPipelineManager:
                 self._signal_pipeline_done(execution_id)
             else:
                 self._start_completion_watcher(execution_id)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.error(f"Error executing streaming pipeline '{execution_id}': {str(e)}")
             with self._lock:
                 if execution_id in self._running_pipelines:
@@ -917,7 +917,7 @@ class StreamingPipelineManager:
 
             logger.info(f"Successfully started query '{node_name}'")
             return "started"
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — one query's failure must not stop the stream manager
             self._handle_node_execution_error(execution_id, node_name, str(e))
             return "failed"
 
@@ -1060,7 +1060,7 @@ class StreamingPipelineManager:
                         if exc:
                             failures[node_name] = f"Query ended with an error: {exc}"
                         break
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
                     logger.warning("Query '{}' ended with an error: {}", node_name, e)
                     failures[node_name] = f"Query ended with an error: {e}"
                     break
@@ -1092,7 +1092,7 @@ class StreamingPipelineManager:
                 node_name = future_to_name[future]
                 try:
                     outcomes[node_name] = future.result()
-                except Exception as e:  # defensive: _start_single_node already traps
+                except Exception as e:  # defensive: _start_single_node already traps  # noqa: BLE001 — one query's failure must not stop the stream manager
                     self._handle_node_execution_error(execution_id, node_name, str(e))
                     outcomes[node_name] = "failed"
         return outcomes
@@ -1103,7 +1103,7 @@ class StreamingPipelineManager:
         """Topologically order nodes by depends_on, delegating to the validator."""
         resolved_nodes = [self._get_node_config(node, idx) for idx, node in enumerate(nodes)]
         node_names = [node.get("name", f"node_{idx}") for idx, node in enumerate(resolved_nodes)]
-        name_to_node = dict(zip(node_names, resolved_nodes))
+        name_to_node = dict(zip(node_names, resolved_nodes, strict=True))
 
         try:
             ordered_names = self.validator.topological_sort(
@@ -1162,7 +1162,7 @@ class StreamingPipelineManager:
         for listener in list(self._listeners):
             try:
                 listener(dict(event))
-            except Exception as e:  # a listener must never break the stream
+            except Exception as e:  # a listener must never break the stream  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
                 logger.warning(f"Stream event listener failed on '{event.get('kind')}': {e}")
 
     def _open_journal(
@@ -1451,7 +1451,7 @@ class StreamingPipelineManager:
         """Stop a query that started after its pipeline was stopped (best effort)."""
         try:
             self.query_manager.stop_query(query, graceful=True, timeout_seconds=10)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.error(f"Could not stop query '{node_name}' started after a stop: {e}")
 
     def _has_live_queries(self, execution_id: str) -> bool:
@@ -1497,7 +1497,7 @@ class StreamingPipelineManager:
                 else:
                     self.query_manager._remove_query_from_active(query)
                     stopped_queries.append(query_name)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
                 logger.error(f"Error stopping query '{query_name}': {str(e)}")
                 failed_queries[query_name] = str(e)
 
@@ -1610,7 +1610,7 @@ class StreamingPipelineManager:
                 return status, False, True
 
             return status, False, False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — falls back: one query's failure must not stop the stream manager
             return {"error": str(e)}, False, True
 
     def _collect_query_statuses(self, queries: Dict[str, Any]):
@@ -1724,7 +1724,7 @@ class StreamingPipelineManager:
             if served:
                 status["served_models"] = served
             return status
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.error(f"Error getting pipeline status for '{execution_id}': {str(e)}")
             return {
                 "execution_id": execution_id,
@@ -1808,7 +1808,7 @@ class StreamingPipelineManager:
             if existing_query:
                 try:
                     self.query_manager.stop_query(existing_query, graceful=True, timeout_seconds=10)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
                     logger.warning(f"Error stopping existing query for node '{node_name}': {e}")
 
             # Start the query again without holding the lock (retry loop may sleep).
@@ -1855,7 +1855,7 @@ class StreamingPipelineManager:
             logger.info(f"Successfully restarted node '{node_name}' in pipeline '{execution_id}'")
             return True
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.error(f"Failed to restart node '{node_name}': {str(e)}")
             return False
 
@@ -1877,7 +1877,7 @@ class StreamingPipelineManager:
 
         try:
             add(self.query_manager._determine_checkpoint_base(None))
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: one query's failure must not stop the stream manager
             pass  # no project-wide default configured; node-level ones may exist
 
         configs: List[Any] = []
@@ -1896,7 +1896,7 @@ class StreamingPipelineManager:
             for idx, node in enumerate(config.get("nodes", []) or []):
                 try:
                     resolved = self._get_node_config(node, idx)
-                except Exception:
+                except Exception:  # noqa: BLE001 — skipped: one query's failure must not stop the stream manager
                     continue
                 add(((resolved.get("streaming") or {}).get("checkpoint_location")))
         return bases
@@ -2005,7 +2005,7 @@ class StreamingPipelineManager:
                 )
             return result
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.error(f"Failed to clear checkpoints for '{pipeline_name}': {e}")
             return {"status": "error", "message": str(e)}
 
@@ -2062,7 +2062,7 @@ class StreamingPipelineManager:
                     continue
                 pipelines.append(status)
             return pipelines
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.error(f"Error listing running pipelines: {str(e)}")
             return []
 
@@ -2090,7 +2090,7 @@ class StreamingPipelineManager:
                     graceful=True,
                     timeout_seconds=timeout_seconds // 2,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
                 logger.error(f"Error stopping pipeline '{execution_id}' during shutdown: {str(e)}")
                 results[execution_id] = False
 
@@ -2102,7 +2102,7 @@ class StreamingPipelineManager:
                 future.result(timeout=0)
             except FutureTimeoutError:
                 future.cancel()
-            except Exception:
+            except Exception:  # noqa: BLE001 — one query's failure must not stop the stream manager
                 future.cancel()
             finally:
                 with self._lock:
@@ -2122,7 +2122,7 @@ class StreamingPipelineManager:
         try:
             if spark is not None:
                 spark.streams.removeListener(listener)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.debug(f"Could not remove streaming progress listener: {e}")
         finally:
             self._progress_listener = None

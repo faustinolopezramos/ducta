@@ -151,7 +151,7 @@ class SourceResolver:
                 repo = get_repo(resolved.path)
                 if repo.remotes:
                     git_remote = sanitize_git_remote_url(repo.remotes[0].url)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — logged: the source resolver reports the failure
                 logger.debug("Could not read git remote: {exc}", exc=exc)
 
         environments: List[str] = []
@@ -164,7 +164,7 @@ class SourceResolver:
             try:
                 data = pf.load(project_file(root)) or {}
                 environments = ["base", *(data.get("environments") or {})]
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — logged: the source resolver reports the failure
                 logger.debug("Could not read environments: {exc}", exc=exc)
 
             def every_format(folder: Path) -> List[Path]:
@@ -339,7 +339,7 @@ class SourceResolver:
                     if repo.remotes:
                         with repo.git.custom_environment(**_NO_REDIRECT_GIT_ENV):
                             repo.remotes.origin.pull(no_tags=True)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 — logged: the source resolver reports the failure
                     logger.error(
                         "Git pull failed for {url} (using existing clone): {exc}",
                         url=git_url,
@@ -362,7 +362,7 @@ class SourceResolver:
 
                         try:
                             shutil.rmtree(clone_dir)
-                        except Exception:
+                        except Exception:  # noqa: BLE001 — ignored: the source resolver reports the failure
                             pass
                     raise RuntimeError(f"Failed to clone repository: {exc}") from exc
 

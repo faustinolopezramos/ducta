@@ -27,7 +27,7 @@ def _unreadable(style: object) -> bool:
         return False
     try:
         parsed = style if isinstance(style, Style) else Style.parse(str(style))
-    except Exception:  # a theme name such as rich's own "table.header"
+    except Exception:  # noqa: BLE001 — any unparsable style is not a palette colour
         return False
     fg = parsed.color.name if parsed.color else None
     bg = parsed.bgcolor.name if parsed.bgcolor else None

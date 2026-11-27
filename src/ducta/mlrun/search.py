@@ -85,7 +85,7 @@ class GridSearch(SearchStrategy):
             if not names:
                 continue
             for values in product(*(sub[name] for name in names)):
-                combos.append(dict(zip(names, values)))
+                combos.append(dict(zip(names, values, strict=True)))
 
         # Deduplicate while preserving order: overlapping conditional sub-grids
         # can propose the same combination twice.
@@ -299,7 +299,14 @@ def resolve_objective(config: HyperparamConfig) -> Tuple[str, str]:
             "metric to the name of the metric your training node logs (e.g. val_f1). "
             "Point it at a validation metric, never a test one."
         )
-    direction = (objective.get("type") or MAXIMIZE).lower()
+    direction = config.direction
+    if direction is None:
+        # Assumed before, as "maximize" here and "minimize" elsewhere: a loss
+        # (rmse) searched the wrong way, silently.
+        raise HyperparamConfigError(
+            f"objective.type is missing: say whether a higher {metric} is better "
+            "(type: maximize) or worse (type: minimize)"
+        )
     if direction not in (MAXIMIZE, MINIMIZE):
         raise HyperparamConfigError(
             f"objective.type must be 'maximize' or 'minimize', got '{direction}'"

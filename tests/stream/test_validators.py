@@ -122,3 +122,23 @@ class TestTopologicalSort:
         nodes = {"a": {"depends_on": ["ghost"]}}
         with pytest.raises(StreamingValidationError, match="undefined node"):
             validator.topological_sort(nodes)
+
+
+class TestFileStreamInputPath:
+    """``input.path`` is the documented spelling; the validator used to demand
+    ``input.options.path`` and say a path was missing when it was not."""
+
+    def test_input_path_is_accepted(self, validator):
+        validator.validate_streaming_node_config(
+            {
+                "name": "n1",
+                "input": {"format": "file_stream", "path": "/tmp/in"},
+                "output": {"format": "console"},
+            }
+        )
+
+    def test_no_path_at_all_names_input_path(self, validator):
+        with pytest.raises(StreamingValidationError, match=r"needs 'input\.path'"):
+            validator.validate_streaming_node_config(
+                {"name": "n1", "input": {"format": "file_stream"}, "output": {"format": "console"}}
+            )

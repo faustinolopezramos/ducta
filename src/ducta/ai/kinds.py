@@ -101,10 +101,9 @@ def _extend_scope(root: Path, draft: "Draft") -> "Scope":
 
 
 def _quality_scope(root: Path, draft: "Draft") -> "Scope":
-    from ducta.ai.builder import find_pipeline_file
-    from ducta.ai.proposals import quality_scope
+    from ducta.ai.proposals import quality_home, quality_scope
 
-    rel = find_pipeline_file(root, draft.pipeline or "").relative_to(root).as_posix()
+    rel, _keys = quality_home(root, draft.pipeline or "", draft.target or "")
     return quality_scope(rel, draft.pipeline, draft.target)
 
 
@@ -133,14 +132,6 @@ def _spec_scope(root: Path, draft: "Draft") -> "Scope":
 
 
 # ── revisions ───────────────────────────────────────────────────────────────
-
-
-def _new_setup(root: Path, draft: "Draft") -> "Setup":
-    from ducta.ai.builder import SYSTEM_PROMPT, default_assembler
-    from ducta.ai.context import build_context
-    from ducta.ai.loop import AGAIN, NEW
-
-    return NEW, SYSTEM_PROMPT, default_assembler(root, build_context(root), NEW), AGAIN
 
 
 def _fix_setup(root: Path, draft: "Draft") -> "Setup":
@@ -242,7 +233,17 @@ def _intent_outside(rel: str, scope: "Scope") -> str:
 
 
 KINDS: Dict[str, DraftKind] = {
-    "new": DraftKind("new", _new_scope, _new_setup),
+    # ``ducta ai new`` drafts an intent since 0.4; a ``new`` draft from before
+    # (pipeline files) can still be applied, not revised: its prompt is gone.
+    "new": DraftKind(
+        "new",
+        _new_scope,
+        None,
+        not_revisable=lambda d: (
+            f"Draft {d.id} is a `new` draft from before Ducta 0.4: `ducta ai new` now "
+            "drafts an intent. Run `ducta ai new` again, or apply this draft as it is"
+        ),
+    ),
     "fix": DraftKind("fix", _fix_scope, _fix_setup, recheck_scope=_fix_recheck, resends_files=True),
     "extend": DraftKind(
         "extend",

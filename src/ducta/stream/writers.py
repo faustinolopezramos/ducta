@@ -72,7 +72,7 @@ class BaseStreamingWriter(ABC):
         except Exception as e:
             # Keys only: values carry credentials (kafka.sasl.jaas.config, ...).
             logger.error(f"Error applying options {list(options.keys())}: {str(e)}")
-            raise StreamingError(f"Failed to apply writer options: {str(e)}")
+            raise StreamingError(f"Failed to apply writer options: {str(e)}") from e
 
     def _apply_common(self, writer: DataStreamWriter, config: Dict[str, Any]) -> DataStreamWriter:
         """
@@ -111,7 +111,7 @@ class BaseStreamingWriter(ABC):
             return writer
         except Exception as e:
             logger.error(f"Error applying common streaming settings: {str(e)}")
-            raise StreamingError(f"Failed to apply common streaming settings: {str(e)}")
+            raise StreamingError(f"Failed to apply common streaming settings: {str(e)}") from e
 
     def _apply_partitioning(
         self, writer: DataStreamWriter, config: Dict[str, Any]

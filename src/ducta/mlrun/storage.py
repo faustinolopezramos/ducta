@@ -51,7 +51,7 @@ try:
     import pandas.core.arrays.arrow.extension_types  # type: ignore  # noqa: F401
     import pyarrow  # type: ignore  # noqa: F401
     import pyarrow.parquet  # type: ignore  # noqa: F401
-except Exception:
+except Exception:  # noqa: BLE001 — ignored: storage probes and listings degrade, they do not fail
     pass
 
 from ducta.mlrun.exceptions import MLOpsException, StorageBackendError
@@ -378,7 +378,7 @@ class LocalStorageBackend(StorageBackend):
                 )
         except DiskSpaceError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: storage probes and listings degrade, they do not fail
             logger.warning(f"Could not validate disk space: {e}")
             # Don't fail if we can't check disk space
 
@@ -635,7 +635,7 @@ class LocalStorageBackend(StorageBackend):
         """Check if path exists."""
         try:
             return self._resolve_existing(path, JSON_EXT, PARQUET_EXT, ".jsonl").exists()
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: storage probes and listings degrade, they do not fail
             return False
 
     @with_instance_retry(operation_name="delete")
@@ -743,7 +743,7 @@ class DatabricksStorageBackend(StorageBackend):
             return
         except ImportError:
             pass
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: storage probes and listings degrade, they do not fail
             logger.debug(f"databricks-connect not available: {e}")
 
         try:
@@ -754,7 +754,7 @@ class DatabricksStorageBackend(StorageBackend):
             return
         except ImportError:
             pass
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: storage probes and listings degrade, they do not fail
             logger.debug(f"SparkSession not available: {e}")
 
         logger.warning(
@@ -805,7 +805,7 @@ class DatabricksStorageBackend(StorageBackend):
             from pyspark.dbutils import DBUtils  # type: ignore
 
             return DBUtils(self.spark)
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: storage probes and listings degrade, they do not fail
             return None
 
     @with_instance_retry(operation_name="databricks_write_dataframe")
@@ -1164,14 +1164,14 @@ class DatabricksStorageBackend(StorageBackend):
                 try:
                     dbutils.fs.ls(volume_path)
                     return True
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: storage probes and listings degrade, they do not fail
                     pass
 
             # Check local cache
             local_path = self._get_local_cache_path(path)
             return local_path.exists()
 
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: storage probes and listings degrade, they do not fail
             return False
 
     def delete(self, path: str) -> None:
@@ -1188,7 +1188,7 @@ class DatabricksStorageBackend(StorageBackend):
                     dbutils.fs.rm(volume_path, recurse=True)
                     deleted = True
                     logger.info(f"Deleted from volume: {volume_path}")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: storage probes and listings degrade, they do not fail
                     logger.debug(f"dbutils delete failed: {e}")
 
             # Also delete from local cache

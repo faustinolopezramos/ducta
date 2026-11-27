@@ -135,7 +135,7 @@ def _handle_list_pipelines(parsed_args, config_manager: ConfigManager) -> int:
                 logger.info("  - {} ({}, {} nodes)", p["name"], p["type"], len(p["nodes"]))
 
         return ExitCode.SUCCESS.value
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Failed to list pipelines: {}", e)
         return ExitCode.EXECUTION_ERROR.value
 
@@ -181,6 +181,22 @@ def _governance_problems() -> list:
         from ducta.setting.project.loader import validate_project
 
         return governance_problems(validate_project(Path.cwd()))
+    except Exception:  # noqa: BLE001 — config problems are reported on their own
+        return []
+
+
+def _wiring_problems() -> list:
+    """Connections and checks that load but probably do not do what was meant (a dataset
+    read that nothing writes, a check naming a column the dataset does not declare...):
+    warnings, never a reason to fail. Empty when the project in the working directory
+    does not load as a v2 project."""
+    try:
+        from ducta.setting.project.loader import validate_project
+        from ducta.setting.project.quality_advice import quality_problems
+        from ducta.setting.project.wiring import wiring_problems
+
+        project = validate_project(Path.cwd())
+        return wiring_problems(project) + quality_problems(project)
     except Exception:  # noqa: BLE001 — config problems are reported on their own
         return []
 
@@ -247,6 +263,8 @@ def _validation_document(
         "environment": _environment_warnings(context),
         # Owners, contracts and personal data the project leaves undeclared: advice.
         "governance": [p.to_dict() for p in _governance_problems()] if error is None else [],
+        # Connections that load but read nothing, or a type its nodes do not need.
+        "wiring": [p.to_dict() for p in _wiring_problems()] if error is None else [],
     }
 
 
@@ -261,6 +279,20 @@ def _print_validation_json(
     if isinstance(error, ConfigurationError):
         return ExitCode.CONFIGURATION_ERROR.value
     return ExitCode.EXECUTION_ERROR.value
+
+
+def _ai_fix_hint(failing: List[str]) -> None:
+    """One line naming ``ducta ai fix`` — only when a model is set up and the project allows it."""
+    if not failing:
+        return
+    try:
+        from ducta.ai.policy import ai_available
+    except ImportError:  # the AI extra is not installed
+        return
+    if not ai_available(Path.cwd()):
+        return
+    more = f" (also: {', '.join(failing[1:])})" if len(failing) > 1 else ""
+    logger.info("Draft a fix with AI: ducta ai fix {}{}", failing[0], more)
 
 
 def _handle_validate(parsed_args, config_manager: ConfigManager) -> int:
@@ -290,6 +322,10 @@ def _handle_validate(parsed_args, config_manager: ConfigManager) -> int:
             logger.warning("Environment: {}", warning)
         for level, line in _governance_summary(_governance_problems()):
             (logger.warning if level == "warning" else logger.info)("Governance: {}", line)
+        for problem in _wiring_problems():
+            where = f"{problem.file}:{problem.line}" if problem.line else problem.file
+            label = "Quality" if problem.source == "quality" else "Wiring"
+            logger.warning("{}: {} {}", label, where or "?", problem.message)
 
         total_errors = 0
         for name in sorted(reports):
@@ -299,6 +335,7 @@ def _handle_validate(parsed_args, config_manager: ConfigManager) -> int:
 
         if total_errors:
             logger.error("{} error(s): fix them before running", total_errors)
+            _ai_fix_hint([name for name in sorted(reports) if reports[name].errors])
             return ExitCode.VALIDATION_ERROR.value
         logger.success("The project is valid in {} ({} pipeline(s) checked)", env, len(reports))
         return ExitCode.SUCCESS.value
@@ -308,7 +345,7 @@ def _handle_validate(parsed_args, config_manager: ConfigManager) -> int:
         # The project does not load: the same code `ducta start` exits with.
         logger.error("{}", e)
         return ExitCode.CONFIGURATION_ERROR.value
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — the CLI reports it instead of a traceback
         if as_json:
             return _print_validation_json(parsed_args, {}, e)
         logger.error("Failed to validate configuration: {}", e)
@@ -343,7 +380,7 @@ def _handle_pipeline_info(parsed_args, config_manager: ConfigManager) -> int:
         logger.info("  nodes        {}", ", ".join(nodes) or "none")
         logger.info("  environment  {}", env)
         return ExitCode.SUCCESS.value
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Failed to get pipeline info: {}", e)
         return ExitCode.EXECUTION_ERROR.value
 
@@ -401,6 +438,8 @@ def _show(root: Path, parsed_args) -> int:
         data: Any = compile_project(validate_project(root, env))
     elif getattr(parsed_args, "ml", False):
         data = inspect.ml_plan(root, env, getattr(parsed_args, "pipeline", None))
+    elif getattr(parsed_args, "quality", False):
+        data = inspect.quality_plan(root, env, getattr(parsed_args, "pipeline", None))
     else:
         data = inspect.resolved_tree(root, env, getattr(parsed_args, "pipeline", None))
     print(inspect.dump(data, fmt), end="")

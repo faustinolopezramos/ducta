@@ -40,8 +40,9 @@ from ducta.ai.intent.render import (
     module_rel,
     owned_files,
     render,
-    signature_params,
+    signature,
     with_header,
+    with_registration,
 )
 from ducta.ai.intent.spec import (
     INTENTS_DIR,
@@ -78,21 +79,86 @@ something else. Private helpers (names starting with _) are fine.
 collect()/toPandas(), no prints, no credentials.
 """
 
+STREAM_INTENT_PROMPT = """\
+You write ONE Spark Structured Streaming transform that Ducta compiles from an \
+intent: a precise description of a dataset, with examples of input rows and the \
+exact output rows a micro-batch must emit. Ducta already wrote the pipeline's \
+YAML and registers the transform; you write only the module.
+
+Answer with ONE fenced block holding the COMPLETE module, then at most three \
+short lines:
+```python file=<the module path you are given>
+...
+```
+Rules:
+- Define the function with EXACTLY the signature given: `(df, params)`. `df` is \
+the STREAMING DataFrame of the stream; return it transformed (still streaming).
+- Each table to look up is in `params`: read it with \
+`from ducta.stream import read_lookup` and `read_lookup(df.sparkSession, params["<name>"])`.
+- The examples are the specification: Ducta runs each one as a real micro-batch \
+(trigger availableNow) and compares the rows emitted with `expect` (order does \
+not matter). An aggregation needs a watermark (`withWatermark`) in append mode, \
+and then only closed windows are emitted.
+- Return exactly the columns under `columns`, with those names and types (cast \
+them). No other columns.
+- Pure: no reads other than read_lookup, no writes, no writeStream/start, no \
+collect()/toPandas(), no prints, no credentials.
+"""
+
+#: An ML features intent: the batch rules, and what makes features reproducible.
+ML_NOTE = (
+    "This node is ML feature engineering (`ml_stage: feature_engineering`): compute the "
+    "features deterministically from the inputs — no fitting, no randomness, no split."
+)
+
 AGAIN_INTENT = "answer again with the complete module block."
+
+
+def prompt_for(intent: Intent) -> str:
+    """The system prompt of *intent*'s type (batch and ML features share one)."""
+    return STREAM_INTENT_PROMPT if intent.is_stream else INTENT_PROMPT
+
+
 _MAX_FEEDBACK = 8
 
 
 def _pipe_spec(intent: Intent) -> Any:
     from ducta.ai.agents.architect.blueprint import NodeSpec, PipelineSpec
 
-    node = NodeSpec(name=intent.node, inputs=dict(intent.inputs), outputs=[intent.produces])
+    # A stream's transform is checked here (stream_problems); the review still runs.
+    kind = "stream" if intent.is_stream else "transform"
+    node = NodeSpec(
+        name=intent.node, kind=kind, inputs=dict(intent.inputs), outputs=[intent.produces]
+    )
     return PipelineSpec(
         name=intent.pipeline, requires_dates=intent.requires_dates, nodes={intent.node: node}
     )
 
 
 def _signature(intent: Intent) -> str:
-    return f"def {intent.node}({', '.join(signature_params(intent) + ['**kwargs'])})"
+    return signature(intent)
+
+
+def stream_problems(source: str, rel: str, intent: Intent) -> List[str]:
+    """Why a streaming intent's module is not accepted: its transform's signature."""
+    import ast
+
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []  # module_problems says so
+    fn = next(
+        (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == intent.node), None
+    )
+    if fn is None:
+        return [f"{rel}: `{signature(intent)}` is missing"]
+    names = [a.arg for a in [*fn.args.posonlyargs, *fn.args.args]]
+    if names[:2] != ["df", "params"]:
+        return [f"{rel}: write the signature exactly as `{signature(intent)}`"]
+    required = len(fn.args.args) - len(fn.args.defaults)
+    if required > 2:
+        return [f"{rel}: {intent.node}() takes only (df, params)"]
+    return []
 
 
 def first_message(root: Path, intent: Intent, intent_text: str, rel: str, note: str = "") -> str:
@@ -104,12 +170,31 @@ def first_message(root: Path, intent: Intent, intent_text: str, rel: str, note: 
         f"# Intent {intent.name}",
         f"```yaml file={INTENTS_DIR}/{intent.name}.intent.yaml\n{intent_text.rstrip()}\n```",
         f"Write the module `{rel}` with exactly this function:\n## `{_signature(intent)}`",
-        "\n".join(
-            f"- `{param}` receives the dataset {ds} (its columns: see the examples' `given` rows)"
-            for param, ds in intent.inputs.items()
-        ),
-        f"- returns {intent.produces} with exactly the `columns` of the intent",
     ]
+    if intent.is_stream:
+        param, ds = intent.source
+        lines = [f"- `df` is the stream of {ds} (its columns: see the examples' `given` rows)"]
+        lines += [
+            f'- `params["{p}"]` is the table {d}: read it with '
+            f'`read_lookup(df.sparkSession, params["{p}"])`'
+            for p, d in intent.lookups.items()
+        ]
+        lines.append(
+            f"- returns the stream of {intent.produces} with exactly the `columns` of the "
+            f"intent; the query runs in `{intent.output_mode}` output mode"
+        )
+        parts.append("\n".join(lines))
+    else:
+        parts += [
+            "\n".join(
+                f"- `{param}` receives the dataset {ds} (its columns: see the examples' "
+                "`given` rows)"
+                for param, ds in intent.inputs.items()
+            ),
+            f"- returns {intent.produces} with exactly the `columns` of the intent",
+        ]
+    if intent.ml_stage:
+        parts.append(ML_NOTE)
     if intent.requires_dates:
         parts.append("- `start_date` and `end_date` are 'YYYY-MM-DD' strings bounding the run")
     if ctx.example_function:
@@ -182,9 +267,12 @@ def intent_assembler(
             out.rejected.append(f"The answer has no ```python file={rel} block")
             return out
         out.rejected += module_problems(source, rel, pipe)
+        if intent.is_stream:
+            out.rejected += stream_problems(source, rel, intent)
         if out.rejected:
             return out
-        files = render(root, intent, module_source=with_header(intent, source))
+        module = with_registration(intent, with_header(intent, source))
+        files = render(root, intent, module_source=module)
         out.files = files
         out.base = {r: text_sha(read_text(root / r)) for r in files}
         result = run_verify(
@@ -273,7 +361,7 @@ def compile_intent(
     draft = run_loop(
         root,
         provider,
-        system=INTENT_PROMPT,
+        system=prompt_for(intent),
         first_message=first_message(root, intent, text, rel, note),
         scope=intent_scope(root, intent),
         request=f"compile intent {name}",
@@ -331,7 +419,7 @@ def intent_setup(
         end_date=window.get("end_date"),
     )
     setattr(assembler, "last", last)
-    return intent_scope(Path(root), intent), INTENT_PROMPT, assembler, AGAIN_INTENT
+    return intent_scope(Path(root), intent), prompt_for(intent), assembler, AGAIN_INTENT
 
 
 def finish_revision(draft: Draft, assembler: Any) -> Draft:

@@ -140,8 +140,8 @@ class IngestionSetupCommands:
             port_input = input(f"Enter port [{default_port}]: ").strip()
             try:
                 port = int(port_input) if port_input else default_port
-            except ValueError:
-                raise ValueError(f"Invalid port number: {port_input}")
+            except ValueError as exc:
+                raise ValueError(f"Invalid port number: {port_input}") from exc
 
             # Step 5: Database name
             print("\nStep 5/7: Database Name")
@@ -223,7 +223,7 @@ class IngestionSetupCommands:
 
             return ExitCode.SUCCESS.value
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Setup failed: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -249,7 +249,7 @@ class IngestionSetupCommands:
 
             return ExitCode.SUCCESS.value
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Failed to list connections: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -278,7 +278,7 @@ class IngestionSetupCommands:
         except IngestionServiceError as e:
             logger.error("{}", e)
             return ExitCode.VALIDATION_ERROR.value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Connection test failed: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
@@ -304,6 +304,6 @@ class IngestionSetupCommands:
 
             return ExitCode.SUCCESS.value
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Failed to get connection info: {}", e)
             return ExitCode.GENERAL_ERROR.value

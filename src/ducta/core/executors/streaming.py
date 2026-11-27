@@ -184,7 +184,7 @@ class StreamingExecutor(BaseExecutor):
                 )
                 run_id = self._exit_stack.enter_context(run_ctx)
                 logger.info("Streaming pipeline tracked in MLflow (run_id: {})", run_id)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: the executor records the failure and goes on
                 logger.warning("Failed to start MLflow run for streaming: {}", e)
 
         execution_id = self.streaming_manager.start_pipeline(pipeline_name, pipeline, run_id=run_id)
@@ -218,7 +218,7 @@ class StreamingExecutor(BaseExecutor):
         try:
             self._exit_stack.close()
             logger.info("Streaming pipeline MLflow run closed")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the executor records the failure and goes on
             logger.warning("Failed to close MLflow run for streaming: {}", e)
 
         if hasattr(self.streaming_manager, "shutdown"):
@@ -273,7 +273,7 @@ class StreamingExecutor(BaseExecutor):
             if isinstance(mapping, dict):
                 for t in mapping.keys():
                     resources["kafka_topics"].add(t)
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: the executor records the failure and goes on
             pass
 
     def _add_kafka_from_opts(self, resources: Dict[str, Set[str]], opts: Dict[str, Any]) -> None:

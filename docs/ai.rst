@@ -6,8 +6,9 @@ choose the model: a **local** one (Ollama, LM Studio, vLLM, llama.cpp — nothin
 leaves your machine) or a **remote** one behind an API key (Anthropic, OpenAI,
 or any OpenAI-compatible endpoint).
 
-- The draft is checked by the same validation the UI runs on unsaved edits, in
-  every environment. Its problems go back to the model until it passes.
+- The draft is checked by the same validation as ``ducta check`` — including its
+  preflight, run without importing the draft's code — in every environment. Its
+  problems go back to the model until it passes.
 - A draft only **adds**: one new pipeline file, new Python modules and new
   catalog entries. Existing pipelines, code and datasets are never rewritten.
 - Nothing is written until you accept the draft, and nothing is ever run or
@@ -197,8 +198,12 @@ Fix a pipeline
 
 ``ducta ai fix`` drafts a fix for an existing pipeline: its validation problems,
 the error a run failed with, or what you say is wrong. A fix may rewrite that
-pipeline's file and the modules its nodes run — nothing else — and is reviewed
-and applied like any draft.
+pipeline's file, the modules its nodes run (a stream transform's ``module``
+too), its nodes' files in ``quality/pipelines/``, and the catalog entries of the
+datasets the pipeline writes — never an entry it only reads, nor anything else.
+It is reviewed and applied like any draft. A fix or an extension of a streaming,
+hybrid or ML pipeline is told that type's format (stream nodes and transforms;
+``ml_stage``, ``split`` and ``ml_context``).
 
 .. code-block:: bash
 
@@ -209,8 +214,14 @@ and applied like any draft.
 
 A draft is judged against the project as it was: problems it already had
 elsewhere do not block a draft, and a fix is good only when no error is left on
-its pipeline. A fix is checked without running anything — run the pipeline in
-``dev`` to confirm it.
+its pipeline. A warning the draft adds that is usually a mistake — a dataset no
+node writes, a required parameter no input fills — goes back to the model once;
+the draft is kept either way, with the warning shown. A fix is checked without
+running anything — run the pipeline in ``dev`` to confirm it.
+
+When ``ducta check`` finds errors and a model is set up (and the project's
+``ai:`` block allows it), it ends with the command that drafts the fix:
+``Draft a fix with AI: ducta ai fix <pipeline>``.
 
 Ask for changes
 ---------------
@@ -240,8 +251,10 @@ using the checks Ducta can prove (``schema``, ``row_count``, ``empty_dataset``,
 block on the data it measured**: a check that would fail today goes back to the
 model with the reason, so the draft you review passes on the current data.
 
-The model writes no file: Ducta puts the block under the node in the pipeline
-file, keeping its comments and layout. When the output has not been written in
+The model writes no file: Ducta puts the block where the node's checks live —
+under the node in the pipeline file, or in the ``quality/pipelines/`` file that
+holds them (a node with no checks yet goes to its pipeline's quality file when it
+has one) — keeping its comments and layout. When the output has not been written in
 that environment yet, the draft says it was not checked against data — run the
 pipeline first.
 
@@ -592,11 +605,13 @@ Measure a model: ``ducta ai eval``
    ducta ai eval --compare 20261024T101500Z-qwen2.5-coder-14b   # with its previous one
    ducta ai eval --out qwen14b.json --output-format json  # also a copy, as JSON
 
-Runs ten fixed cases — three new pipelines (one asked in Spanish), two fixes of
-a broken pipeline, new nodes for an existing pipeline (``extend``), a draft
-revised with a note, an Architect blueprint, a pipeline review and an
-explanation of a failed run — each on a fresh copy of the ``medallion_basic``
-template in a temporary folder, with the configured model. A case passes on
+Runs fixed cases — three intents drafted from a request (one asked in Spanish),
+fixes of a broken pipeline (a stream setting in the wrong block and a misspelt
+check in a quality file among them), new nodes for an existing pipeline
+(``extend``, batch and stream), a draft revised with a note, an Architect
+blueprint, intents compiled to code (batch, streaming and ML features), a pipeline review and an explanation of a
+failed run — each on a fresh copy of the ``medallion_basic`` (or
+``streaming_basic``) template in a temporary folder, with the configured model. A case passes on
 Ducta's checks alone: the draft validates and reads what the case asks for (an
 extension adds a node and changes none of the others), the review or
 explanation came back readable and complete. A run the model never answered
@@ -607,7 +622,7 @@ answers them once ("use your best judgement"), as a person would in the web
 app; asking again fails it. The report gives the pass rate,
 attempts per draft, time, tokens and the ``prompt_version`` of each result, so
 two models, or two versions of Ducta's prompts, can be compared. Nothing of
-yours is read or changed; with a remote model the template project is sent to
+yours is read or changed; with a remote model the template projects are sent to
 it, so the command asks first (``--yes`` to skip).
 
 A model does not answer the same way twice. With ``--repeat N`` (1–10) every

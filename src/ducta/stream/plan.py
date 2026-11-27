@@ -65,6 +65,8 @@ class NodePlan:
     checkpoint: Optional[str]
     after: List[str] = field(default_factory=list)
     transform: Optional[str] = None
+    #: ``lookups``: the catalog datasets the transform joins with, described.
+    lookups: List[str] = field(default_factory=list)
     #: Where rejected rows and gate-blocked batches go (None: no quarantine).
     quarantine: Optional[str] = None
     #: The node's quality checks, e.g. "3 checks, gate" (None: none).
@@ -128,10 +130,20 @@ def _option(options: Dict[str, Any], *names: str) -> Optional[str]:
     return None
 
 
+def _named(spec: Dict[str, Any], text: str) -> str:
+    """``text (bronze.sales.events)`` when the spec came from a catalog dataset."""
+    name = spec.get("dataset")
+    return f"{text} ({name})" if isinstance(name, str) and name else text
+
+
 def describe_source(spec: Any) -> str:
     """``kafka topic events``, ``file_stream json data/events`` - never credentials."""
     if not isinstance(spec, dict):
         return "?"
+    return _named(spec, _describe_source(spec))
+
+
+def _describe_source(spec: Dict[str, Any]) -> str:
     fmt = str(spec.get("format") or "?").lower()
     options = spec.get("options") or {}
     if fmt == "kafka":
@@ -158,6 +170,10 @@ def describe_source(spec: Any) -> str:
 def describe_sink(spec: Any) -> str:
     if not isinstance(spec, dict):
         return "?"
+    return _named(spec, _describe_sink(spec))
+
+
+def _describe_sink(spec: Dict[str, Any]) -> str:
     fmt = str(spec.get("format") or "?").lower()
     if fmt == "kafka":
         topic = _option(spec.get("options") or {}, "topic")
@@ -214,8 +230,20 @@ def _after(node_config: Dict[str, Any]) -> List[str]:
 
     try:
         return get_node_dependencies(node_config)
-    except Exception:
+    except Exception:  # noqa: BLE001 — falls back: an unreadable dependency yields no edges, reported by validation
         return []
+
+
+def _lookups(function: Any) -> List[str]:
+    """``silver.dimensions.customers (delta data/…)`` for each ``lookups`` entry, which the
+    loader puts in the transform's params with its dataset name."""
+    params = function.get("params") if isinstance(function, dict) else None
+    out = []
+    for spec in (params or {}).values():
+        if isinstance(spec, dict) and isinstance(spec.get("dataset"), str):
+            where = spec.get("path") or spec.get("table") or "?"
+            out.append(f"{spec['dataset']} ({spec.get('format') or '?'} {where})")
+    return out
 
 
 def describe_node(node_config: Dict[str, Any], context: Any, pipeline_name: str) -> NodePlan:
@@ -238,6 +266,7 @@ def describe_node(node_config: Dict[str, Any], context: Any, pipeline_name: str)
         checkpoint=None,
         after=_after(node_config),
         transform=str(transform) if transform else None,
+        lookups=_lookups(function),
     )
     try:
         plan.checkpoint = _checkpoint_for(context, name, pipeline_name, streaming)

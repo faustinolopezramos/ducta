@@ -17,10 +17,12 @@ under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
-The ``new`` and ``fix`` drafts: a new pipeline from a request (:func:`generate`)
-and a fix for an existing one (:func:`fix`) — their prompts, how their answers
-become files (:func:`assemble`, new catalog entries in :func:`catalog_with`)
-and what a fix may touch (:func:`fix_scope`).
+The ``fix`` draft — a fix for an existing pipeline (:func:`fix`) — and what
+every draft that writes pipeline files shares: the format prompt
+(:data:`BASE_PROMPT`), how an answer becomes files (:func:`assemble`, new
+catalog entries in :func:`catalog_with`) and what a fix may touch
+(:func:`fix_scope`). ``ducta ai new`` drafts an intent
+(:mod:`ducta.ai.intent.draft`), not files.
 
 Applying and revising any draft are :mod:`ducta.ai.apply` and
 :mod:`ducta.ai.revise`; the documented drafting API is re-exported here.
@@ -60,6 +62,7 @@ from ducta.ai.drafts import (
     text_sha,
 )
 from ducta.ai.errors import AIConfigError, AINotFoundError
+from ducta.ai.format_notes import notes_for
 from ducta.ai.loop import (
     ADD,
     MIN_CONTEXT_CHARS,
@@ -85,6 +88,7 @@ from ducta.setting.project.loader import (
     CATALOG_DIR,
     PIPELINES_DIR,
     catalog_location,
+    read_project,
 )
 
 BASE_PROMPT = """\
@@ -147,28 +151,18 @@ explaining what you did. The info string names the file:
 The request says which folder is the project's code folder ("Where code goes").
 """
 
-NEW_RULES = """Rules:
-- Create a NEW pipeline file with NEW node names. Never repeat, rewrite or move the \
-project's existing nodes, pipelines, catalog entries or modules: reference what \
-they produce through `inputs` and `depends_on`.
-- Reuse existing datasets as inputs whenever they fit; never redeclare them.
-- Put new functions in a NEW module in the project's code folder (e.g. \
-`<code folder>/<pipeline_name_with_underscores>.py`); existing functions may be \
-reused by `run:` as they are.
-- Follow the project's naming conventions for nodes, datasets and pipelines.
-- Write descriptions in the language of the request.
-"""
-
 FIX_RULES = """Rules — you are FIXING an existing pipeline:
 - Answer with the COMPLETE corrected text of each file you change. Only the files \
 listed as editable may change; leave every other file out of your answer.
 - Change as little as possible. Keep node, dataset and pipeline names unless the \
 name itself is the problem.
 - New datasets go in a ```yaml catalog block; new helper functions may go in a NEW module.
+- When the problem is in the catalog entry of a dataset this pipeline writes (listed \
+under "Catalog entries this fix may change"), put that WHOLE corrected entry in the \
+```yaml catalog block. No other existing entry may change.
 - Explain the cause in one or two lines, in the language of the request.
 """
 
-SYSTEM_PROMPT = BASE_PROMPT + NEW_RULES
 FIX_PROMPT = BASE_PROMPT + FIX_RULES
 
 #: What a new dataset's catalog entry may say. Where it lives (``path``,
@@ -227,9 +221,12 @@ def assemble(
         if not isinstance(entries, dict):
             out.rejected.append("The catalog block must be a mapping of dataset name → entry")
             return out
-        again = [name for name in entries if name in ctx.catalog]
+        again = [name for name in entries if name in ctx.catalog and name not in scope.datasets]
         if again:
             out.rejected.append(f"Already in the catalog, do not redeclare: {', '.join(again)}")
+        rewrite = {k: v for k, v in entries.items() if k in ctx.catalog and k in scope.datasets}
+        if rewrite:
+            _rewrite_entries(root, ctx, rewrite, out)
         new = {k: v for k, v in entries.items() if k not in ctx.catalog}
         bad = _catalog_problems(new, _outputs_of(out.files), ctx.locations)
         out.rejected += bad.values()
@@ -237,6 +234,8 @@ def assemble(
         if new:
             out.new_datasets = list(new)
             rel, text, base = catalog_with(root, new, pipeline)
+            if rel in out.files:  # an entry rewritten above lives in the same file
+                rel, text, base = catalog_with(root, new, pipeline, text=out.files[rel])
             out.files[rel] = text
             out.base[rel] = base
 
@@ -326,10 +325,60 @@ def _catalog_problems(
     return out
 
 
+def _rewrite_entries(
+    root: Path, ctx: ProjectContext, entries: Dict[str, Any], out: Assembled
+) -> None:
+    """Put a fix's corrected catalog entries in the files that hold them, layout kept."""
+    from ducta.ai.yaml_edit import edit_yaml, mapping
+
+    located = read_project(root, expand=False)
+    for name, spec in entries.items():
+        mine = {k: v for k, v in ctx.locations.items() if v != name}
+        why = _catalog_problems({name: spec}, set(), mine).get(name)
+        path = located.catalog_files.get(name)
+        if why or path is None:
+            out.rejected.append(why or f"Catalog entry {name}: its file cannot be found")
+            continue
+        rel = path.relative_to(root).as_posix()
+        text = out.files.get(rel, read_text(path) or "")
+
+        def put(doc: Any, name: str = name, spec: Any = spec) -> None:
+            doc[name] = mapping(spec)
+
+        new = edit_yaml(text, put)
+        if new == text:
+            continue  # returned as it was
+        out.base.setdefault(rel, text_sha(read_text(path)))
+        out.files[rel] = new
+
+
+def datasets_written(pipeline_text: str) -> Set[str]:
+    """The datasets a pipeline file's nodes write: ``outputs``, and a stream's named output."""
+    try:
+        doc = yaml.safe_load(pipeline_text) or {}
+    except yaml.YAMLError:
+        return set()
+    nodes = doc.get("nodes") if isinstance(doc, dict) else None
+    out: Set[str] = set()
+    for spec in (nodes or {}).values() if isinstance(nodes, dict) else ():
+        if not isinstance(spec, dict):
+            continue
+        outputs = spec.get("outputs")
+        out.update(o for o in (outputs if isinstance(outputs, list) else []) if isinstance(o, str))
+        stream = spec.get("stream")
+        if isinstance(stream, dict) and isinstance(stream.get("output"), str):
+            out.add(stream["output"])
+    return out
+
+
 def catalog_with(
-    root: Path, entries: Dict[str, Any], pipeline: str
+    root: Path, entries: Dict[str, Any], pipeline: str, *, text: Optional[str] = None
 ) -> Tuple[str, str, Optional[str]]:
-    """Where new catalog entries go, that file's full text with them, and the hash it had."""
+    """Where new catalog entries go, that file's full text with them, and the hash it had.
+
+    *text* is the file as the draft already changed it, to append to instead of
+    the file on disk (the hash is still the one on disk).
+    """
     addition = yaml.safe_dump(entries, sort_keys=False, allow_unicode=True, width=100)
     location = catalog_location(root)
     if location.is_dir() or location.name == CATALOG_DIR:
@@ -343,9 +392,10 @@ def catalog_with(
     rel = target.relative_to(root).as_posix()
     header = f"# Added by `ducta ai` for pipeline {pipeline}\n"
     current = read_text(target)
-    if current is None:
+    body = text if text is not None else current
+    if body is None:
         return rel, header + addition, None
-    return rel, current.rstrip("\n") + "\n\n" + header + addition, text_sha(current)
+    return rel, body.rstrip("\n") + "\n\n" + header + addition, text_sha(current)
 
 
 def _pipeline_name(files: Dict[str, str]) -> Optional[str]:
@@ -353,48 +403,6 @@ def _pipeline_name(files: Dict[str, str]) -> Optional[str]:
         if is_pipeline_file(rel):
             return PurePosixPath(rel).stem
     return None
-
-
-def generate(
-    root: Path,
-    request: str,
-    provider: LLMProvider,
-    *,
-    max_attempts: Optional[int] = None,
-    on_attempt: Optional[Callable[[Attempt], None]] = None,
-    context: Optional[ProjectContext] = None,
-    should_stop: Optional[Callable[[], bool]] = None,
-) -> Draft:
-    """A validated draft of a new pipeline for *request* — or the last one, with its problems."""
-    root = Path(root).resolve()
-    if not request.strip():
-        raise AIConfigError("Describe the pipeline to build")
-    ctx = context or build_context(root)
-    if ctx.config_error:
-        raise AIConfigError(
-            "The project does not validate now, so a draft could not be checked: "
-            f"{ctx.config_error}. Fix it first (`ducta ai fix <pipeline>` can help)."
-        )
-    tail = f"\n\n{where_code_goes(root)}\n\n# Request\n{request.strip()}"
-    room = MAX_CHARS
-    budget = message_budget(provider.config, SYSTEM_PROMPT)
-    if budget is not None:
-        # The project's context is what gives way to a small window.
-        room = min(room, budget - len(tail))
-        if room < MIN_CONTEXT_CHARS:
-            raise too_large(provider.config, MIN_CONTEXT_CHARS + len(tail))
-    return run_loop(
-        root,
-        provider,
-        system=SYSTEM_PROMPT,
-        first_message=ctx.render(room) + tail,
-        scope=NEW,
-        request=request.strip(),
-        assembler=default_assembler(root, ctx, NEW),
-        max_attempts=max_attempts,
-        on_attempt=on_attempt,
-        should_stop=should_stop,
-    )
 
 
 def find_pipeline_file(root: Path, pipeline: str) -> Path:
@@ -420,8 +428,23 @@ def find_pipeline_file(root: Path, pipeline: str) -> Path:
     return path
 
 
+def _quality_files_of(root: Path, pipeline: str) -> Set[str]:
+    """Its nodes' checks moved out of the pipeline file (``quality/pipelines/<pipeline>.*``
+    and ``quality/pipelines/<pipeline>/*``), in YAML: a fix may correct them there."""
+    from ducta.setting.project.reader import QUALITY_DIR, QUALITY_PIPELINES_DIR, quality_files
+
+    base = root / QUALITY_DIR / QUALITY_PIPELINES_DIR
+    out: Set[str] = set()
+    for path in quality_files(root):
+        parts = path.relative_to(base).parts
+        owner = parts[0] if len(parts) == 2 else path.stem
+        if owner == pipeline and path.suffix in (".yaml", ".yml"):
+            out.add(path.relative_to(root).as_posix())
+    return out
+
+
 def fix_scope(root: Path, pipeline: str) -> Scope:
-    """The pipeline's file and the existing modules its nodes run."""
+    """The pipeline's file, the modules its nodes run, and its nodes' quality files."""
     from ducta.ai.intent.lock import refuse_owned_pipeline
 
     root = Path(root).resolve()
@@ -429,14 +452,23 @@ def fix_scope(root: Path, pipeline: str) -> Scope:
     # is changed through its intent.
     refuse_owned_pipeline(root, pipeline)
     path = find_pipeline_file(root, pipeline)
-    modules = {
-        m for m in modules_run_by(root, path.read_text(encoding="utf-8")) if (root / m).is_file()
-    }
+    text = path.read_text(encoding="utf-8")
+    modules = {m for m in modules_run_by(root, text) if (root / m).is_file()}
+    try:
+        held = read_project(root, expand=False).catalog_files
+    except Exception:  # noqa: BLE001 — a project that does not load: no entry to rewrite
+        held = {}
+    checks = _quality_files_of(root, pipeline)
+    # Its own outputs' entries, in a YAML catalog file: those a fix may rewrite.
+    datasets = frozenset(
+        n for n in datasets_written(text) if n in held and held[n].suffix in (".yaml", ".yml")
+    )
     return Scope(
         access=REWRITE,
-        editable=frozenset({path.relative_to(root).as_posix(), *modules}),
+        editable=frozenset({path.relative_to(root).as_posix(), *modules, *checks}),
         draft_kind="fix",
         pipeline=pipeline,
+        datasets=datasets,
     )
 
 
@@ -469,6 +501,23 @@ def fix(
         seen[rel] = text_sha(text)
         refuse_credentials(rel, text, provider)
         parts.append(f"```{lang} file={rel}\n{(text or '').rstrip()}\n```")
+    notes = notes_for(read_text(find_pipeline_file(root, pipeline)) or "")
+    if notes:
+        parts.append(notes)
+    if scope.datasets:
+        held = read_project(root, expand=False).catalog_files
+        entries = []
+        for name in sorted(scope.datasets):
+            rel = held[name].relative_to(root).as_posix()
+            text = read_text(held[name]) or ""
+            seen.setdefault(rel, text_sha(text))
+            refuse_credentials(rel, text, provider)
+            spec = (yaml.safe_load(text) or {}).get(name)
+            entries.append(yaml.safe_dump({name: spec}, sort_keys=False, allow_unicode=True))
+        parts.append(
+            "# Catalog entries this fix may change (the datasets the pipeline writes)\n"
+            "```yaml\n" + "".join(entries).rstrip() + "\n```"
+        )
     if current:
         parts.append(
             "# What the validator reports\n"
@@ -532,7 +581,6 @@ __all__ = [
     "delete_draft",
     "fix",
     "fix_scope",
-    "generate",
     "list_drafts",
     "load_draft",
     "parse_answer",

@@ -97,6 +97,158 @@ def _datasets_of(pipeline: Dict[str, Any]) -> set:
     return names
 
 
+def quality_plan(root: Path, env: Optional[str], pipeline: Optional[str] = None) -> Dict[str, Any]:
+    """What each node checks, before anything runs: per input, the block that applies
+    (the node's ``input_checks``, else the dataset's contract, else the ML default) and
+    per output the node's ``quality`` — each with its checks (a profile's first), its
+    gate (the node's over ``settings.quality.gate``) and the ``file:line`` it comes from.
+    """
+    from ducta.setting.project.loader import validate_project
+    from ducta.setting.project.schema import StreamNode, TransformNode
+
+    project = validate_project(root, env)
+    settings = project.project.settings
+    quality_settings = settings.get("quality") or {}
+    profiles = quality_settings.get("profiles") or {}
+    global_gate = quality_settings.get("gate") or None
+    ml_floor = settings.get("ml_default_sanity_checks", True) is not False
+    where = project.where
+
+    def describe(block: Any, origin: str) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"from": origin}
+        if not block.enabled:
+            out["enabled"] = False
+            return out
+        names: List[str] = []
+        profile = profiles.get(block.profile or "") if block.profile else None
+        if isinstance(profile, dict):
+            out["profile"] = block.profile
+            names += [
+                f"{n} (profile)" for n in (profile.get("checks") or {}) if n not in block.checks
+            ]
+        names += list(block.checks)
+        out["checks"] = names
+        gate = block.gate.model_dump(exclude_none=True) if block.gate else {}
+        if global_gate:
+            out["gate"] = {**global_gate, **gate}
+            out["gate_from"] = (
+                "this block over settings.quality.gate" if gate else "settings.quality.gate"
+            )
+        elif gate:
+            out["gate"] = gate
+        else:
+            out["gate"] = "none — a failing error-severity check fails the node"
+        return out
+
+    plan: Dict[str, Any] = {}
+    for pname, pipe in project.pipelines.items():
+        if pipeline is not None and pname != pipeline:
+            continue
+        nodes: Dict[str, Any] = {}
+        for nname, node in pipe.nodes.items():
+            base = ("pipelines", pname, "nodes", nname)
+            entry: Dict[str, Any] = {}
+            if isinstance(node, TransformNode):
+                params = node.inputs if isinstance(node.inputs, dict) else {}
+                pairs = list(params.items()) or [(ds, ds) for ds in node.inputs]
+                inputs: Dict[str, Any] = {}
+                any_block = False
+                for param, ds in pairs:
+                    label = ds if param == ds else f"{param} ({ds})"
+                    own = node.input_checks.get(param) or node.input_checks.get(ds)
+                    contract = getattr(project.catalog.get(ds), "quality", None)
+                    if own is not None:
+                        key = param if param in node.input_checks else ds
+                        at = where.get((*base, "input_checks", key), "?")
+                        inputs[label] = describe(own, f"input_checks ({at})")
+                        any_block = True
+                    elif contract is not None:
+                        at = where.get(("catalog", ds, "quality"), "?")
+                        inputs[label] = describe(contract, f"contract of {ds} ({at})")
+                        any_block = True
+                    else:
+                        inputs[label] = "not checked"
+                if not any_block and pipe.type == "ml" and ml_floor and inputs:
+                    inputs = {
+                        k: "empty_dataset (ML default: settings.ml_default_sanity_checks)"
+                        for k in inputs
+                    }
+                if inputs:
+                    entry["inputs"] = inputs
+            elif isinstance(node, StreamNode):
+                entry["inputs"] = "streams: input checks do not run on stream nodes"
+            if node.quality is not None:
+                at = where.get((*base, "quality"), "?")
+                output = describe(node.quality, at)
+                output["runs_on"] = (
+                    "every micro-batch" if isinstance(node, StreamNode) else "what the node returns"
+                )
+                entry["output"] = output
+            else:
+                entry["output"] = "not checked"
+            nodes[nname] = entry
+        plan[pname] = nodes
+    if pipeline is not None and pipeline not in plan:
+        raise ValueError(f"no pipeline '{pipeline}'")
+    return plan
+
+
+def _search_plan(
+    root: Path, declared: Any, settings: Dict[str, Any], hyperparams: Dict[str, Any]
+) -> Dict[str, Any]:
+    """What ``ducta start --search`` would run, read from the search file: how many runs,
+    ranked how, over which parameters, and what every run keeps from ``hyperparams``."""
+    from ducta.mlrun.hyperparams import HyperparamConfigError, load_hyperparams_config
+
+    if isinstance(declared, dict):
+        path, key = declared.get("path"), declared.get("key")
+    else:
+        path, key = settings.get("hyperparams_config_path"), declared
+    if not path or not key:
+        return {"error": "hyperparams_config names no file: set hyperparams_config_path"}
+    file = Path(str(path))
+    file = file if file.is_absolute() else Path(root) / file
+    where = f"{path}:{key}"
+    if not file.is_file():
+        return {"from": where, "error": f"{path} does not exist"}
+    try:
+        config = load_hyperparams_config(str(file), pipeline_key=str(key))
+    except (HyperparamConfigError, ValueError) as e:
+        return {"from": where, "error": str(e)}
+    if config is None:
+        return {"from": where, "error": f"'{key}' is not a key of {path}"}
+    plan: Dict[str, Any] = {"from": where, "algorithm": config.algorithm}
+    if config.algorithm == "grid":
+        grids = config.build_param_grid()
+        grids = grids if isinstance(grids, list) else [grids]
+        total = 0
+        for grid in grids:
+            count = 1
+            for values in grid.values():
+                count *= len(values)
+            total += count
+        plan["runs"] = f"{total} (every combination)"
+    else:
+        plan["runs"] = config.n_trials
+    metric = config.objective.get("metric")
+    if metric and config.direction:
+        plan["objective"] = f"{metric} ({config.direction})"
+    else:
+        plan["objective"] = (
+            "not set — --search, and a --sweep ranked by a metric, refuse to start "
+            "without objective: {metric, type}"
+        )
+    plan["cv_folds"] = config.cv_folds
+    plan["searched"] = sorted(config.search_space)
+    kept = {k: v for k, v in hyperparams.items() if k not in config.search_space}
+    if kept:
+        plan["kept_from_hyperparams"] = kept
+    advice = config.advice()
+    if advice:
+        plan["warnings"] = advice
+    return plan
+
+
 def ml_plan(root: Path, env: Optional[str], pipeline: Optional[str] = None) -> Dict[str, Any]:
     """What each ML node will be given, resolved the way the engine resolves it.
 
@@ -129,6 +281,9 @@ def ml_plan(root: Path, env: Optional[str], pipeline: Optional[str] = None) -> D
             entry["split"] = pipe.split
         if pipe.hyperparams_config:
             entry["hyperparams_config"] = pipe.hyperparams_config
+            entry["search"] = _search_plan(
+                root, pipe.hyperparams_config, settings, pipe.hyperparams or {}
+            )
         planned: Dict[str, Any] = {}
         for nname, cfg in nodes.items():
             if cfg.get("kind", "transform") != "transform":

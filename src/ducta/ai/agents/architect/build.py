@@ -161,7 +161,9 @@ def module_problems(source: str, rel: str, pipe: PipelineSpec) -> List[str]:
             continue
         required_extra = [a.arg for a in args.args[len(want) : len(args.args) - len(args.defaults)]]
         required_extra += [
-            a.arg for a, default in zip(args.kwonlyargs, args.kw_defaults) if default is None
+            a.arg
+            for a, default in zip(args.kwonlyargs, args.kw_defaults, strict=True)
+            if default is None
         ]
         if required_extra:
             problems.append(

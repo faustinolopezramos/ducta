@@ -120,14 +120,14 @@ class TestRandomSearch:
 class TestBestSelection:
     def test_maximize_picks_the_highest(self):
         strategy = build_search_strategy(_config())
-        for params, score in zip(_drain(strategy), [0.1, 0.9, 0.5, 0.3]):
+        for params, score in zip(_drain(strategy), [0.1, 0.9, 0.5, 0.3], strict=False):
             strategy.tell(params, score)
         assert strategy.best[1] == 0.9
 
     def test_minimize_picks_the_lowest(self):
         config = _config(objective={"metric": "rmse", "type": "minimize"})
         strategy = build_search_strategy(config)
-        for params, score in zip(_drain(strategy), [10.0, 2.0, 7.0, 5.0]):
+        for params, score in zip(_drain(strategy), [10.0, 2.0, 7.0, 5.0], strict=False):
             strategy.tell(params, score)
         assert strategy.best[1] == 2.0
 
@@ -355,7 +355,7 @@ class TestOptunaSearchTellsEveryTrial:
     def test_identical_proposals_are_each_told_once(self):
         search, told = self._search([{"depth": 3}, {"depth": 3}, {"depth": 5}])
         asked = [search.ask() for _ in range(3)]
-        for params, score in zip(asked, (0.7, 0.8, 0.6)):
+        for params, score in zip(asked, (0.7, 0.8, 0.6), strict=True):
             search.tell(params, score)
 
         assert told == [(0, 0.7, None), (1, 0.8, None), (2, 0.6, None)]

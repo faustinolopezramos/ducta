@@ -18,9 +18,24 @@ poetry run pytest
 poetry run pytest tests/core
 poetry run pytest tests/check tests/mlrun tests/stream tests/console tests/server
 
-# With coverage
-poetry run pytest --cov=ducta --cov-report=term-missing
+# With coverage (the CLI, run and sweep workers the tests start are measured too)
+poetry run pytest --cov
 ```
+
+Coverage follows Python subprocesses (`[tool.coverage.run] patch = ["subprocess"]`).
+The root `conftest.py` puts `src/` and `server/src/` on `PYTHONPATH`, so every
+subprocess imports this checkout, never a Ducta installed in the interpreter.
+
+## Writing tests
+
+- One file per behaviour, named after it: `test_stream_restarts.py`,
+  `test_protected_env_spellings.py`. No dates or review names in file names; the
+  docstring can say where a regression came from.
+- Helpers and fixtures several files share go in a `<topic>_support.py` module next
+  to them (pytest does not collect it), imported as
+  `from tests.stream.stream_restart_support import make_manager`. A fixture used only
+  as a parameter needs `# noqa: F401` on its import.
+- `pytest.raises` names the exception the code raises, never `Exception`.
 
 `pyproject.toml` sets `pythonpath = ["src", "server/src", "."]`, so tests always
 run against the local working copy (the engine and the server package) regardless
@@ -61,3 +76,7 @@ Their `conftest.py` files install stand-ins for **missing** optional packages
 (`pyspark`, `polars`…) so the modules import; a package that is installed is
 never replaced. Run in one process with the real dependencies installed, the whole
 suite passes.
+
+On macOS, torch and xgboost each bring their own OpenMP runtime and crash a process
+that loads both. Tests that would load torch without needing it keep it out
+(`sys.modules["torch"] = None`), so the whole suite runs in one process.

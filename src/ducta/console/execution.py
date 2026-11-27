@@ -196,7 +196,7 @@ class ContextInitializer:
                     "configuration", "LOADING CONFIGURATION", f"Environment: {env}", console
                 )
                 console.print()
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: the CLI reports it instead of a traceback
             pass
 
         try:
@@ -210,10 +210,10 @@ class ContextInitializer:
             raise
         except SettingConfigurationError as e:
             # Invalid format-2 files: the message already names file and line.
-            raise ConfigurationError(str(e))
+            raise ConfigurationError(str(e)) from e
         except Exception as e:
             try_format_error(e, str(env), scope="environment")
-            raise ConfigurationError(f"Context initialization failed: {e}")
+            raise ConfigurationError(f"Context initialization failed: {e}") from e
 
 
 def load_context(path: Optional[Union[str, Path]] = None, env: Optional[str] = None) -> Context:
@@ -429,7 +429,7 @@ def run_streaming_pipeline_cli(
     except json.JSONDecodeError as e:
         logger.error("Invalid hyperparams JSON: {}", e)
         return ExitCode.VALIDATION_ERROR.value
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Error running streaming pipeline: {}", e)
         return ExitCode.GENERAL_ERROR.value
 
@@ -456,7 +456,7 @@ def plan_streaming_pipeline_cli(
         else:
             print(stream_view.render_plan(plan))
         return ExitCode.VALIDATION_ERROR.value if plan.errors else ExitCode.SUCCESS.value
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Error planning streaming pipeline: {}", e)
         return ExitCode.GENERAL_ERROR.value
 
@@ -494,7 +494,7 @@ def get_streaming_pipeline_status_cli(
                 PipelineStatusFormatter.format_multiple_pipelines(status_list)
 
         return ExitCode.SUCCESS.value
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Error fetching status: {}", e)
         return ExitCode.GENERAL_ERROR.value
 
@@ -526,6 +526,6 @@ def stop_streaming_pipeline_cli(
             return ExitCode.VALIDATION_ERROR.value
         logger.error("Pipeline '{}' did not stop within {}s.", execution_id, timeout)
         return ExitCode.EXECUTION_ERROR.value
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Error stopping pipeline: {}", e)
         return ExitCode.GENERAL_ERROR.value

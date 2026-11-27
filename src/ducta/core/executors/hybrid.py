@@ -292,7 +292,7 @@ class HybridExecutor(BaseExecutor):
                     f"reason. Nodes: {sorted(streaming_nodes)}"
                 )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — falls back: the executor records the failure and goes on
             execution_result["status"] = "failed"
             execution_result["errors"].append(f"Hybrid pipeline failed: {str(e)}")
             logger.error("Hybrid pipeline execution failed: {}", e)

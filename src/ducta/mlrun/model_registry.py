@@ -325,7 +325,7 @@ class ModelRegistry:
                         str(Path(path) / ".registry_marker.json"),
                         mode="overwrite",
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: registry bookkeeping degrades, it does not fail
                     pass
 
         self._structure_ensured = True
@@ -364,7 +364,7 @@ class ModelRegistry:
                     / f"audit_{model_name}_{version}_{entry_id}.json"
                 ),
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: registry bookkeeping degrades, it does not fail
             logger.warning(f"Could not write audit log: {e}")
 
     def register_model(
@@ -433,7 +433,7 @@ class ModelRegistry:
 
                 try:
                     models_df = self._load_models_index()
-                except Exception:
+                except Exception:  # noqa: BLE001 — falls back: registry bookkeeping degrades, it does not fail
                     models_df = pd.DataFrame(columns=["model_id", "name", "version", "created_at"])
 
                 counter = self._load_counters().get(name, {})
@@ -977,14 +977,14 @@ class ModelRegistry:
             # Delete artifact
             try:
                 self.storage.delete(model_version.artifact_uri)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: registry bookkeeping degrades, it does not fail
                 logger.warning(f"Could not delete artifact: {e}")
 
             # Delete metadata
             metadata_path = self._metadata_path(model_version.model_id, version)
             try:
                 self.storage.delete(metadata_path)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: registry bookkeeping degrades, it does not fail
                 logger.warning(f"Could not delete metadata: {e}")
 
             df = self._load_models_index()

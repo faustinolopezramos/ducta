@@ -87,7 +87,7 @@ def _resolve_workspace_context(
         context = manager.load_context(env)
         normalize_execution_context_paths(context, manager.root)
         return context
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logged: answered as an error, the server keeps serving
         logger.debug("Context-based mlops resolution failed for env='{}': {}", env, exc)
         return None
 
@@ -134,7 +134,7 @@ def _compiled_project(
         root = find_project_root(project_root)
         if root is not None:
             return dict(compile_project(validate_project(root, env)))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logged: answered as an error, the server keeps serving
         logger.debug("Could not read the project configuration: {}", exc)
     return {}
 

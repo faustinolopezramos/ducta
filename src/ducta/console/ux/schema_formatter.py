@@ -133,7 +133,7 @@ def print_pandas_schema(
     try:
         columns = list(df.columns)  # type: ignore[attr-defined]
         dtypes = df.dtypes  # type: ignore[attr-defined]
-    except Exception:
+    except Exception:  # noqa: BLE001 — the CLI reports it instead of a traceback
         console.print("[yellow]No schema fields found to display[/]")
         return
 
@@ -149,7 +149,7 @@ def print_pandas_schema(
         )
         try:
             has_nulls = bool(df[col].isnull().any())  # type: ignore[index]
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: the CLI reports it instead of a traceback
             has_nulls = True
 
         type_style = _get_type_color(data_type)

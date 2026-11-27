@@ -1294,7 +1294,7 @@ async def list_eval_cases() -> List[Dict[str, Any]]:
     "/ai/evals",
     response_model=JobResponse,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Measure the server's model on Ducta's template project",
+    summary="Measure the server's model on Ducta's template projects",
     description="Returns at once; poll GET /ai/evals/jobs/{job_id}. Each case runs on a fresh "
     "copy of the medallion_basic template in a temporary folder: nothing of any project is "
     "read or changed. With a remote model the template is sent to it, so `confirm_remote` "
@@ -1313,7 +1313,7 @@ async def start_eval(body: EvalRequest, current_user: CurrentUserDep) -> JobResp
     if not config.is_local and not body.confirm_remote:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"The eval sends Ducta's {evals.TEMPLATE} template project (no project's "
+            detail=f"The eval sends {evals.templates_sent(cases)} (no project's "
             f"files) to {config.endpoint}, {len(cases) * body.repeat} run(s), several requests "
             "each. Send confirm_remote: true to run it.",
         )

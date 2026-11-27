@@ -128,7 +128,7 @@ class UnityCatalogManager(BaseIO, SqlSafetyMixin):
             exists = len(result.take(1)) > 0
             self._catalog_cache[catalog] = exists
             return exists
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: Unity Catalog metadata is best-effort
             logger.error("Error checking catalog {}: {}", catalog, error)
             return False
 
@@ -147,7 +147,7 @@ class UnityCatalogManager(BaseIO, SqlSafetyMixin):
             exists = len(result.take(1)) > 0
             self._schema_cache[cache_key] = exists
             return exists
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: Unity Catalog metadata is best-effort
             logger.error("Error checking schema {}.{}: {}", catalog, schema, error)
             return False
 
@@ -285,7 +285,7 @@ class UnityCatalogManager(BaseIO, SqlSafetyMixin):
         try:
             spark.sql(UnityCatalogDDL.comment_on_table(quoted_name, comment))
             logger.info("Added comment to {}", full_table_name)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: Unity Catalog metadata is best-effort
             logger.error("Error adding comment: {}", error)
 
     def _optimize_if_needed(
@@ -307,7 +307,7 @@ class UnityCatalogManager(BaseIO, SqlSafetyMixin):
             )
             spark.sql(sql)
             logger.info("Optimized table {}", full_table_name)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: Unity Catalog metadata is best-effort
             logger.error("Error optimizing table: {}", error)
 
     def _vacuum_if_needed(
@@ -336,5 +336,5 @@ class UnityCatalogManager(BaseIO, SqlSafetyMixin):
         try:
             spark.sql(UnityCatalogDDL.vacuum(quoted_name, hours))
             logger.info("Vacuumed table {} with {} hours retention", full_table_name, hours)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: Unity Catalog metadata is best-effort
             logger.error("Error vacuuming table: {}", error)

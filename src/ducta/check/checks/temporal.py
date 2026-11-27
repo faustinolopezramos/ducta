@@ -119,7 +119,7 @@ class AnomalyDetectionCheck(BaseQualityCheck):
                     anomalies.append(
                         f"Column '{column}': z-score {z_score:.2f} > threshold {z_score_threshold}"
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
                 logger.exception(f"Error detecting anomaly in column '{column}': {e}")
                 column_errors[column] = str(e)
 
@@ -441,6 +441,6 @@ class FreshnessCheck(BaseQualityCheck):
             if isinstance(max_val, str):
                 return datetime.fromisoformat(max_val)
             return max_val  # type: ignore[return-value]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
             logger.warning(f"Failed to get max date from column '{column}': {e}")
             return None

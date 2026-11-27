@@ -93,6 +93,35 @@ def test_no_two_packages_import_each_other_at_module_level():
     assert cycles == [], f"module-level import cycles between packages: {cycles}"
 
 
+#: Packages that import each other, counting lazy imports (inside a function or under
+#: ``TYPE_CHECKING``). They load fine, but each pair is two packages that cannot be
+#: understood or changed apart. Measured 2026-11-26; the list may only shrink.
+KNOWN_MUTUAL_PAIRS = {
+    ("ai", "console"),
+    ("ai", "core"),
+    ("check", "core"),
+    ("check", "setting"),
+    ("core", "gate"),
+    ("core", "mlrun"),
+    ("core", "setting"),
+    ("core", "stream"),
+    ("gate", "setting"),
+    ("mlrun", "setting"),
+    ("project_store", "setting"),
+}
+
+
+def test_no_new_pair_of_packages_imports_each_other_even_lazily():
+    mutual = {tuple(sorted(pair)) for pair in EDGES if pair[::-1] in EDGES}
+    new = sorted(mutual - KNOWN_MUTUAL_PAIRS)
+    gone = sorted(KNOWN_MUTUAL_PAIRS - mutual)
+    assert new == [], (
+        f"new mutual dependency between packages: {new}. Move the shared code down "
+        "(to the lower package or a module both may import) instead of importing upwards."
+    )
+    assert gone == [], f"{gone} no longer import each other: remove them from KNOWN_MUTUAL_PAIRS"
+
+
 #: The one place the engine may reach into the AI layer, and only lazily: the
 #: intent agent's run guard (ADR-0002). It lives with the agent by the maintainer's
 #: choice (2026-11-20) and loads no model client; every run checks the lock with it.
@@ -136,7 +165,7 @@ def test_the_engine_never_imports_the_cli_the_server_or_the_ai_layer():
     assert offending == [], "the engine reports through ducta.reporting:\n" + "\n".join(offending)
 
 
-@pytest.mark.parametrize("module", ["reporting.py", "locking.py", "state.py"])
+@pytest.mark.parametrize("module", ["reporting.py", "locking.py", "state.py", "fsio.py"])
 def test_the_shared_low_level_modules_depend_on_nothing_in_ducta(module):
     # Every package may import them, so they may import none: no cycle can start here.
     imported = [name for name, _ in _imports(SRC / module)]

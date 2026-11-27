@@ -101,6 +101,13 @@ a group that adds up, an edge case. `expect: []` means no row.
 run; then every example also has start_date and end_date ('YYYY-MM-DD').
 - `rules` is optional: Ducta check names (row_count, null_rate, range, \
 duplicates...). Never write credentials.
+- `type` is optional (batch). `type: streaming` when the request is about a \
+stream or events as they arrive: the FIRST `from` dataset is the stream, the \
+others are tables it looks up; no requires_dates, no dates in examples; \
+prefer row-by-row rules (filter, clean, enrich): an aggregation must be over a \
+time window with a watermark, and only closed windows are emitted. \
+`type: ml` when the request builds features for a model (deterministic \
+feature engineering only, never training).
 """
 
 AGAIN_SPEC = "answer again with the complete intent block (and the catalog block if needed)."

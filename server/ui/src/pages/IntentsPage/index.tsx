@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { IconTarget } from "@tabler/icons-react";
 import { PageContainer, PageHeader } from "../../components/ui";
@@ -12,6 +12,7 @@ import {
   type IntentDetail,
   type IntentStateName,
   type IntentSummary,
+  type IntentType,
 } from "../../api/intentsApi";
 import { useEnvironments } from "../../api/queries/source";
 import { apiErrorMessage } from "../../api/mutations/errors";
@@ -28,6 +29,19 @@ export const STATE_LABEL: Record<IntentStateName, [string, "ok" | "warn" | "err"
   not_compiled: ["Not compiled", "dim"],
   invalid: ["Invalid lock", "err"],
 };
+
+/** The tag of a type other than batch (batch, the usual case, carries none). */
+const TYPE_TAG: Partial<Record<IntentType, string>> = { streaming: "stream", ml: "ml" };
+
+function TypeTag({ type }: { type?: IntentType }) {
+  const tag = type ? TYPE_TAG[type] : undefined;
+  if (!tag) return null;
+  return (
+    <span className={`intent-type intent-type--${type}`} title={`Compiles into a ${type} pipeline`}>
+      {tag}
+    </span>
+  );
+}
 
 function StateChip({ state }: { state: IntentStateName }) {
   const [label, tone] = STATE_LABEL[state] ?? [state, "dim"];
@@ -92,7 +106,10 @@ function IntentList({
             aria-current={it.name === selected ? "true" : undefined}
             onClick={() => onSelect(it.name)}
           >
-            <span className="intents__name">{it.name}</span>
+            <span className="intents__line">
+              <span className="intents__name">{it.name}</span>
+              <TypeTag type={it.type} />
+            </span>
             <StateChip state={it.state} />
           </button>
         </li>
@@ -134,6 +151,7 @@ function IntentPane({ projectId, name }: { projectId: string; name: string }) {
       <header className="intent__bar">
         <div className="intent__title">
           <h2>{name}</h2>
+          <TypeTag type={intent.type} />
           <StateChip state={intent.state} />
           {!["in_sync", "not_compiled"].includes(intent.state) && intent.details.length > 0 && (
             <span className="intent__why">{intent.details.join("; ")}</span>
@@ -171,7 +189,7 @@ function IntentPane({ projectId, name }: { projectId: string; name: string }) {
       )}
 
       <div className="intent__cols">
-        <WhatItAsks intent={intent} />
+        <WhatItAsks projectId={projectId} intent={intent} />
         <WhatWasProved intent={intent} />
       </div>
 
@@ -196,11 +214,12 @@ function firstProblem(result: { static_errors: string[]; examples: { ok: boolean
   );
 }
 
-function WhatItAsks({ intent }: { intent: IntentDetail }) {
+function WhatItAsks({ projectId, intent }: { projectId: string; intent: IntentDetail }) {
   return (
     <div className="intent__pane">
       <h3>Want</h3>
       <p className="intent__want">{intent.want}</p>
+      <Reads projectId={projectId} intent={intent} />
       <h3>
         Produces · <code>{intent.produces}</code>
       </h3>
@@ -249,6 +268,57 @@ function WhatItAsks({ intent }: { intent: IntentDetail }) {
   );
 }
 
+/** What the intent reads: its stream and lookups, its ML stage, or its inputs. */
+function Reads({ projectId, intent }: { projectId: string; intent: IntentDetail }) {
+  const dataset = (ds: string) => {
+    const producer = intent.input_intents?.[ds];
+    return (
+      <span className="mono">
+        {ds}
+        {producer && (
+          <>
+            {" "}
+            <Link to={`${routes.section(projectId, "intents")}?intent=${encodeURIComponent(producer)}`}>
+              ← {producer}
+            </Link>
+          </>
+        )}
+      </span>
+    );
+  };
+  const rows: [string, ReactNode][] = [];
+  if (intent.type === "streaming" && intent.stream_source) {
+    rows.push(["Stream", dataset(intent.stream_source)]);
+    Object.values(intent.lookups ?? {}).forEach((ds, i) =>
+      rows.push([i === 0 ? "Looks up" : "", dataset(ds)]),
+    );
+    rows.push(["Output mode", <span className="mono">{intent.output_mode ?? "append"}</span>]);
+  } else {
+    Object.values(intent.inputs).forEach((ds, i) => rows.push([i === 0 ? "From" : "", dataset(ds)]));
+    if (intent.ml_stage) {
+      rows.push([
+        "ML stage",
+        <span>
+          {intent.ml_stage.replace(/_/g, " ")} <span className="intent__dim">· deterministic, no training</span>
+        </span>,
+      ]);
+    }
+  }
+  return (
+    <>
+      <h3>Reads</h3>
+      <dl className="intent__reads">
+        {rows.map(([label, value], i) => (
+          <div key={i}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  );
+}
+
 function limits(c: IntentDetail["columns"][number]): string[] {
   const out: string[] = [];
   if (c.not_null) out.push("not null");
@@ -273,14 +343,18 @@ function WhatWasProved({ intent }: { intent: IntentDetail }) {
     );
   }
   const v = lock.verified ?? {};
+  const stream = intent.type === "streaming";
   const [covered, total] = (v.columns_covered ?? "0/0").split("/").map(Number);
   const rules = v.rules ?? [];
   return (
     <div className="intent__pane">
       <h3>Verified · {formatWhen(lock.verified_at)}</h3>
       <ul className="intent__proof">
-        <ProofRow ok label="Static check + preflight" />
-        <ProofRow ok={v.examples?.split("/")[0] === v.examples?.split("/")[1]} label={`Examples ${v.examples ?? "—"}`} />
+        <ProofRow ok label={stream ? "Static check + preflight + stream plan" : "Static check + preflight"} />
+        <ProofRow
+          ok={v.examples?.split("/")[0] === v.examples?.split("/")[1]}
+          label={`Examples ${v.examples ?? "—"}${stream ? ` — each a real micro-batch (${intent.output_mode ?? "append"})` : ""}`}
+        />
         {v.sample === "checked" ? (
           <ProofRow
             ok={(v.rules_failed ?? []).length === 0}
@@ -288,6 +362,9 @@ function WhatWasProved({ intent }: { intent: IntentDetail }) {
           />
         ) : (
           <ProofRow warn label="Rules not checked on real data (no local sample)" />
+        )}
+        {stream && (
+          <ProofRow dim label="When it runs, the rules check every micro-batch; a blocked batch is quarantined" />
         )}
         {(v.runtime_only ?? []).length > 0 && (
           <ProofRow dim label={`${(v.runtime_only ?? []).join(", ")}: checked when the pipeline runs`} />

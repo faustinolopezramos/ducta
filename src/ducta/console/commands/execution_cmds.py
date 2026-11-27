@@ -198,7 +198,7 @@ class ExecutionCommands:
                 end_date=self.config.end_date,
                 node=self.config.node,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: the CLI reports it instead of a traceback
             pass
 
     def _run_sanity_checks(self, context, pipeline_name: str) -> int:
@@ -312,7 +312,7 @@ class ExecutionCommands:
                 logger.error("Pipeline '{}' not found", self.config.pipeline)
                 return ExitCode.VALIDATION_ERROR.value
             return self._run_sanity_checks(context, self.config.pipeline)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Sanity check error: {}", e)
             if self.config.verbose:
                 logger.exception("Full traceback:")
@@ -364,7 +364,7 @@ class ExecutionCommands:
                 pipeline_info, f"DRY-RUN: Pipeline '{self.config.pipeline}' configuration"
             )
             return ExitCode.SUCCESS.value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Dry-run error: {}", e)
             if self.config.verbose:
                 logger.exception("Full traceback:")
@@ -495,6 +495,11 @@ class ExecutionCommands:
             logger.error("Invalid sweep spec: {}", e)
             return ExitCode.VALIDATION_ERROR.value
 
+        ranking = self._sweep_ranking(exec_obj)
+        if isinstance(ranking, str):
+            logger.error(ranking)
+            return ExitCode.VALIDATION_ERROR.value
+
         self._warn_if_sweep_without_validation_split(exec_obj)
         sweep_id = new_sweep_id()
         logger.info(
@@ -560,15 +565,45 @@ class ExecutionCommands:
                     )
                 else:
                     scored.append((index, combo, dict(getattr(run, "metrics", None) or {})))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — falls back: the CLI reports it instead of a traceback
                 failures += 1
                 logger.error("Sweep run {}/{} failed: {}", index, len(combos), e)
 
-        self._report_best_trial(exec_obj, scored)
+        self._report_best_trial(scored, *ranking)
         return self._report_sweep_result(sweep_id, len(combos), failures)
 
+    def _sweep_ranking(self, exec_obj) -> Any:
+        """``(metric, direction)`` to rank the sweep's runs by — ``(None, None)`` when no
+        metric is named — or the message saying why it cannot be ranked.
+
+        Decided before any run starts. The direction is never assumed: a search file
+        without ``objective`` used to rank as "minimize", so a sweep ranked by val_auc
+        named its worst run as the best.
+        """
+        hp_config = None
+        try:
+            hp_config = self._resolve_hyperparams_config(exec_obj)
+        except Exception as e:  # noqa: BLE001 — no search file: only --search-metric ranks
+            logger.debug("No hyperparams_config to rank the sweep with: {}", e)
+        objective = (getattr(hp_config, "objective", None) or {}) if hp_config else {}
+        metric = self.config.search_metric or (objective.get("metric") or None)
+        if not metric:
+            return None, None
+        direction = getattr(hp_config, "direction", None) if hp_config else None
+        if direction is None:
+            return (
+                f"The sweep would rank its runs by '{metric}', but nothing says whether a "
+                f"higher {metric} is better: set objective: {{metric: {metric}, type: "
+                "maximize | minimize} in the pipeline's hyperparams_config, or run the "
+                "sweep without --search-metric (no run is then named the best)"
+            )
+        return metric, direction
+
     def _report_best_trial(
-        self, exec_obj, scored: List[Tuple[int, Dict[str, Any], Dict[str, float]]]
+        self,
+        scored: List[Tuple[int, Dict[str, Any], Dict[str, float]]],
+        metric: Optional[str],
+        direction: Optional[str],
     ) -> None:
         """Name the sweep's best run, on --search-metric or hyperparams_config's objective.
 
@@ -578,16 +613,6 @@ class ExecutionCommands:
         """
         from ducta.core.sweep import _score_keys
 
-        metric = self.config.search_metric
-        direction = "maximize"
-        hp_config = None
-        try:
-            hp_config = self._resolve_hyperparams_config(exec_obj)
-        except Exception as e:  # noqa: BLE001 — the best trial is a convenience
-            logger.debug("No hyperparams_config to rank the sweep with: {}", e)
-        objective = (getattr(hp_config, "objective", None) or {}) if hp_config else {}
-        metric = metric or (objective.get("metric") or None)
-        direction = str(objective.get("type") or direction).lower()
         if not metric:
             if scored:
                 logger.info(
@@ -642,7 +667,7 @@ class ExecutionCommands:
             base_output_path = gs.get("output_path") or getattr(
                 exec_obj.context, "output_path", None
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.debug("Could not resolve output_path for trial isolation: {}", e)
         # The project root, not --base-path as typed: a relative --base-path was
         # relative to where the user stood, and the workers start from the
@@ -978,7 +1003,7 @@ class ExecutionCommands:
             if hasattr(context, "get_pipeline_ml_info"):
                 ml_info = context.get_pipeline_ml_info(self.config.pipeline) or {}
                 return ml_info.get("hyperparams_config")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.debug("Could not resolve hyperparams_config: {}", e)
         return None
 
@@ -1012,7 +1037,7 @@ class ExecutionCommands:
             if split is not None and hasattr(split, "model_dump"):
                 split = split.model_dump()
             val_size = split.get("val_size") if isinstance(split, dict) else None
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: the CLI reports it instead of a traceback
             return
         if not split:
             logger.warning(

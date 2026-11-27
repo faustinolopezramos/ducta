@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from ducta.check.core import QualityChecksFailed, QualityConfigError
+from ducta.check.core import QualityCheckError, QualityChecksFailed, QualityConfigError
 from ducta.check.engine import SanityPhaseRunner, ValidationPhaseRunner
 from ducta.check.storage import FileStorageBackend
 
@@ -103,7 +103,7 @@ class TestRunPreflightChecks:
 
         with patch("ducta.gate.input.InputLoader") as mock_loader_cls:
             mock_loader_cls.return_value.load_inputs.return_value = [pd.DataFrame()]
-            with pytest.raises(Exception):
+            with pytest.raises(QualityCheckError):
                 runner.run_preflight_checks(pipeline_config, context=object())
 
 
@@ -155,7 +155,7 @@ class TestPreflightInputContracts:
 
     def test_fail_fast_runner_raises_on_a_broken_contract(self):
         frames = [pd.DataFrame({"id": [1]}), pd.DataFrame({"x": [1]})]
-        with pytest.raises(Exception):
+        with pytest.raises(QualityCheckError):
             self._run(self._config(["nope"]), frames, fail_fast=True)
 
     def test_a_contract_for_an_input_the_node_does_not_read_is_ignored(self):

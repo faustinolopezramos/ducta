@@ -169,7 +169,7 @@ def _handle_retry_exception(
     if on_retry:
         try:
             on_retry(exc, attempt + 1)
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: the retry policy decides what happens to any error
             pass
 
     time.sleep(delay)
@@ -195,7 +195,7 @@ def retry_call(
     for attempt in range(config.max_attempts):
         try:
             return func(*args, **kwargs)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — falls back: the retry policy decides what happens to any error
             last_exception = e
             _handle_retry_exception(e, attempt, operation_name, config, on_retry)
 

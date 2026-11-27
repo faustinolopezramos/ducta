@@ -25,10 +25,10 @@ import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, cast
-from uuid import uuid4
 
 from loguru import logger  # type: ignore
 
+from ducta.fsio import atomic_write_text
 from ducta.locking import exclusive_lock
 
 # ---------------------------------------------------------------------------
@@ -49,14 +49,7 @@ HISTORY_MAX_ENTRIES = 1000
 
 
 def _write_json_atomic(path: Path, data: Any) -> None:
-    tmp = path.parent / f".{path.name}.tmp-{uuid4().hex}"
-    try:
-        tmp.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
-        os.replace(tmp, path)
-    except Exception:
-        if tmp.exists():
-            tmp.unlink()
-        raise
+    atomic_write_text(path, json.dumps(data, indent=2, default=str))
 
 
 def _read_json_tolerant(path: Path) -> Optional[Any]:
@@ -355,7 +348,7 @@ class FileStorageBackend(StorageBackend):
     ) -> List[str]:
         try:
             return [f.stem for f in self._reports_dir(dataset_name, pipeline_name).glob("*.json")]
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: quality history is best-effort
             return []
 
     def list_reports_by_recency(
@@ -368,7 +361,7 @@ class FileStorageBackend(StorageBackend):
                 reverse=True,
             )
             return [f.stem for f in files]
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: quality history is best-effort
             return []
 
     def delete_report(
@@ -403,7 +396,7 @@ class FileStorageBackend(StorageBackend):
                 for dataset_name in self._list_datasets_in(pipeline_dir):
                     qualified.append(f"{pipeline_dir.name}/{dataset_name}")
             return sorted(qualified)
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: quality history is best-effort
             return []
 
 
@@ -485,7 +478,7 @@ class ContextAwareStorageBackend(StorageBackend):
     def _to_dataframe(self, data: Any):
         try:
             return self.context.spark.createDataFrame(self._safe_for_spark_inference(data))
-        except Exception:
+        except Exception:  # noqa: BLE001 — quality history is best-effort
             import pandas as pd  # type: ignore
 
             return pd.DataFrame(data)
@@ -739,7 +732,7 @@ class ContextAwareStorageBackend(StorageBackend):
         try:
             reports_dir = self._reports_dir(dataset_name, pipeline_name)
             return sorted(f.stem for f in reports_dir.glob(f"*.{self.format}"))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: quality history is best-effort
             logger.debug(f"Failed to list reports for '{dataset_name}': {e}")
             return []
 
@@ -762,7 +755,7 @@ class ContextAwareStorageBackend(StorageBackend):
                 reverse=True,
             )
             return [f.stem for f in files]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: quality history is best-effort
             logger.debug(f"Failed to list reports by recency for '{dataset_name}': {e}")
             return []
 
@@ -816,6 +809,6 @@ class ContextAwareStorageBackend(StorageBackend):
                 for dataset_name in self._list_datasets_in(pipeline_dir):
                     qualified.append(f"{pipeline_dir.name}/{dataset_name}")
             return sorted(qualified)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: quality history is best-effort
             logger.debug(f"Failed to list datasets: {e}")
             return []

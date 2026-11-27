@@ -275,7 +275,7 @@ class StorageBackendFactory:
                 if active_env:
                     return str(root / active_env / schema / sub_folder)
                 return str(root / schema / sub_folder)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: an unreadable optional setting falls back to the default
                 logger.debug(
                     "Tier-3 pipeline-scoped MLOps path resolution failed for "
                     "pipeline_name={!r}: {}",
@@ -358,7 +358,7 @@ class StorageBackendFactory:
                 f"Supported values: 'local', 'databricks', 'distributed'."
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: an unreadable optional setting falls back to the default
             logger.error(f"Failed to create storage backend: {e}")
             return None
 
@@ -753,7 +753,7 @@ class MLOpsContext:
             cleaned = self.experiment_tracker.cleanup_stale_runs()
             if cleaned > 0:
                 logger.info(f"Cleaned up {cleaned} stale runs during shutdown")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: an unreadable optional setting falls back to the default
             logger.warning(f"Error during cleanup: {e}")
 
 

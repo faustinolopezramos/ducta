@@ -23,6 +23,8 @@ Find a format-2 project and read its files, remembering where each key came from
 
 from __future__ import annotations
 
+import copy
+import difflib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -167,6 +169,9 @@ class _Located:
     #: ``quality/profiles.*`` and the profile names it declares
     profiles_file: Optional[Path] = None
     file_profiles: Tuple[str, ...] = ()
+    #: (pipeline, node) → the quality file its ``quality``/``input_checks`` came from,
+    #: and whether that file holds the whole pipeline ("pipeline") or this node ("node")
+    quality_homes: Dict[Tuple[str, str], Tuple[Path, str]] = field(default_factory=dict)
 
 
 def visible_in(path: Path, base: Path) -> bool:
@@ -289,8 +294,19 @@ def read_project(root: Path, *, expand: bool = True) -> _Located:
     if problems:
         raise ProjectConfigError(problems)
     if not expand:
+        homes = merge_quality_files(root, pipelines, where, problems, strict=False)
+        if problems:
+            raise ProjectConfigError(problems)
         return _Located(
-            project, catalog, pipelines, where, files, catalog_files, profiles_path, file_profiles
+            project,
+            catalog,
+            pipelines,
+            where,
+            files,
+            catalog_files,
+            profiles_path,
+            file_profiles,
+            homes,
         )
     pipelines, problems = resolve_extends(
         root, pipelines, lambda path: _read(path, ("templates", path.stem), where, root)
@@ -314,10 +330,173 @@ def read_project(root: Path, *, expand: bool = True) -> _Located:
     )
     if problems:
         raise ProjectConfigError(problems)
+    # A node's checks may live in quality/pipelines/: merged here, after templates
+    # made every node exist and before `defaults`, which they count as the node's own.
+    homes = merge_quality_files(root, pipelines, where, problems, strict=True)
+    if problems:
+        raise ProjectConfigError(problems)
     catalog, pipelines = apply_defaults(project, catalog, pipelines)
     return _Located(
-        project, catalog, pipelines, where, files, catalog_files, profiles_path, file_profiles
+        project,
+        catalog,
+        pipelines,
+        where,
+        files,
+        catalog_files,
+        profiles_path,
+        file_profiles,
+        homes,
     )
+
+
+#: Where a pipeline's checks may live outside its file: ``quality/pipelines/<pipeline>.*``
+#: (node → blocks) or ``quality/pipelines/<pipeline>/<node>.*`` (the node's blocks).
+QUALITY_PIPELINES_DIR = "pipelines"
+#: The node keys a quality file may hold.
+QUALITY_FILE_KEYS = ("quality", "input_checks")
+
+
+def quality_files(root: Path) -> List[Path]:
+    """Every file under ``quality/pipelines/`` (any depth), in a stable order."""
+    base = Path(root) / QUALITY_DIR / QUALITY_PIPELINES_DIR
+    if not base.is_dir():
+        return []
+    return sorted(
+        p
+        for p in base.rglob("*")
+        if p.is_file() and p.suffix.lower() in pf.SUFFIXES and visible_in(p, base)
+    )
+
+
+def merge_quality_files(
+    root: Path,
+    pipelines: Dict[str, Any],
+    where: Dict[Tuple[str, ...], str],
+    problems: List[str],
+    *,
+    strict: bool,
+) -> Dict[Tuple[str, str], Tuple[Path, str]]:
+    """Fold ``quality/pipelines/**`` into the nodes they name; return where each came from.
+
+    The blocks are the ones a node takes (``quality``, ``input_checks``), so moving
+    them out of a pipeline file is a cut and paste. A file naming a pipeline or a node
+    that does not exist, and a block written in two places, are errors: a check that
+    silently runs nowhere is worse than no check. ``strict=False`` (unexpanded reads)
+    skips names it cannot see yet: nodes from templates only exist once expanded.
+    """
+    root = Path(root)
+    base = root / QUALITY_DIR / QUALITY_PIPELINES_DIR
+    homes: Dict[Tuple[str, str], Tuple[Path, str]] = {}
+    seen: Dict[Tuple[str, str], Path] = {}
+
+    def rel(path: Path) -> str:
+        return str(path.relative_to(root))
+
+    def suggest(name: str, options: Any) -> str:
+        close = difflib.get_close_matches(name, [str(o) for o in options], n=1, cutoff=0.6)
+        return f" (did you mean '{close[0]}'?)" if close else ""
+
+    def merge(
+        pipeline: str,
+        node: str,
+        blocks: Any,
+        path: Path,
+        kind: str,
+        at: str,
+        positions: Dict[Tuple[str, ...], str],
+    ) -> None:
+        nodes = (pipelines.get(pipeline) or {}).get("nodes")
+        if not isinstance(nodes, dict) or node not in nodes:
+            if strict:
+                options = list(nodes) if isinstance(nodes, dict) else []
+                problems.append(
+                    f"{at} node '{node}' is not a node of pipeline '{pipeline}'"
+                    + suggest(node, options)
+                    + " — a quality file names the nodes whose checks it holds"
+                )
+            return
+        if not isinstance(blocks, dict):
+            problems.append(
+                f"{at} node '{node}': expected {{quality: ..., input_checks: ...}}, "
+                f"got {type(blocks).__name__}"
+            )
+            return
+        extra = sorted(set(blocks) - set(QUALITY_FILE_KEYS))
+        if extra:
+            problems.append(
+                f"{at} node '{node}': {', '.join(repr(k) for k in extra)} cannot live in a "
+                "quality file — it holds only 'quality' and 'input_checks'; the rest stays "
+                f"in pipelines/{pipeline}"
+            )
+            return
+        if (pipeline, node) in seen:
+            problems.append(
+                f"{at} the checks of node '{node}' are also in {rel(seen[(pipeline, node)])} "
+                "— keep them in one file"
+            )
+            return
+        target = nodes[node]
+        if not isinstance(target, dict):
+            return  # the pipeline's own validation reports a malformed node
+        for key in blocks:
+            if key in target:
+                inline = where.get(("pipelines", pipeline, "nodes", node, key)) or (
+                    f"pipelines/{pipeline}"
+                )
+                problems.append(
+                    f"{at} node '{node}': '{key}' is also written in {inline} — keep it in "
+                    "one place (the pipeline file or this quality file)"
+                )
+                return
+        target.update(copy.deepcopy(blocks))
+        seen[(pipeline, node)] = path
+        homes[(pipeline, node)] = (path, kind)
+        # Positions only below the node, and only once merged: the node's own position
+        # stays its pipeline file's, and a conflict still names the inline block's line.
+        node_path = ("pipelines", pipeline, "nodes", node)
+        where.update(
+            {
+                k: v
+                for k, v in positions.items()
+                if len(k) > len(node_path) and k[: len(node_path)] == node_path
+            }
+        )
+
+    def read_located(path: Path, prefix: Tuple[str, ...]) -> "tuple[Any, Dict]":
+        local: Dict[Tuple[str, ...], str] = {}
+        return _read(path, prefix, local, root), local
+
+    for path in quality_files(root):
+        parts = path.relative_to(base).parts
+        if len(parts) > 2:
+            problems.append(
+                f"{rel(path)}: quality files are quality/pipelines/<pipeline>.<ext> or "
+                "quality/pipelines/<pipeline>/<node>.<ext>"
+            )
+            continue
+        pipeline = parts[0] if len(parts) == 2 else path.stem
+        if pipeline not in pipelines:
+            problems.append(
+                f"{rel(path)}: '{pipeline}' is not a pipeline" + suggest(pipeline, pipelines)
+            )
+            continue
+        if len(parts) == 2:
+            node = path.stem
+            node_prefix: Tuple[str, ...] = ("pipelines", pipeline, "nodes", node)
+            data, positions = read_located(path, node_prefix)
+            merge(pipeline, node, data or {}, path, "node", f"{rel(path)}:", positions)
+            continue
+        prefix: Tuple[str, ...] = ("pipelines", pipeline, "nodes")
+        data, positions = read_located(path, prefix)
+        if data is None:
+            continue
+        if not isinstance(data, dict):
+            problems.append(f"{rel(path)}: a pipeline's quality file maps node names to checks")
+            continue
+        for node, blocks in data.items():
+            line = positions.get((*prefix, str(node))) or rel(path)
+            merge(pipeline, str(node), blocks, path, "pipeline", line, positions)
+    return homes
 
 
 def _merge_profiles(

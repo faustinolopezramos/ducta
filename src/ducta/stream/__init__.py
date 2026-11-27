@@ -41,6 +41,7 @@ from ducta.stream.exceptions import (
     create_error_context,
     handle_streaming_error,
 )
+from ducta.stream.lookups import read_lookup
 from ducta.stream.node_state import NodeState, derive_node_state
 from ducta.stream.pipeline_manager import QueryHealthMonitor, StreamingPipelineManager
 from ducta.stream.plan import NodePlan, PipelinePlan, plan_pipeline
@@ -75,6 +76,7 @@ from ducta.stream.writers import (
 )
 
 __all__ = [
+    "read_lookup",
     "DEFAULT_ADAPTIVE_BASE_INTERVAL",
     "DEFAULT_STREAMING_CONFIG",
     "STREAMING_BACKPRESSURE_DEFAULTS",

@@ -34,7 +34,6 @@ from __future__ import annotations
 import json
 import os
 import socket
-import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +42,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from loguru import logger  # type: ignore
 
 from ducta import state
+from ducta.fsio import atomic_write_text
 from ducta.setting.environments import sanitize_env_for_path
 from ducta.stream.checkpoints import CheckpointManager
 from ducta.stream.context_utils import get_active_env, get_context_value
@@ -170,17 +170,11 @@ class StreamRunJournal:
         carried = _read_carried(self.dir)
         for node, totals in _summarize_lines(_lines_of(dropped)).items():
             carried[node] = _merge_totals(carried.get(node), totals)
-        fd, tmp = tempfile.mkstemp(dir=str(self.dir), suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(carried, f, default=str)
-        os.replace(tmp, self.dir / CARRIED_FILE)
+        atomic_write_text(self.dir / CARRIED_FILE, json.dumps(carried, default=str))
 
     def _write_run(self) -> None:
         try:
-            fd, tmp = tempfile.mkstemp(dir=str(self.dir), suffix=".tmp")
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self.run, f, indent=2, default=str)
-            os.replace(tmp, self.dir / "run.json")
+            atomic_write_text(self.dir / "run.json", json.dumps(self.run, indent=2, default=str))
         except OSError as e:
             logger.warning("Could not write the stream journal {}: {}", self.dir, e)
 

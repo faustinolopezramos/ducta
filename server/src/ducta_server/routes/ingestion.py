@@ -87,7 +87,7 @@ def _find_pipelines_using_connection(root: Path, connection_name: str) -> List[s
     for name in node_svc.list_nodes():
         try:
             info = node_svc.get_node_python_file(name)
-        except Exception:
+        except Exception:  # noqa: BLE001 — skipped: answered as an error, the server keeps serving
             continue
         if info.exists and connection_name in info.code:
             matching_nodes.add(name)
@@ -98,14 +98,14 @@ def _find_pipelines_using_connection(root: Path, connection_name: str) -> List[s
     pipelines_found: Set[str] = set()
     try:
         all_projects = project_svc.list_projects_paginated(limit=0).projects
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logged: answered as an error, the server keeps serving
         logger.debug("Could not list projects while resolving connection usage: {}", exc)
         return []
 
     for project in all_projects:
         try:
             pipelines = project_svc.list_project_pipelines(project.id)
-        except Exception:
+        except Exception:  # noqa: BLE001 — skipped: answered as an error, the server keeps serving
             continue
         for pipeline_name, spec in pipelines.items():
             node_ids = {
@@ -139,7 +139,7 @@ async def get_connection(name: str, manager: ProjectManagerDep) -> ConnectionInf
     try:
         return ConnectionInfo(**_service(manager).get_connection(name))
     except IngestionServiceError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get(
@@ -158,7 +158,7 @@ async def get_connection_credentials(name: str, manager: ProjectManagerDep) -> D
     try:
         service.get_connection(name)
     except IngestionServiceError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     in_file = {k for k, v in read_dotenv(service.env_path).items() if v}
     out = []
     for var in (f"{name.upper()}_USER", f"{name.upper()}_PASSWORD"):
@@ -179,7 +179,7 @@ async def get_connection_usage(
     try:
         _service(manager).get_connection(name)
     except IngestionServiceError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     pipelines = _find_pipelines_using_connection(manager.root, name)
     executions: List[ConnectionUsageItem] = []
@@ -231,7 +231,7 @@ async def retest_connection(name: str, manager: ProjectManagerDep) -> Connection
     try:
         ok = _service(manager).test_connection(name)
     except IngestionServiceError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     return _test_response(ok)
 
 
@@ -258,7 +258,7 @@ async def test_connection(
     try:
         ok = _service(manager).test_spec(spec)
     except IngestionServiceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return _test_response(ok)
 
 
@@ -285,7 +285,7 @@ async def create_connection(
     try:
         info = _service(manager).create_connection(spec, overwrite=body.overwrite)
     except IngestionServiceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return ConnectionInfo(**info)
 
 
@@ -299,4 +299,4 @@ async def delete_connection(name: str, manager: ProjectManagerDep) -> None:
     try:
         _service(manager).delete_connection(name)
     except IngestionServiceError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

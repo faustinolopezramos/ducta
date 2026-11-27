@@ -64,7 +64,7 @@ class MLflowNodeExecutor(NodeExecutor):
             try:
                 self.mlflow_tracker = MLflowPipelineTracker.from_context(context)
                 logger.info("Created MLflow tracker from context")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: MLflow tracking must never fail the node
                 logger.warning(f"Could not create MLflow tracker: {e}")
                 self.enable_mlflow = False
 

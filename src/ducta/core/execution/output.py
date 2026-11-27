@@ -59,7 +59,7 @@ def report_node_failure(error: Exception, node_name: str) -> None:
         return
     try:
         get_reporter().node_failed(node_name, error)
-    except Exception:
+    except Exception:  # noqa: BLE001 — logged: display only
         logger.error("Node '{}' failed: {}", node_name, error)
     try:
         setattr(error, _REPORTED, True)
@@ -91,7 +91,7 @@ class OutputWriter:
                 import pandas as pd  # type: ignore
 
                 is_pandas = isinstance(result_df, pd.DataFrame)
-            except Exception:
+            except Exception:  # noqa: BLE001 — falls back: display only
                 is_pandas = False
 
         if not (is_spark or is_pandas):
@@ -104,7 +104,7 @@ class OutputWriter:
             reporter = get_reporter()
             reporter.section("schema", "DATA SCHEMA", node_display_name)
             reporter.schema(node_display_name, result_df, is_spark)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: display only
             logger.warning("Could not format schema as table: {}", e)
 
     def save(
@@ -160,5 +160,5 @@ class OutputWriter:
 
         try:
             get_reporter().output_saved(node_name)
-        except Exception:
+        except Exception:  # noqa: BLE001 — logged: display only
             logger.info("Output saved successfully for node '{}'", node_name)

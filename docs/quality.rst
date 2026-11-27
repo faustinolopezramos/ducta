@@ -34,6 +34,12 @@ The same block — ``checks``, plus an optional ``gate`` — goes in three place
      - After the node's function, on what it returns — before it is written. A
        blocking gate means the output is never written.
 
+**Recommended:** a contract on every dataset you do not produce (sources, other
+teams' tables); ``quality`` with a ``gate`` on every output another pipeline reads;
+``input_checks`` only when one node needs something stricter than the contract.
+Reuse a set of checks with a profile instead of copying it, and move a pipeline's
+checks to ``quality/pipelines/`` (below) when they outgrow its file — one place per node.
+
 Input checks: before a node runs
 --------------------------------
 
@@ -224,8 +230,82 @@ Output checks: after a node runs
          }
 
 ``check_name: true`` enables a check with its defaults; ``false`` disables it
-(useful to switch off one check of a profile). With several outputs,
-``dataset_name`` picks the one the checks apply to (default: the first).
+(useful to switch off one check of a profile). The checks run on what the node
+returns, which every one of its outputs receives; ``dataset_name`` only names the
+quality reports (default: the node's name).
+
+Checks in their own files
+-------------------------
+
+A node's ``quality`` and ``input_checks`` can live outside its pipeline file, when
+they outgrow it or another person owns them. The blocks are the same — moving them
+is a cut and paste:
+
+.. code-block:: yaml
+
+   # quality/pipelines/etl.yaml — the checks of pipeline etl, node by node
+   transform:
+     input_checks:
+       raw: {null_rate: {columns: [amount], threshold: 0.0}}
+     quality:
+       profile: keyed
+       range: {column: amount, min: 0}
+       gate: {max_errors: 0, on_fail: skip_downstream}
+
+.. code-block:: yaml
+
+   # quality/pipelines/etl/load.yaml — or one file for one node
+   quality:
+     row_count: {min: 1}
+
+- ``quality/pipelines/<pipeline>.<ext>`` maps node names to their blocks;
+  ``quality/pipelines/<pipeline>/<node>.<ext>`` holds one node's blocks. YAML,
+  TOML or JSON.
+- A file naming a pipeline or a node that does not exist is an error with a
+  suggestion, never a block that runs nowhere. So is a block written in two
+  places (the pipeline file and a quality file, or both quality files).
+- They count as the node's own: errors point at the quality file's line,
+  ``environments`` overrides reach them
+  (``pipelines.etl.nodes.transform.quality.gate.on_fail: stop_all``), and
+  ``ducta config explain`` names the file. The web app writes a changed check
+  back to the file it came from.
+- Other files in ``quality/`` (``profiles.yaml``, check files for
+  ``ducta quality run -c``) are not affected.
+
+Checked before anything runs
+----------------------------
+
+``ducta check`` (and ``ducta config validate``) report, with file and line: an
+unknown check (near a built-in name) or parameter, a parameter of the wrong type
+or range (``threshold: 5``), a ``severity`` other than ``error``/``warning``, a
+``profile`` defined nowhere (a profile defined only for an environment is
+accepted), a gate's ``required_checks`` or ``score_weights`` naming a check the
+block does not have (a required check that never runs blocks every run). When a
+dataset's contract declares its columns (``schema.expected_columns``), a check
+naming a column outside that list is a warning (``Quality:``) with the closest
+name.
+
+See what will be checked, where each block comes from, and the gate that judges it:
+
+.. code-block:: bash
+
+   ducta config show --quality --pipeline etl
+
+.. code-block:: text
+
+   etl:
+     transform:
+       inputs:
+         raw (bronze.etl.raw): {from: input_checks (quality/pipelines/etl.yaml:3), checks: [null_rate], ...}
+       output:
+         from: quality/pipelines/etl.yaml:5
+         profile: keyed
+         checks: [duplicates (profile), range]
+         gate: {max_errors: 0, on_fail: skip_downstream}
+         runs_on: what the node returns
+     load:
+       inputs:
+         clean (silver.etl.clean): not checked
 
 Gates
 -----

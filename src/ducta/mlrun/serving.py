@@ -657,7 +657,7 @@ def score(df: Any, serving: ServingModel) -> Any:
         scored = _apply(model, method, pdf[features] if features else pdf).astype(pandas_dtype)
         return (
             (*rec, _plain(value))
-            for rec, value in zip(pdf.itertuples(index=False, name=None), scored)
+            for rec, value in zip(pdf.itertuples(index=False, name=None), scored, strict=True)
         )
 
     # A new StructType: .add() on df.schema would mutate the input's cached schema.

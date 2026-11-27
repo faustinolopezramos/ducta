@@ -42,6 +42,7 @@ Always start with `ducta config validate --env ENV --output-format json`.
 | `${…PASSWORD…}` refused | secret-looking names cannot be interpolated | use the source's `<SOURCE>_USER/_PASSWORD` convention or platform credentials |
 | YAML value read as boolean/number | unquoted `no`, `on`, `1e3`, `08` | quote it |
 | `ducta.yaml` and `ducta.toml` both present | one file per role | keep one |
+| "File not owned by current user" | the project is on a bind mount or shared volume owned by another user (Docker) | run as the folder's owner, or set `DUCTA_PERMISSIVE_PATH_VALIDATION=1` to skip only the ownership check (world-writable files are still refused) |
 
 ## Running
 

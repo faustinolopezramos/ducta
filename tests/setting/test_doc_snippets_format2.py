@@ -2,7 +2,8 @@
 
 A snippet takes part when its first line names the file it belongs to —
 ``# ducta.yaml``, ``# catalog.yaml`` (or ``# catalog/<layer>.yaml``),
-``# quality/profiles.yaml``, ``# pipelines/<name>.yaml`` or
+``# quality/profiles.yaml``, ``# quality/pipelines/<pipeline>[/<node>].yaml``,
+``# hyperparams.yaml``, ``# pipelines/<name>.yaml`` or
 ``# intents/<name>.intent.yaml`` (read as Ducta reads an intent). Docs and
 code drifted apart before (a README example used a module path the importer
 rejects); this keeps the examples honest.
@@ -26,9 +27,11 @@ DOCS = [
     *sorted((ROOT / "docs").glob("*.rst")),
     *sorted((ROOT / "docs" / "tutorials").glob("*.rst")),
     *sorted((ROOT / "src" / "ducta").glob("*/README.md")),
+    *sorted((ROOT / "src" / "ducta" / "skills" / "ducta" / "references").glob("*.md")),
 ]
 _HEADER = re.compile(
     r"^#\s*(ducta\.yaml|catalog\.yaml|catalog/[\w.-]+\.yaml|quality/profiles\.yaml"
+    r"|quality/pipelines/[\w.-]+(?:/[\w.-]+)?\.yaml|hyperparams\.yaml"
     r"|pipelines/[\w.-]+\.yaml|intents/[\w-]+\.intent\.yaml)\b"
 )
 
@@ -75,15 +78,30 @@ def test_the_docs_do_have_format_2_examples():
 def test_snippet_validates(where, kind, block):
     data = yaml.safe_load(block)
     if kind == "ducta.yaml":
-        ProjectFile.model_validate(data)
+        # An excerpt (only `settings:`, say) is checked as part of a minimal project.
+        base = {"version": 2, "project": "doc", "paths": {"input": "d", "output": "o"}}
+        ProjectFile.model_validate({**base, **data})
     elif kind == "catalog.yaml" or kind.startswith("catalog/"):
-        for name, entry in data.items():
+        for entry in data.values():
             CatalogEntry.model_validate(entry)
     elif kind == "quality/profiles.yaml":
         from ducta.setting.schemas import QualityProfileSchema
 
-        for name, profile in data.items():
+        for profile in data.values():
             QualityProfileSchema.model_validate(profile)
+    elif kind.startswith("quality/pipelines/"):
+        from ducta.setting.project.schema import QualityBlocks
+
+        if kind.count("/") == 3:  # quality/pipelines/<pipeline>/<node>.yaml
+            QualityBlocks.model_validate(data)
+        else:
+            for blocks in data.values():
+                QualityBlocks.model_validate(blocks)
+    elif kind == "hyperparams.yaml":
+        from ducta.mlrun.hyperparams import HyperparamConfig
+
+        for search in data.values():
+            HyperparamConfig.from_dict(search)
     elif kind.startswith("intents/"):
         from ducta.ai.intent.spec import parse_intent
 

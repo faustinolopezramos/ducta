@@ -142,7 +142,7 @@ def validate_cron(cron_expr: str) -> None:
         raise ValueError(
             "Invalid cron expression. Expected 5 fields: 'minute hour day-of-month month day-of-week'"
         )
-    for (name, low, high), pattern in zip(_CRON_FIELD_BOUNDS, parts):
+    for (name, low, high), pattern in zip(_CRON_FIELD_BOUNDS, parts, strict=True):
         _validate_cron_field(name, pattern, low, high)
 
 
@@ -237,7 +237,7 @@ class AsyncCronScheduler:
                 for item in data:
                     sched = PipelineSchedule(**item)
                     self._schedules[sched.id] = sched
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
                 logger.warning(f"Failed to load schedules from {self._file_path}: {exc}")
 
     def _save_schedules(self) -> None:
@@ -245,7 +245,7 @@ class AsyncCronScheduler:
             self._storage_dir.mkdir(parents=True, exist_ok=True)
             raw = [s.model_dump() for s in self._schedules.values()]
             atomic_write_json(self._file_path, raw)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
             logger.error(f"Failed to save schedules to {self._file_path}: {exc}")
 
     async def start(self, manager: ExecutionManager) -> None:
@@ -321,13 +321,13 @@ class AsyncCronScheduler:
                                 )
                                 sched.last_execution_id = response.id
                                 self._save_schedules()
-                            except Exception as exc:
+                            except Exception as exc:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
                                 logger.error(
                                     f"Failed to trigger scheduled execution for '{sched.pipeline_name}': {exc}"
                                 )
             except asyncio.CancelledError:
                 break
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
                 logger.error(f"Error in AsyncCronScheduler loop: {exc}")
 
     async def list_schedules(self, source_path: str) -> List[PipelineSchedule]:

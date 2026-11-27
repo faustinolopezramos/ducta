@@ -24,6 +24,7 @@ Compile a validated project to the engine's five documents.
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any, Dict, cast
 
 from ducta.setting.project.reader import _conventional_path
@@ -36,7 +37,13 @@ from ducta.setting.project.schema import (
     StreamNode,
     TransformNode,
 )
-from ducta.setting.project.validation import Project, _check_references, _node_inputs
+from ducta.setting.project.validation import (
+    STREAM_SOURCE_FORMATS,
+    Project,
+    _check_references,
+    _node_inputs,
+    node_writes,
+)
 
 #: format-2 placeholders → the names the engine's interpolator resolves.
 
@@ -47,6 +54,28 @@ _PLACEHOLDERS = {
     "${env}": "${environment}",
 }
 # ── compilation ──────────────────────────────────────────────────────────────
+
+
+#: Engine names of a node's quality keys → the names the project files use.
+_PROJECT_SPELLING = (
+    ("sanity_checks.inputs.", "input_checks."),
+    ("sanity_checks", "input_checks"),
+    ("data_quality", "quality"),
+    ("quality_gate", "gate"),
+    ("sanity_gate", "gate"),
+)
+
+
+def project_spelling(dotted: str) -> str:
+    """A dotted engine path (``data_quality.quality_gate.min_pass_rate``) as the project
+    files spell it (``quality.gate.min_pass_rate``), for messages people act on."""
+    for engine, project in _PROJECT_SPELLING:
+        if engine.endswith("."):
+            dotted = dotted.replace(engine, project)
+        else:
+            # Whole segments only: `my_data_quality` is a name, not the engine key.
+            dotted = re.sub(rf"(^|\.){re.escape(engine)}(?=$|\.)", rf"\g<1>{project}", dotted)
+    return dotted
 
 
 def _placeholders(value: Any) -> Any:
@@ -175,15 +204,85 @@ def _compile_node(name: str, node: Any, catalog: Dict[str, CatalogEntry]) -> Dic
         out["type"] = "ingestion"
         out.update(_drop_empty(node.ingest.model_dump(exclude_unset=True)))
     elif isinstance(node, StreamNode):
+        # Its sink is `stream.output`; `outputs:` is rejected for stream nodes.
+        common.pop("output")
         out["type"] = "streaming"
         spec = node.stream.model_dump(exclude_unset=True, by_alias=True)
+        if node.stream.input_dataset:
+            spec["input"] = _stream_source(node.stream.input_dataset, catalog)
+        if node.stream.output_dataset:
+            spec["output"] = _stream_sink(node.stream.output_dataset, catalog)
+        lookups = spec.pop("lookups", None)
         if "transform" in spec:
             spec["function"] = spec.pop("transform")
+        if lookups:
+            # Each lookup reaches the transform as params[<name>]: the engine is unchanged.
+            declared = spec["function"]
+            transform: Dict[str, Any] = (
+                dict(declared) if isinstance(declared, dict) else {"key": declared}
+            )
+            params = dict(transform.get("params") or {})
+            for name, dataset in lookups.items():
+                params[name] = _lookup_spec(dataset, catalog)
+            transform["params"] = params
+            spec["function"] = transform
         out.update(_drop_empty(spec))
     out.update(_drop_empty(common))
     if node.quality is not None:
         out["data_quality"] = compile_checks(node.quality, "quality_gate")
     return cast(Dict[str, Any], _placeholders(out))
+
+
+def _stream_source(name: str, catalog: Dict[str, CatalogEntry]) -> Dict[str, Any]:
+    """A catalog dataset as the inline source a stream node reads (validated already)."""
+    entry = catalog[name]
+    compiled = _compile_dataset(name, entry, as_input=True)
+    fmt = (entry.format or "").lower()
+    stream_format = STREAM_SOURCE_FORMATS[fmt]
+    source: Dict[str, Any] = {"dataset": name, "format": stream_format}
+    if stream_format == "file_stream":
+        source["file_format"] = fmt
+        source["schema"] = compiled.get("schema")
+    if stream_format != "kafka":
+        source["path"] = compiled.get("filepath")
+    source["options"] = compiled.get("options") or {}
+    return _drop_empty(source)
+
+
+def _lookup_spec(name: str, catalog: Dict[str, CatalogEntry]) -> Dict[str, Any]:
+    """A catalog dataset as the static side of a stream-static join (validated already):
+    what ``ducta.stream.read_lookup`` needs to read it, under a key ``path`` so the
+    path's placeholders are expanded like every other node path."""
+    compiled = _compile_dataset(name, catalog[name], as_input=True)
+    return _drop_empty(
+        {
+            "dataset": name,
+            "format": compiled.get("format"),
+            "path": compiled.get("filepath"),
+            "table": compiled.get("table_name"),
+            "options": compiled.get("options"),
+        }
+    )
+
+
+def _stream_sink(name: str, catalog: Dict[str, CatalogEntry]) -> Dict[str, Any]:
+    """A catalog dataset as the inline sink a stream node writes (validated already)."""
+    entry = catalog[name]
+    compiled = _compile_dataset(name, entry, as_input=True)
+    write = entry.write
+    options = dict(write.options) if write and write.options is not None else entry.options
+    sink: Dict[str, Any] = {
+        "dataset": name,
+        "format": (entry.format or "").lower(),
+        "options": _placeholders(dict(options or {})),
+        "partitionBy": write.partition if write else None,
+    }
+    if (entry.format or "").lower() != "kafka":
+        sink["path"] = compiled.get("filepath")
+    if write and write.mode == "merge" and write.merge is not None:
+        sink["mode"] = "merge"
+        sink["merge"] = write.merge.model_dump(exclude_unset=True)
+    return _drop_empty(sink)
 
 
 def _input_contracts(node: TransformNode, catalog: Dict[str, CatalogEntry]) -> Dict[str, Any]:
@@ -225,11 +324,28 @@ def compile_project(project: Project) -> Dict[str, Dict[str, Any]]:
     nodes_config: Dict[str, Any] = {}
     pipelines_config: Dict[str, Any] = {}
     for pname, pipeline in project.pipelines.items():
+        # The batch node of this pipeline writing each dataset: a stream's lookup of
+        # one waits for it, as a transform's input does (no `after` needed).
+        batch_writers = {
+            ds: n
+            for n, other in pipeline.nodes.items()
+            if not isinstance(other, StreamNode)
+            for ds in node_writes(other)
+        }
         for nname, node in pipeline.nodes.items():
             consumed.update(_node_inputs(node))
             consumed.update(_check_references(node))
-            produced.update(node.outputs)
+            produced.update(node_writes(node))
             nodes_config[nname] = _compile_node(nname, node, project.catalog)
+            if isinstance(node, StreamNode) and node.stream.lookups:
+                waits = [
+                    batch_writers[ds] for ds in node.stream.lookups.values() if ds in batch_writers
+                ]
+                deps = list(
+                    dict.fromkeys([*(nodes_config[nname].get("dependencies") or []), *waits])
+                )
+                if deps:
+                    nodes_config[nname]["dependencies"] = deps
         pipelines_config[pname] = _drop_empty(
             {
                 "type": pipeline.type,

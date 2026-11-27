@@ -132,6 +132,10 @@ def _engine_problems(root: Path, project: "Project", error: BaseException) -> Op
             what = f"dataset '{name}'"
         else:
             at, what = PROJECT_FILE, ".".join(loc[:2]) or "configuration"
+        if head == "nodes_config":
+            from ducta.setting.project.compiler import project_spelling
+
+            rest = project_spelling(rest)
         field = f".{rest}" if rest else ""
         msg = err["msg"].removeprefix("Value error, ")
         if head == "pipelines_config" and rest == "nodes" and err["type"] == "missing":

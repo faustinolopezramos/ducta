@@ -39,7 +39,7 @@ def _make_log(tmp_path, exec_id="exec-1", errors: int = 1, warnings: int = 1) ->
     for _ in range(errors):
         try:
             _boom()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records the test's own raised error
             log.log_error(
                 exc, ErrorContext(execution_id=exec_id, node_id="n1", node_type="task", attempt=1)
             )

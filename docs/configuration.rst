@@ -34,10 +34,38 @@ mistake with its file and line.
 ``ducta init project --name my_project`` (or ``ducta template``) generates a
 complete project; the sections below explain each file. A large project splits
 its catalog by layer (``catalog/bronze.yaml``, ``catalog/silver.yaml``, …) and
-keeps its quality profiles in ``quality/profiles.yaml`` — see
-:ref:`catalog-folder` and :ref:`profiles-file`. Commands find the project the way git finds a repository: from the
+keeps its quality profiles in ``quality/profiles.yaml`` and, when a pipeline's checks
+outgrow its file, those checks in ``quality/pipelines/`` — see
+:ref:`catalog-folder`, :ref:`profiles-file` and :doc:`quality` (*Checks in their own
+files*). Commands find the project the way git finds a repository: from the
 current directory (or ``--base-path``) upwards, the first directory holding a
 ``ducta.yaml`` with ``version: 2``, at its root or under ``config/``.
+
+.. _recommended-path:
+
+The recommended path
+--------------------
+
+Ducta accepts more than most projects need. Start here, and reach for the rest
+(marked **Advanced** below) when a project asks for it:
+
+1. **Start from** ``ducta init project`` **and write YAML.** TOML and JSON work the
+   same (advanced: for teams that already standardise on them).
+2. **Declare every dataset once in the catalog**, split by layer as it grows
+   (``catalog/bronze.yaml``…). A three-part name (``silver.sales.orders``) needs no path.
+3. **Connect nodes by dataset name only** — ``inputs``/``outputs`` for batch nodes,
+   ``input``/``output``/``lookups`` for streams. Leave ``type`` out: Ducta deduces it.
+   Use ``after`` only when no dataset connects two nodes.
+4. **Put a contract** (``quality``) **on datasets you do not produce**, and checks with
+   a ``gate`` on the outputs others depend on — in the node, or in
+   ``quality/pipelines/<pipeline>.yaml`` once they outgrow it (one place per node).
+5. **Keep differences in** ``environments``, as dotted overrides of what changes.
+6. **Check before running**: ``ducta check``, then ``ducta config show`` (``--ml``,
+   ``--quality``) and ``ducta config explain`` to see what will happen and why.
+
+Advanced, and fine to ignore at first: TOML/JSON files, ``templates``/``extends``,
+``defaults`` by glob, node templates, the settings under **Advanced**, and
+``format_policy``.
 
 Strict by design
 ----------------
@@ -261,8 +289,9 @@ Settings
 ~~~~~~~~
 
 ``settings`` accepts every engine setting except ``input_path``/``output_path``
-(those are ``paths``). ``ducta config schema`` prints the complete, current
-list; the ones most projects touch:
+(those are ``paths``). ``ducta config schema`` prints the complete, current list.
+
+**Common** — what the projects ``ducta init project`` writes set, and most projects need:
 
 .. list-table::
    :widths: 32 68
@@ -274,10 +303,6 @@ list; the ones most projects touch:
      - ``local`` (default), ``databricks`` or ``distributed``.
    * - ``max_parallel_nodes``
      - Independent nodes run in parallel, up to this many (4).
-   * - ``node_timeout_seconds`` / ``execution_timeout_seconds``
-     - Time limit per node (1800) and per run (3600). A node over its limit is
-       cancelled — its Spark jobs are interrupted and it can no longer write.
-       Streaming pipelines are not bounded by the run limit.
    * - ``evidence_level``
      - ``off``, ``record`` (default: a Run Certificate per run), ``required``
        (a run without its certificate fails) or ``signed`` (HMAC-signed; needs
@@ -286,6 +311,29 @@ list; the ones most projects touch:
        ``DUCTA_STORAGE_PATH`` (a folder) or ``DUCTA_STORAGE_BACKEND=s3``
        (``DUCTA_STORAGE_BUCKET``, ``DUCTA_STORAGE_PREFIX``) set, a copy also goes
        to that store, which the web app reads back.
+   * - ``spark_config``
+     - Spark session settings, e.g. ``{spark.sql.shuffle.partitions: 8}``.
+   * - ``log_level``
+     - ``DEBUG``, ``INFO`` (default), ``WARNING``, ``ERROR``.
+   * - ``mlops_enabled`` / ``mlflow``
+     - Experiment tracking and the model registry — see :doc:`mlops`.
+   * - ``fail_on_error``
+     - ``true`` (default): a dataset the node could not write fails the node.
+       ``false``: the error is logged, the node carries on, and the certificate
+       records an evidence gap for each output that was not written.
+
+**Advanced** — leave them out until a project needs them; the defaults are meant to be right:
+
+.. list-table::
+   :widths: 32 68
+   :header-rows: 1
+
+   * - Setting
+     - Effect (default)
+   * - ``node_timeout_seconds`` / ``execution_timeout_seconds``
+     - Time limit per node (1800) and per run (3600). A node over its limit is
+       cancelled — its Spark jobs are interrupted and it can no longer write.
+       Streaming pipelines are not bounded by the run limit.
    * - ``run_lock``
      - Exclusive lock on each output dataset while a run writes it:
        ``{enabled: true, backend: local|storage, on_conflict: fail|wait}``.
@@ -300,16 +348,6 @@ list; the ones most projects touch:
    * - ``quality``
      - Reusable check profiles and custom check modules — see
        :ref:`quality-config`.
-   * - ``spark_config``
-     - Spark session settings, e.g. ``{spark.sql.shuffle.partitions: 8}``.
-   * - ``log_level``
-     - ``DEBUG``, ``INFO`` (default), ``WARNING``, ``ERROR``.
-   * - ``mlops_enabled`` / ``mlflow``
-     - Experiment tracking and the model registry — see :doc:`mlops`.
-   * - ``fail_on_error``
-     - ``true`` (default): a dataset the node could not write fails the node.
-       ``false``: the error is logged, the node carries on, and the certificate
-       records an evidence gap for each output that was not written.
    * - ``fill_none_on_error``
      - A dataset that fails to load aborts the node (``false``, default). With
        ``true`` the node receives ``None`` for it instead, and the certificate
@@ -324,9 +362,10 @@ list; the ones most projects touch:
        ``io.delta:delta-spark_2.12:3.2.1``. By default Ducta picks the build that
        matches the installed PySpark; set it only when yours has none.
    * - ``ml_default_sanity_checks``
-     - ML nodes without a ``sanity_checks`` block get a minimal one
-       (``empty_dataset``) (``true``, default). ``false`` turns that off for the
-       project; ``sanity_checks: {enabled: false}`` turns it off for one node.
+     - ML nodes whose inputs nothing checks (no ``input_checks``, no contract on
+       what they read) get a minimal input check (``empty_dataset``) (``true``,
+       default). ``false`` turns that off for the
+       project; ``input_checks: {<input>: {enabled: false}}`` on a node turns it off there.
    * - ``default_model_version``
      - The ``model_version`` of an ML node that sets none (its own, nor its
        pipeline's).
@@ -339,6 +378,20 @@ list; the ones most projects touch:
        ``compatibility_map`` (which stream sources can read a batch output of
        each format, for hybrid pipelines) and ``checkpoint_required_inputs``.
        Each key you write replaces the built-in list.
+
+The blocks among them take only the keys Ducta reads; any other is an error that
+names them (``mlflow: {tracking_urii: …}`` — did you mean ``tracking_uri``?):
+
+- ``mlflow``: ``enabled``, ``experiment_name``, ``tracking_uri``, ``registry_uri``,
+  ``tags``, ``artifact_location``, ``enable_autolog``, ``nested_runs``, ``required``.
+- ``run_lock``: ``enabled``, ``backend``, ``dir``, ``ttl_seconds``, ``on_conflict``,
+  ``wait_timeout_seconds``.
+- ``chain``: ``reuse_materialized``, ``staleness_check``, ``state_dir``, ``on_gate_blocked``.
+- ``quality``: ``profiles``, ``gate``, ``extensions``, ``enabled``, ``output``.
+- ``mlops``: ``enabled``, ``promotion_policy``, ``storage_path``.
+- ``ingestion``: ``sources_path``; ``format_policy``: the four keys above.
+
+``ml_info`` is set by Ducta for each run and cannot be written in ``settings``.
 
 catalog.yaml
 ------------
@@ -880,8 +933,12 @@ Pipeline keys
    * - ``nodes``
      - The pipeline's nodes, by name.
    * - ``type``
-     - ``batch`` (default), ``ml``, ``streaming`` or ``hybrid`` — selects the
-       executor.
+     - ``batch``, ``ml``, ``streaming`` or ``hybrid`` — selects the executor.
+       Optional: Ducta deduces it from the nodes (only stream nodes:
+       ``streaming``; stream and other nodes: ``hybrid``; a node with
+       ``ml_stage`` or ``model``: ``ml``; otherwise ``batch``). A declared type
+       must be able to run the nodes: ``type: batch`` with a stream node is an
+       error on that line, and ``type: hybrid`` with no stream node a warning.
    * - ``requires_dates``
      - ``true`` (default): runs need ``--start-date``/``--end-date``. Set
        ``false`` for pipelines that always process everything.
@@ -1168,6 +1225,73 @@ error. A stream node is closed too: how it runs (``checkpoint_location``,
 ``output`` is an error that says so — the engine never read it there.
 ``checkpoint_location`` and ``query_name`` have defaults; every node needs its
 own checkpoint. See :doc:`streaming` for stream nodes.
+
+.. _connecting-nodes:
+
+Connecting nodes: one name per dataset
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Nodes connect through catalog names, never through paths: a node that reads
+``bronze.shop.events`` runs after (or, for a stream, reads from) the node that
+writes it. A stream node takes part by naming the dataset in its ``input`` or
+``output`` instead of a source or sink, and the static side of a join in its
+``lookups`` (see :doc:`streaming`, *Joins*):
+
+.. code-block:: yaml
+
+   # catalog.yaml
+   raw.shop.events: {format: json, path: data/events, schema: "id INT, amount DOUBLE"}
+   bronze.shop.events: {format: delta}
+   gold.shop.daily: {format: parquet}
+
+.. code-block:: yaml
+
+   # pipelines/live.yaml — type is deduced: streaming
+   requires_dates: false
+   nodes:
+     land_events:
+       kind: stream
+       stream:
+         input: raw.shop.events          # a json file stream, with the dataset's schema
+         output: bronze.shop.events      # where batch nodes reading it look for it
+
+.. code-block:: yaml
+
+   # pipelines/daily.yaml — reads what the stream has landed so far
+   requires_dates: false
+   nodes:
+     daily:
+       run: pipelines.shop:daily
+       inputs: {events: bronze.shop.events}
+       outputs: [gold.shop.daily]
+
+The dataset gives the stream its format, path, options and partitioning: a
+sink's options are the dataset's ``write.options`` (else its ``options``), and
+``defaults.stream.output`` / ``defaults.stream.input`` apply only to inline
+sources and sinks — a named one takes everything from the catalog. A
+stream reads ``delta``, ``parquet``, ``json``, ``csv`` and ``kafka`` datasets
+(file formats need a ``schema``) and writes the same formats with
+``write.mode`` ``append`` (the default) or ``merge`` (Delta). A batch pipeline
+reading a stream's dataset does not wait for the stream; in a ``hybrid``
+pipeline the batch nodes run before the streams, so one of them reading a
+stream of the same pipeline is an error.
+
+``ducta check`` points at connections that load but do nothing:
+
+* a stream whose inline ``path`` is a catalog dataset's location — name the
+  dataset instead, or nothing on the other side is connected to it;
+* a dataset that no node writes and that has no path of its own, with the
+  closest dataset that is written;
+* a function parameter that no ``inputs`` key fills.
+
+Each says what is at the other end of the connection::
+
+   Wiring: pipelines/gold.yaml:6 node 'daily' reads 'bronze.shop.event'
+     ← no node of the project writes it, and the catalog gives it no path of its own (it would be read from <paths.output>/<env>/bronze/shop/event)
+     ← did you mean 'bronze.shop.events', which node 'land_events' writes?
+
+A stream node writes through ``stream.output``: ``outputs:`` on a stream node is
+an error.
 
 .. _defaults-templates:
 
@@ -2349,7 +2473,9 @@ A project grows into this layout:
    │   ├── silver.yaml
    │   └── gold.yaml
    ├── quality/
-   │   └── profiles.yaml          # reusable quality profiles
+   │   ├── profiles.yaml          # reusable quality profiles
+   │   └── pipelines/             # optional: a pipeline's checks outside its file
+   │       └── silver.sales.yaml  #   node → {quality, input_checks}
    ├── pipelines/
    │   ├── bronze.sales.yaml      # <layer>.<domain>.yaml
    │   ├── silver.sales.yaml

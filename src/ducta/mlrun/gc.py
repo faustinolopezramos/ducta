@@ -96,7 +96,7 @@ class ModelGarbageCollector:
 
         try:
             models = self.registry.list_models()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: garbage collection is best-effort
             logger.debug(f"No registry index to garbage-collect: {e}")
             return stats
 
@@ -160,7 +160,7 @@ class ModelGarbageCollector:
                     stats["versions"].append(entry)
                     stats["bytes_freed"] += size_bytes
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: garbage collection is best-effort
                 logger.warning(f"Error processing GC for model {name}: {e}")
 
         return stats

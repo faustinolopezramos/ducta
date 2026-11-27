@@ -92,6 +92,18 @@ class ExecutionResponse(BaseModel):
     sweep_index: Optional[int] = Field(
         default=None, description="1-based index of this run within its sweep"
     )
+    # What the run was asked for, kept so a retry repeats the same run: without them a
+    # retried sample run became a full run that wrote the real datasets.
+    start_date: Optional[str] = Field(default=None, description="Start date the run used")
+    end_date: Optional[str] = Field(default=None, description="End date the run used")
+    hyperparams: Optional[Dict[str, Any]] = Field(
+        default=None, description="Hyperparameter overrides the run used"
+    )
+    sanity_only: bool = Field(default=False, description="True for a sanity-only ML run")
+    reuse_upstream: bool = Field(
+        default=False, description="True when the run reused up-to-date upstream pipelines"
+    )
+    rerun_all: bool = Field(default=False, description="True when every pipeline was rerun")
     started_at: Optional[datetime] = Field(default=None)
     finished_at: Optional[datetime] = Field(default=None)
     exit_code: Optional[int] = Field(default=None, description="Process exit code")
@@ -262,8 +274,8 @@ class ExecuteRequest(BaseModel):
         # Verify it's an actual calendar date (regex alone allows e.g. Feb 31)
         try:
             datetime.strptime(v, "%Y-%m-%d")
-        except ValueError:
-            raise ValueError(f"'{v}' is not a valid calendar date")
+        except ValueError as exc:
+            raise ValueError(f"'{v}' is not a valid calendar date") from exc
         return v
 
 
@@ -305,8 +317,8 @@ class SweepRequest(BaseModel):
             raise ValueError(f"'{v}' is not a valid date (expected YYYY-MM-DD)")
         try:
             datetime.strptime(v, "%Y-%m-%d")
-        except ValueError:
-            raise ValueError(f"'{v}' is not a valid calendar date")
+        except ValueError as exc:
+            raise ValueError(f"'{v}' is not a valid calendar date") from exc
         return v
 
 

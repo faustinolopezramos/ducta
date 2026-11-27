@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import random
+import sys
 from types import SimpleNamespace
 from typing import Any, Dict, List
 from unittest.mock import MagicMock
@@ -50,6 +51,13 @@ def logs():
 
 
 class TestGlobalSeed:
+    @pytest.fixture(autouse=True)
+    def _no_torch(self, monkeypatch):
+        # Seeding imports torch when it is installed. Keep it out of the test process:
+        # loaded next to xgboost (tests/mlrun) on macOS, their two OpenMP runtimes crash
+        # the whole suite. Torch's own seeding is not what these tests check.
+        monkeypatch.setitem(sys.modules, "torch", None)
+
     def test_no_seed_leaves_the_rngs_alone(self, logs):
         _executor()._apply_global_seed()
         assert not any("random seed" in line for line in logs)

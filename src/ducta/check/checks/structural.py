@@ -132,7 +132,7 @@ class NullRateCheck(BaseQualityCheck):
                         "null_count": null_count,
                         "rate": round(rate, 4),
                     }
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
                 logger.warning(f"Error checking nulls in column '{col}': {e}")
                 column_errors[col] = str(e)
 

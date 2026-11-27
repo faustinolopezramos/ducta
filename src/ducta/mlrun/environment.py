@@ -32,12 +32,12 @@ def _get_ducta_version() -> str:
         import importlib.metadata
 
         return importlib.metadata.version("ducta")
-    except Exception:
+    except Exception:  # noqa: BLE001 — environment capture is informational
         try:
             from ducta import __version__
 
             return __version__
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: environment capture is informational
             return "unknown"
 
 
@@ -52,7 +52,7 @@ def _run_git_command(args: list, cwd: Optional[str] = None) -> Optional[str]:
                 ["git"] + args, stderr=subprocess.DEVNULL, text=True, **kwargs
             ).strip(),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — falls back: environment capture is informational
         return None
 
 
@@ -69,7 +69,7 @@ def _capture_git_info(git_root: Optional[str] = None) -> Dict[str, Any]:
         status = _run_git_command(["status", "--porcelain", "--untracked-files=no"], cwd=git_root)
         if status is not None:
             info["dirty"] = bool(status.strip())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: environment capture is informational
         logger.debug(f"Git info capture skipped: {e}")
         return {}
     return info
@@ -85,7 +85,7 @@ def _capture_pip_packages() -> Dict[str, str]:
             name = dist.name
             if name:
                 packages[name] = dist.version
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: environment capture is informational
         logger.debug(f"Pip packages capture skipped: {e}")
     return packages
 
@@ -98,7 +98,7 @@ def _hash_packages(packages: Dict[str, str]) -> str:
         for name in sorted(packages.keys()):
             hasher.update(f"{name}=={packages[name]}\n".encode("utf-8"))
         return hasher.hexdigest()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: environment capture is informational
         logger.debug(f"Package hashing skipped: {e}")
         return ""
 
@@ -137,17 +137,17 @@ class EnvironmentSnapshot:
                 snap.git_commit = git.get("commit")
                 snap.git_branch = git.get("branch")
                 snap.git_dirty = git.get("dirty")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: environment capture is informational
                 logger.debug(f"Git capture raised: {e}")
 
             if include_packages:
                 try:
                     snap.pip_packages = _capture_pip_packages()
                     snap.env_hash = _hash_packages(snap.pip_packages)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: environment capture is informational
                     logger.debug(f"Package capture raised: {e}")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: environment capture is informational
             logger.debug(f"Environment capture top-level exception: {e}")
 
         return snap

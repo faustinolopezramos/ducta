@@ -39,7 +39,7 @@ class TestReuseUpstreamRerunAllConflict:
         # that the conflict check itself didn't short-circuit it.
         try:
             result = cmd.handle_start(parsed_args)
-        except Exception:
+        except Exception:  # noqa: BLE001 — only the exit code of a run that returns is checked
             return
         assert result != ExitCode.VALIDATION_ERROR.value
 
@@ -478,3 +478,52 @@ class TestRunTrialsParallelSharedPrefix:
         assert seen_fallback_paths[-1] == []
         assert len(outcomes) == 3
         assert outcomes[0]["failed"] is True
+
+
+class TestSweepRanking:
+    """Which way a sweep ranks is decided before its first run, and never assumed: a
+    search file without `objective` used to rank as "minimize", so a sweep ranked by
+    val_auc named its worst run the best."""
+
+    def _cmd(self, search_metric=None, objective=None):
+        from ducta.mlrun.hyperparams import HyperparamConfig
+
+        cmd = ExecutionCommands()
+        cmd.config = CLIConfig(env="dev", pipeline="p", node=None, search_metric=search_metric)
+        config = None
+        if objective is not ...:
+            data = {"algorithm": "grid", "search_space": {"d": [1, 2]}}
+            if objective is not None:
+                data["objective"] = objective
+            config = HyperparamConfig.from_dict(data)
+        cmd._resolve_hyperparams_config = lambda exec_obj: config
+        return cmd
+
+    def test_a_metric_without_a_direction_stops_the_sweep_before_it_runs(self):
+        message = self._cmd(search_metric="val_auc")._sweep_ranking(None)
+        assert isinstance(message, str)
+        assert "nothing says whether a higher val_auc is better" in message
+
+    def test_no_search_file_and_a_metric_stops_it_too(self):
+        assert isinstance(
+            self._cmd(search_metric="val_auc", objective=...)._sweep_ranking(None), str
+        )
+
+    def test_the_objective_gives_metric_and_direction(self):
+        cmd = self._cmd(objective={"metric": "val_auc", "type": "maximize"})
+        assert cmd._sweep_ranking(None) == ("val_auc", "maximize")
+
+    def test_search_metric_overrides_the_metric_and_keeps_the_direction(self):
+        cmd = self._cmd(search_metric="val_f1", objective={"metric": "val_auc", "type": "maximize"})
+        assert cmd._sweep_ranking(None) == ("val_f1", "maximize")
+
+    def test_no_metric_means_no_ranking_and_no_error(self):
+        assert self._cmd()._sweep_ranking(None) == (None, None)
+
+    def test_the_best_run_follows_the_direction(self):
+        cmd = self._cmd()
+        scored = [(1, {"d": 1}, {"val_auc": 0.893}), (2, {"d": 2}, {"val_auc": 0.889})]
+        with patch("ducta.console.commands.execution_cmds.logger") as log:
+            cmd._report_best_trial(scored, "val_auc", "maximize")
+        assert "Best sweep run {}" in log.success.call_args[0][0]
+        assert log.success.call_args[0][1] == 1

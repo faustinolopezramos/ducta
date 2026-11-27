@@ -20,6 +20,11 @@ checkpoint; your Python is a transform function.
 A stream node
 -------------
 
+``input`` and ``output`` below are inline. Either can instead be a catalog
+dataset's name (``output: silver.shop.events``), which connects the stream to
+the nodes that read or write that dataset — see :ref:`connecting-nodes`. The
+pipeline's ``type`` can be left out: it is deduced from its nodes.
+
 .. tab-set::
    :sync-group: ducta-format
 
@@ -364,17 +369,42 @@ the node cannot keep up with its input.
 Joins
 -----
 
-A node declares one ``input``. A join is written in its transform, which receives
-the input as a DataFrame and can read anything else through
-``df.sparkSession``:
+A node declares one ``input``. A join is written in its transform. For a
+**stream-static** join, name the static side in the node's ``lookups`` — catalog
+datasets, like any other input:
+
+.. code-block:: yaml
+
+   # pipelines/live.orders.yaml
+   requires_dates: false
+   nodes:
+     enrich_orders:
+       kind: stream
+       stream:
+         input: bronze.shop.orders
+         output: silver.shop.orders_enriched
+         lookups:
+           customers: silver.crm.customers
+         transform: {key: enrich_orders, module: pipelines.transforms}
+
+Each lookup reaches the transform as ``params["customers"]`` — the dataset's name,
+format and (expanded) path from the catalog — and ``ducta.stream.read_lookup``
+reads it. Call it inside the transform: the table is read again on every
+micro-batch (Delta: its latest version), so a refreshed dimension is picked up
+without a restart. Because the dataset is named, ``ducta check`` connects the
+stream with the node that writes it (in a ``hybrid`` pipeline that batch node
+runs first, with no ``after``), and ``ducta stream plan`` lists it
+(``looks up silver.crm.customers (delta …)``). A lookup is not a stream: a
+``kafka`` dataset is refused. Below, the transform of that node, and a
+stream-stream join, which reads its other side itself:
 
 .. code-block:: python
 
    from pyspark.sql import functions as F
+   from ducta.stream import read_lookup
 
    def enrich_orders(df, params):
-       # Stream-static: the dimension is read again on every batch (Delta: its latest version).
-       customers = df.sparkSession.read.format("delta").load(params["customers_path"])
+       customers = read_lookup(df.sparkSession, params["customers"])
        return df.join(customers, "customer_id", "left")
 
    def match_payments(df, params):

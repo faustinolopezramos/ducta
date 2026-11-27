@@ -142,14 +142,37 @@ def where_code_goes(root: Path) -> str:
 
 
 def modules_run_by(root: Path, pipeline_text: str) -> Set[str]:
-    """Project-relative ``.py`` paths a pipeline file's ``run:`` references name."""
+    """Project-relative ``.py`` paths a pipeline file's nodes run.
+
+    The modules of its ``run:`` references, and of its streams' transforms
+    (``stream.transform.module``), which hold a stream node's code.
+    """
     from ducta.project_store.code_index import module_file
 
+    modules = set(RUN_REFERENCE.findall(pipeline_text)) | _transform_modules(pipeline_text)
     return {
         module_file(root, module).relative_to(root).as_posix()
-        for module in RUN_REFERENCE.findall(pipeline_text)
+        for module in modules
         if all(module.split("."))  # not "src..m" nor ".m"
     }
+
+
+def _transform_modules(pipeline_text: str) -> Set[str]:
+    import yaml  # type: ignore[import-untyped]
+
+    try:
+        doc = yaml.safe_load(pipeline_text)
+    except yaml.YAMLError:
+        return set()
+    nodes = doc.get("nodes") if isinstance(doc, dict) else None
+    out: Set[str] = set()
+    for spec in nodes.values() if isinstance(nodes, dict) else ():
+        stream = spec.get("stream") if isinstance(spec, dict) else None
+        transform = stream.get("transform") if isinstance(stream, dict) else None
+        module = transform.get("module") if isinstance(transform, dict) else None
+        if isinstance(module, str) and module.replace(".", "").replace("_", "").isalnum():
+            out.add(module)
+    return out
 
 
 def _new_modules(root: Path, answer: ParsedAnswer) -> Set[str]:

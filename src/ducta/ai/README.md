@@ -1,8 +1,8 @@
 # Ducta AI
 
-> **The AI pipeline builder of Ducta.** A model of your choice — **local** (Ollama, LM Studio, vLLM, llama.cpp) or **remote** behind an API key (Anthropic, OpenAI, any OpenAI-compatible endpoint) — drafts a new format-2 pipeline from a description in plain language, or a fix for an existing one. Every draft is checked by the same validation the UI runs on unsaved edits; its problems go back to the model until it passes. **Nothing is written until a person accepts the draft, and nothing is ever run or committed.**
+> **The AI pipeline builder of Ducta.** A model of your choice — **local** (Ollama, LM Studio, vLLM, llama.cpp) or **remote** behind an API key (Anthropic, OpenAI, any OpenAI-compatible endpoint) — drafts an intent from a description in plain language (`ducta ai new`; the intent is then compiled and proved, see `intent/`), or a fix for an existing pipeline. Every draft is checked by the same validation the UI runs on unsaved edits; its problems go back to the model until it passes. **Nothing is written until a person accepts the draft, and nothing is ever run or committed.**
 
-> **The code review is a net, not a sandbox.** `review_rules.code_findings` flags I/O, `collect()`, credentials, commands (`subprocess`, `os.system`), network calls, file deletion and `eval`/`exec` in code a model wrote, so the person reading the diff knows where to look (import aliases are followed: `import os as o`, `from os import system`). It runs on the code every draft adds — `new`, `fix`, `extend` and Architect's modules (`review_rules.new_code_problems`, in each feature's assembler; a line the file already had is not the draft's). It does not confine the code: what is applied runs with the pipeline's access.
+> **The code review is a net, not a sandbox.** `review_rules.code_findings` flags I/O, `collect()`, credentials, commands (`subprocess`, `os.system`), network calls, file deletion and `eval`/`exec` in code a model wrote, so the person reading the diff knows where to look (import aliases are followed: `import os as o`, `from os import system`). It runs on the code every draft adds — `fix`, `extend`, an intent's module and Architect's modules (`review_rules.new_code_problems`, in each feature's assembler; a line the file already had is not the draft's). It does not confine the code: what is applied runs with the pipeline's access.
 
 ## At a glance
 
@@ -12,7 +12,7 @@
 | **Layer** | Authoring assistance (sits beside `setting`; never on the execution path) |
 | **Depends on** | `setting` (project loader), `core` (`DuctaError`), `check` (profiling, validation), `redaction` (what a credential looks like); `runs` (run records, diagnosis); lazily `project_store` (`validate_draft`, `V2ProjectStore`, `code_index`) and `console` (`TemplateCommand`, for evals) |
 | **Used by** | `console` (`ducta ai …`), the web server `ducta_server` (`/api/ai/*`, `/api/projects/{id}/ai/*`; a separate package) |
-| **Key entry points** | `load_config`, `make_provider`, `generate`, `fix`, `apply_draft`, `build_context` |
+| **Key entry points** | `load_config`, `make_provider`, `draft_intent`, `fix`, `apply_draft`, `build_context` |
 | **Install** | `pip install "ducta[ai]"` — brings `httpx`, `anthropic`, `keyring`, `ruamel.yaml`; the validator needs nothing from `ducta-server` |
 
 ## Where it fits
@@ -51,7 +51,7 @@ Ducta AI is a small generate → validate → repair loop:
 *   **Project context** (`context.py`): catalog, pipelines, source names, function signatures and one example of house style — read from files and syntax trees, nothing imported, no data rows.
 *   **The loop** (`loop.py`, used by `builder.py` and every feature): parse fenced file blocks from the answer → constrain them to a `Scope` → `validate_draft` on a scratch copy → judge against the project's baseline errors → feed the blocking problems back → repeat up to `max_attempts`.
 *   **Drafts** (`drafts.py`): saved as JSON under `<project>/.ducta/ai/drafts/` (`store.py`, like every record Ducta AI keeps), applied by `apply.apply_draft` only if every touched file still has the hash it had when the draft was made, and revised by `revise.revise`. What each kind of draft may do when applied or revised is one entry in `kinds.py`.
-*   **Proposals** (`proposals.py`): a node's checks (`propose_quality`) and missing descriptions (`propose_docs`). The model answers with the proposal only; an *assembler* passed to the loop applies it with `yaml_edit.edit_yaml` (comments and layout kept) and can add nothing else. Proposed checks run on the measured output (`run_on_sample`) and those that fail go back to the model.
+*   **Proposals** (`proposals.py`): a node's checks (`propose_quality`) and missing descriptions (`propose_docs`). The model answers with the proposal only; an *assembler* passed to the loop applies it with `yaml_edit.edit_yaml` (comments and layout kept) and can add nothing else. Proposed checks run on the measured output (`run_on_sample`) and those that fail go back to the model. The block is read from and written to where the node's checks live (`quality_home`): inline, or the `quality/pipelines/` file holding them; a node with none yet goes to its pipeline's quality file when there is one.
 *   **Extensions** (`extend.py`): new nodes for an existing pipeline. The model answers with only what it adds (new nodes, new imports and functions); `complete_answer` puts that into the files as they are — the pipeline's nodes and keys merged over the file, the module's new imports after its imports and new statements at the end — and takes a whole-file answer as it is. Then `existing_changes` (no model) rejects any change to an existing node, key (`depends_on` may only grow), function or import — and any added statement that binds or mutates a name the module already has (`_touched`: a second `def`, an assignment, `import … as`, `CONFIG[k] = …`), since the later one would win on import — and `new_code_problems` holds the added code to the review's rules. The pipeline file in the draft is rebuilt by Ducta (`yaml_edit`): the original text plus the new nodes, so the diff shows only additions. `apply_draft` asks `existing_changes` again, even forced.
 *   **Pipeline review** (`pipeline_review.py`): every node's `ducta_checks` (each finding names its node) plus the pipeline's own (owner, descriptions, nothing checking its data); the model's findings must name a node of the pipeline and a line of its function or a setting (`check_finding`, per node); up to three ideas for new nodes, unchecked, each a request for `extend`.
 *   **Explanations** (`explain.py`): a failed run's diagnosis (`ducta/runs/diagnosis.py`), its error and the code around the line — or the failing node's function — turned into *what happened / why / what to do*. Changes nothing; kept in `.ducta/ai/explanations/<run>.json`.
@@ -101,25 +101,30 @@ A local provider needs no key. A remote one without a key fails before any reque
 
 ### What a draft may touch — `Scope`
 
-A `Scope` says which kind of draft it makes (`draft_kind`) and what it may touch (`access`): `add` (new files only: `new`, Architect), `rewrite` (also the files in `editable`, whole: `fix`, `extend`) or `listed` (only the files in `editable`: `quality`, `docs`, `intent`).
+A `Scope` says which kind of draft it makes (`draft_kind`) and what it may touch (`access`): `add` (new files only: Architect; `new` drafts from before 0.4), `rewrite` (also the files in `editable`, whole: `fix`, `extend`) or `listed` (only the files in `editable`: `quality`, `docs`, `intent`).
 
-| | `generate` (`access="add"`) | `fix` (`access="rewrite"`) |
+| | Architect (`access="add"`) | `fix` (`access="rewrite"`) |
 |---|---|---|
 | Pipeline file | exactly **one new** `pipelines/<name>.yaml` | rewrite **that** pipeline's file only |
-| Python | **new** modules only | also rewrite the existing modules its nodes `run:` |
-| Catalog | **new** entries, appended (`catalog.yaml`) or a new `catalog/<pipeline>.yaml` | same |
+| Python | **new** modules only | also rewrite the existing modules its nodes `run:` and its streams' `transform.module` |
+| Catalog | **new** entries, appended (`catalog.yaml`) or a new `catalog/<pipeline>.yaml` | same, and rewrite the entries of the datasets the pipeline writes (`Scope.datasets`), in place, layout kept |
+| Quality files | rejected | rewrite the pipeline's `quality/pipelines/<pipeline>.*` and `quality/pipelines/<pipeline>/*` (YAML) |
 | Anything else (`ducta.yaml`, `sources.yaml`, data, `.env`…) | rejected | rejected |
 
-Paths must stay inside the project (no `..`, no absolute path, no symlinked folder leading out); code never goes in `data/`, `lib/`, `venv/` or a hidden folder, and a draft never adds a file Python runs on its own (`conftest.py`, `sitecustomize.py`, `setup.py`…). Existing entries in the catalog are never redeclared; a file returned unchanged is dropped from the draft. A problem with a path goes back to the model like any validation error.
+Paths must stay inside the project (no `..`, no absolute path, no symlinked folder leading out); code never goes in `data/`, `lib/`, `venv/` or a hidden folder, and a draft never adds a file Python runs on its own (`conftest.py`, `sitecustomize.py`, `setup.py`…). Existing entries in the catalog are never redeclared (a fix's own outputs excepted); a file returned unchanged is dropped from the draft. A problem with a path goes back to the model like any validation error.
 
 ### When a draft is "ok"
+
+`validate_draft` (`project_store/draft_validation.py`) runs what `ducta check` runs: the config loader in every environment, the functions read from their syntax tree (`code_problems`), and the preflight in its **static** mode (`preflight_problems`: `validate_pipeline(..., static=True)` imports no project module and asks no model registry). So a draft that is `ok` also passes `ducta check`.
 
 The project is validated once before the loop (the **baseline**). An attempt's **blocking** problems are:
 *   errors the draft **adds** (not in the baseline), and
 *   for a fix, every error still on **the pipeline being fixed**,
 *   plus anything the `Scope` rejected.
 
-A draft is `ok` when it has files and nothing blocks. Problems the project already had elsewhere are kept in `problems` for information but do not block. A fix for a *runtime* error is checked statically only — run it in `dev` to confirm.
+A draft is `ok` when it has files and nothing blocks. Problems the project already had elsewhere are kept in `problems` for information but do not block. A warning the draft adds whose code is in `loop.ADVISED` (`wiring.*`, `parameter_not_given`: usually a mistake) is sent back once (`advice_message`) while attempts remain; the next answer is accepted whatever it does with it, and if it is worse the warned draft is kept.
+
+A `fix` or `extend` of a streaming, hybrid or ML pipeline gets that type's notes in its request (`format_notes.notes_for`; the system prompt, and its `prompt_version`, stay the same). Their YAML blocks are validated by the tests in a real project. A fix for a *runtime* error is checked statically only — run it in `dev` to confirm.
 
 ---
 
@@ -214,18 +219,19 @@ ctx = build_context("path/to/project")
 print(ctx.render()[:2000])                 # catalog, pipelines, sources, signatures, examples
 ```
 
-### Step 3: Draft a new pipeline
+### Step 3: Draft an intent
 
 ```python
-from ducta.ai.builder import generate, save_draft
+from ducta.ai.builder import save_draft
+from ducta.ai.intent.draft import draft_intent
 
-draft = generate(
+draft = draft_intent(
     "path/to/project",
-    "gold pipeline that averages G1, G2 and G3 per school",
+    "gold dataset with the average of G1, G2 and G3 per school",
     provider,
     on_attempt=lambda a: print(f"attempt {a.number}: {a.errors} blocking"),
 )
-print(draft.ok, list(draft.files))
+print(draft.ok, list(draft.files))         # intents/<name>.intent.yaml: no code yet
 print(draft.diff("path/to/project"))       # unified diff against the project as it is
 save_draft("path/to/project", draft)       # .ducta/ai/drafts/<id>.json
 ```
@@ -319,7 +325,7 @@ The server exposes the same builder (`ducta_server/routes/ai.py`, in the `ducta-
 *   **A run's error is masked, not filtered.** Before a failed run's error (and the diagnosis that quotes it) goes to the model, a URL's password, `password=` / `token=` / `api_key=`-style values and bearer tokens become `***` (`redaction.redact`). Other text in the error goes as it is; with a remote provider, read it first if your errors might contain data values.
 *   **The context has a size limit** (`MAX_CHARS`, ~10k tokens), smaller for Ollama: a request is sized to `context_tokens`, leaving room for the answer and one retry (`loop.message_budget`), and refused before any call when it cannot fit. The function list shrinks first ("… and N more not listed"), so a large project keeps its catalog and its examples. A retry sends the request, the last answer and Ducta's feedback on it — not every earlier attempt.
 *   **Nothing is imported or executed** to build the context or to validate a draft: code is read through its syntax tree, and validation runs the format-2 loader on a scratch copy.
-*   **Nothing is written** before `apply_draft`, and `apply_draft` refuses if any file changed since it was read to make the draft — including a file edited while the model was answering. Unless forced, it validates the draft again against the project as it is now. It holds the draft's paths to the rules of its kind again (a draft is a JSON file anyone could edit): a `new` or `fix` draft to the table above, a `quality` draft to its pipeline's file, a `docs` draft to the project's catalog and pipeline YAML files; every file must say what it was made from (`base`), even `force` does not skip this. It writes every file to a temporary copy before replacing any, so a failure leaves the project as it was.
+*   **Nothing is written** before `apply_draft`, and `apply_draft` refuses if any file changed since it was read to make the draft — including a file edited while the model was answering. Unless forced, it validates the draft again against the project as it is now. It holds the draft's paths to the rules of its kind again (a draft is a JSON file anyone could edit): a `fix` draft (or a `new` one from before 0.4) to the table above, a `quality` draft to its pipeline's file, a `docs` draft to the project's catalog and pipeline YAML files; every file must say what it was made from (`base`), even `force` does not skip this. It writes every file to a temporary copy before replacing any, so a failure leaves the project as it was.
 *   **What a draft adds is bounded.** A new catalog entry cannot point (`path`, `table`) at data an existing dataset names, and one its pipeline writes keeps its path inside the project. A new module cannot shadow the standard library, nor a new top-level one an installed package.
 *   **Nothing is committed or run.** Committing and running stay the user's steps.
 *   **Statically valid is not correct.** A model can produce a draft that validates and still does the wrong thing (edit the wrong node, compute the wrong column). The diff review is the safeguard; keep it.
@@ -367,7 +373,7 @@ Each file has one job. Grouped by layer, from the model up:
 | `store.py` | Where Ducta AI keeps records: `write_json`/`read_json`/`atomic_write_text` (never half a file), `RecordStore`, `now`, `new_id`, `parse_time`, `safe_name` |
 | `yaml_edit.py` | `edit_yaml`: change a YAML file's parsed document and keep its text |
 | **Features** | |
-| `builder.py` | `new` and `fix` drafts: prompts, `assemble`, `default_assembler`, `catalog_with`, `generate`, `fix`, `fix_scope`, `find_pipeline_file`; re-exports the documented drafting API (`apply_draft`, `revise`, `Draft`…) |
+| `builder.py` | `fix` drafts and what every file-writing draft shares: `BASE_PROMPT`, `assemble`, `default_assembler`, `catalog_with`, `fix`, `fix_scope`, `find_pipeline_file`; re-exports the documented drafting API (`apply_draft`, `revise`, `Draft`…) |
 | `extend.py` | `extend` (new nodes for an existing pipeline), `complete_answer` (additions-only answers into the files), `existing_changes` (no existing node, key, function or import may change — asked again at apply), `extension_summary` |
 | `proposals.py` | `propose_quality` (facts, `run_on_sample`, assembler) and `propose_docs`; `quality_scope`, `docs_scope`; `proposal_setup` for revisions |
 | `review_rules.py` | What a review finds without a model: `ReviewFacts`, `Finding`, `code_findings`, `ducta_checks`, and `new_code_problems` (the review's rules on the code a draft adds) |

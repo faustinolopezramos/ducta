@@ -29,7 +29,6 @@ through :func:`write_json` / :func:`atomic_write_text` and stamps with
 from __future__ import annotations
 
 import json
-import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -37,6 +36,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ducta import state
+from ducta.fsio import atomic_write_text as _atomic_write_text
 
 _ID = re.compile(r"^[0-9A-Za-z-]{1,64}\Z")
 
@@ -76,14 +76,7 @@ def atomic_write_text(path: Path, text: str) -> Path:
 
     A crash or a full disk leaves the old file as it was, never a truncated one.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return path
+    return _atomic_write_text(path, text)
 
 
 def write_json(path: Path, data: Any) -> Path:

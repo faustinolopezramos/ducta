@@ -65,8 +65,8 @@ async def generate_from_template(
 
     try:
         template_type = TemplateType(body.template)
-    except ValueError:
-        raise HTTPException(status_code=422, detail=f"Unknown template '{body.template}'")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Unknown template '{body.template}'") from exc
 
     target = manager.root / "projects" / body.project_name
     if target.exists() and any(target.iterdir()):
@@ -83,7 +83,7 @@ async def generate_from_template(
             developer_sandboxes=body.sandbox_developers or None,
         )
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Template generation failed: {exc}")
+        raise HTTPException(status_code=500, detail=f"Template generation failed: {exc}") from exc
 
     return GenerateFromTemplateResponse(
         project_id=body.project_name, template=body.template, path=str(target)

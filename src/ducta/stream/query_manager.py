@@ -95,7 +95,7 @@ def is_query_active(query: Any) -> bool:
     if callable(is_active):
         try:
             return bool(is_active())
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.debug(f"Error checking query active state: {e}")
             return False
     return bool(is_active) if is_active is not None else False
@@ -114,7 +114,7 @@ def get_query_exception(query: Any) -> Optional[Exception]:
         if exc_attr is None:
             return None
         return cast(Optional[Exception], exc_attr() if callable(exc_attr) else exc_attr)
-    except Exception:
+    except Exception:  # noqa: BLE001 — falls back: one query's failure must not stop the stream manager
         return None
 
 
@@ -729,7 +729,7 @@ class StreamingQueryManager:
 
         try:
             module = importlib.import_module(module_path)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.warning(
                 "function.module '{}' could not be imported: {}",
                 module_path,
@@ -742,7 +742,7 @@ class StreamingQueryManager:
             try:
                 fn(self.transformation_registry)
                 logger.debug("Auto-registered transforms from module '{}'", module_path)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
                 logger.warning(
                     "register_transforms() in '{}' raised: {}",
                     module_path,
@@ -1058,7 +1058,7 @@ class StreamingQueryManager:
         if callable(stop_call):
             try:
                 stop_call()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
                 logger.debug(
                     "Query '{}' stop() raised an exception (may already be stopped): {}",
                     self._get_query_name(query),
@@ -1089,14 +1089,14 @@ class StreamingQueryManager:
                 try:
                     await_fn(remaining)
                     return not self._is_query_active(query)
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: one query's failure must not stop the stream manager
                     pass  # fall through to polling
 
             # Fallback polling (for test mocks that don't implement awaitTermination)
             while self._is_query_active(query) and (time.time() - start_time) < timeout_seconds:
                 time.sleep(0.5)
             return not self._is_query_active(query)
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: one query's failure must not stop the stream manager
             return False
 
     def _remove_query_from_active(self, query: StreamingQuery) -> None:
@@ -1115,7 +1115,7 @@ class StreamingQueryManager:
                     if target_id is not None and self._get_query_id(stored) == target_id:
                         query_key = key
                         break
-                except Exception:
+                except Exception:  # noqa: BLE001 — skipped: one query's failure must not stop the stream manager
                     continue
 
             if query_key:

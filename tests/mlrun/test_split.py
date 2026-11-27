@@ -64,7 +64,7 @@ class TestTemporal:
             config["val_size"] = val_size
         parts = split_dataframe(d, config)
         instants = [set(part["ts"]) for part in parts]
-        for earlier, later in zip(parts, parts[1:]):
+        for earlier, later in zip(parts, parts[1:], strict=False):
             assert earlier["ts"].max() < later["ts"].min()
         assert sum(len(p) for p in parts) == 12
         assert all(a.isdisjoint(b) for i, a in enumerate(instants) for b in instants[i + 1 :])

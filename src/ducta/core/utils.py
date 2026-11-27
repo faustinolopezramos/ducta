@@ -111,7 +111,7 @@ def compile_function(func: Callable) -> Callable:
     except ImportError:
         logger.warning(f"Numba not installed. Skipping JIT compilation for '{func.__name__}'.")
         compiled = func
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: bookkeeping is best-effort
         logger.error(
             f"Failed to JIT compile '{func.__name__}': {e}. Falling back to standard execution."
         )

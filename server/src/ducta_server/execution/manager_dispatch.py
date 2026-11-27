@@ -127,6 +127,12 @@ class _DispatchMixin(_Base):
             model_version=model_version,
             sweep_id=sweep_id,
             sweep_index=sweep_index,
+            start_date=start_date,
+            end_date=end_date,
+            hyperparams=hyperparams,
+            sanity_only=sanity_only,
+            reuse_upstream=reuse_upstream,
+            rerun_all=rerun_all,
             started_at=now,
             workspace=str(source_path),
         )
@@ -321,7 +327,7 @@ class _DispatchMixin(_Base):
             logger.info("Execution {id} cancelled", id=execution_id)
             raise
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — falls back: a run's failure is recorded, the server keeps running
             exit_code = 1
             error_message = str(exc)
             with self._execution_lock:
@@ -467,7 +473,13 @@ class _DispatchMixin(_Base):
         source_path: Path,
         user_id: Optional[str] = None,
     ) -> ExecutionResponse:
-        """Clone a terminal execution and re-enqueue it."""
+        """Clone a terminal execution and re-enqueue it with the same parameters.
+
+        Everything that shaped what the run read and wrote is repeated: a retried sample
+        run stays a sample run (it used to become a full run writing the real datasets),
+        and nodes, dates, model version and hyperparameters stay the same. A retry is an
+        ordinary run: not a debug session, not part of a sweep, not a reproduction.
+        """
         original = self._get_owned(execution_id, user_id)
         if original.status not in _TERMINAL_STATUSES:
             raise ValueError(
@@ -479,9 +491,18 @@ class _DispatchMixin(_Base):
             pipeline_name=original.pipeline_name,
             env=original.env,
             node_name=original.node_name,
+            node_names=original.node_names,
             dry_run=original.dry_run,
+            start_date=original.start_date,
+            end_date=original.end_date,
             project_id=original.project_id,
             user_id=user_id,
+            model_version=original.model_version,
+            hyperparams=original.hyperparams,
+            sanity_only=original.sanity_only,
+            reuse_upstream=original.reuse_upstream,
+            rerun_all=original.rerun_all,
+            sample_rows=original.sample_rows,
         )
 
     def register_active_engine(self, execution_id: str, engine: Any) -> None:
@@ -538,7 +559,7 @@ class _DispatchMixin(_Base):
                         if callable(cancel_run):
                             cancel_run()
                         engine.shutdown()
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 — logged: a run's failure is recorded, the server keeps running
                         logger.warning(
                             "Error shutting down engine in background for {id}: {exc}",
                             id=execution_id,

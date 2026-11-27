@@ -425,7 +425,7 @@ class UnifiedPipelineState:
                 f"Stopped streaming node '{streaming_node}' due to "
                 f"failed dependency '{failed_batch_node}'"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: state bookkeeping is best-effort
             logger.error(f"Failed to stop streaming node '{streaming_node}': {e}")
 
     def _attempt_stop_by_id(
@@ -452,7 +452,7 @@ class UnifiedPipelineState:
                 )
             else:
                 logger.error(f"Stopper failed to stop streaming node '{streaming_node}'")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: state bookkeeping is best-effort
             logger.error(f"Error invoking stopper for '{streaming_node}': {e}")
 
     def stop_dependent_streaming_nodes(self, failed_batch_node: str) -> List[str]:
@@ -546,7 +546,7 @@ class UnifiedPipelineState:
         try:
             self._stop_streaming_query(query, None)
             logger.info(f"Stopped streaming query handle for node '{node_name}'")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: state bookkeeping is best-effort
             logger.warning(f"Error stopping streaming query handle for '{node_name}': {e}")
 
     def _stop_query_by_id(self, node_name: str, query_id: str) -> None:
@@ -556,7 +556,7 @@ class UnifiedPipelineState:
                 logger.info(f"Requested stop by id for streaming node '{node_name}'")
             else:
                 logger.error(f"No stopper configured to stop streaming node '{node_name}'")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: state bookkeeping is best-effort
             logger.warning(f"Error requesting stop by id for '{node_name}': {e}")
 
     def _stop_query(self, node_name: str, query: Any) -> None:
@@ -572,7 +572,7 @@ class UnifiedPipelineState:
             elif hasattr(resource, "close"):
                 resource.close()
             logger.debug(f"Released {res_type} for node '{node.node_name}'")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: state bookkeeping is best-effort
             logger.error(f"Error releasing resource for '{node.node_name}': {str(e)}")
 
     def cleanup(self, stop_streaming: bool = True) -> None:

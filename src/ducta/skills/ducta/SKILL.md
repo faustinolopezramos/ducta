@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the ducta CLI (pip install ducta; Python 3.11-3.14). Works with any agent that can read files and run shell commands.
 metadata:
   ducta-version: "0.4"
-  skill-version: "1.3.0"
+  skill-version: "1.4.0"
   homepage: https://github.com/faustinolopezramos/ducta
 ---
 
@@ -123,6 +123,11 @@ profile, environments) to copy patterns from.
 
 ### Add a pipeline or a node
 
+For one new dataset with a clear contract, offer an intent first: `ducta intent new
+NAME` (or `ducta ai new "…"` with a model) states what it must be, and
+`ducta compile --verify NAME` proves the function you write against its examples —
+see [intents](references/intents.md). Otherwise:
+
 1. Read the existing pipelines and the catalog to reuse datasets and follow naming
    (`layer.domain.table` datasets, `layer.domain` pipelines).
 2. Write the node in `pipelines/<name>.yaml`: `run: module:function`,
@@ -140,6 +145,8 @@ profile, environments) to copy patterns from.
    read the matching reference.
 3. Validate again. Then validate every environment the project declares
    (`environments:` in `ducta.yaml`) — an override can break one environment only.
+4. For a streaming or hybrid pipeline, also run `ducta stream plan --pipeline NAME
+   --env <env>`: sink/output-mode combinations and transform names are checked there.
 
 ### Run in dev
 
@@ -168,8 +175,10 @@ profile, environments) to copy patterns from.
 
 Put a contract (`quality`) on catalog datasets you do not control, checks plus a
 `gate` on node outputs others depend on. `ducta profile --input FILE` proposes checks
-from real data; `ducta quality validate-config --node NAME --env ENV` checks a node's
-quality block without data. See [quality](references/quality.md).
+from real data; `ducta check` (or `ducta quality validate-config --node NAME --env ENV`)
+checks the blocks without data, and `ducta config show --quality` shows what each node
+checks and from which file. Checks may move to `quality/pipelines/<pipeline>.yaml` when
+they outgrow a pipeline. See [quality](references/quality.md).
 
 ### MLOps, streaming, UI, Databricks, AI builder
 
@@ -202,6 +211,11 @@ a parameter that does not match its `inputs` key…) appear per pipeline instead
   (`governance.pii_unknown_column`, a typo that masks nothing), a dataset built from
   personal data with no `pii` of its own. Not counted in `ok`; ask the user who owns
   what and which columns are personal — never guess an owner.
+- `wiring`: problems with `source: "wiring"` (`wiring.unproduced_input`: a node reads a
+  dataset no node writes and the catalog gives no path; a hybrid pipeline without a
+  stream…) and `source: "quality"` (a check naming a column the dataset's contract does
+  not list). Warnings, not counted in `ok`, but usually a real mistake: fix them unless
+  the user says the data comes from outside Ducta (then give the dataset a `path`).
 - `fix.replace: [old, new]`: replace `old` with `new` at `file`:`line`; still read the
   line first.
 - `severity: warning` never fails a run; mention it, do not block on it.

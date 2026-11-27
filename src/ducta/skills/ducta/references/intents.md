@@ -58,10 +58,24 @@ An intent owns `pipelines/<name>.yaml` and its module: `ducta ai fix`, `ducta ai
 and quality proposals refuse them and point at `ducta compile <name>` — add a rule or an
 example to the intent instead.
 
+## Streaming, ML and hybrid
+
+- `type: streaming`: the first `from` is the stream (json/csv/parquet with a catalog
+  `schema`, or delta), the rest are lookups. The function is `def <name>(df, params)`;
+  lookups are read with `read_lookup(df.sparkSession, params["<name>"])`; Ducta registers
+  it. Each example runs as a real micro-batch (`availableNow`, memory sink): an
+  aggregation needs a watermark and only closed windows come out. No `requires_dates`.
+  `stream: {output_mode, trigger}` is optional. `grain` is checked per micro-batch:
+  a row repeated in a later batch is not caught — dedupe in the transform if it matters.
+- `type: ml`: feature engineering only (`ml_stage: feature_engineering`), proved like
+  batch. Training/evaluation nodes are written by hand (see [mlops](mlops.md)).
+- Hybrid = a batch intent producing a table + a streaming intent that lists it in `from`
+  after its stream; Ducta writes `depends_on`. `type: hybrid` is refused.
+
 ## What the files are
 
-- `pipelines/<name>.yaml`: written by Ducta (one node, the checks the intent
-  implies). Change the intent and compile again rather than editing it.
+- `pipelines/<name>.yaml`: written by Ducta (one node — a transform, a stream or an
+  ML feature node — and the checks the intent implies). Change the intent and compile again rather than editing it.
 - `<code folder>/<name>.py`: the function. The model's, or yours: editable; prove
   it again with `--verify` (the lock then says `edited_by: human`).
 - `intents/<name>.lock.json`: intent hash, model, prompt version, attempts, file

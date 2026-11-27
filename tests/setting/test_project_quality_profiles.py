@@ -71,7 +71,11 @@ class TestMerging:
         assert lenient["checks"]["null_rate"]["threshold"] == 0.1
 
     def test_an_empty_file_is_not_an_error(self, tmp_path):
-        validate_project(_project(tmp_path, profiles=""))
+        # The node's profile is defined in ducta.yaml instead (an undefined one is an error).
+        extra = (
+            "settings:\n  quality:\n    profiles:\n      strict: {checks: {empty_dataset: true}}\n"
+        )
+        validate_project(_project(tmp_path, project_extra=extra, profiles=""))
 
     def test_a_profiles_file_must_be_a_mapping(self, tmp_path):
         with pytest.raises(ProjectConfigError, match="maps profile names"):

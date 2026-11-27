@@ -285,7 +285,7 @@ class DataOutputManager(BaseIO):
             try:
                 dataframe.persist()
                 persisted_here = True
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 — logged: I/O bookkeeping is best-effort
                 logger.debug("Could not persist DataFrame for multi-output save: {}", error)
 
         try:
@@ -311,7 +311,7 @@ class DataOutputManager(BaseIO):
             if persisted_here:
                 try:
                     dataframe.unpersist()
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: I/O bookkeeping is best-effort
                     pass
 
         if model_version:
@@ -527,7 +527,7 @@ class DataOutputManager(BaseIO):
                 )
                 logger.info("Artifact '{}' saved to: {}", artifact["name"], artifact_path)
 
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 — logged: I/O bookkeeping is best-effort
                 logger.error("Error saving artifact {}: {}", artifact.get("name", "unknown"), error)
                 failed.append(f"{artifact.get('name', 'unknown')}: {error}")
 

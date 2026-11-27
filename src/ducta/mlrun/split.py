@@ -140,7 +140,7 @@ def tag_partitions(
 
     out = df.copy()
     out[column] = None
-    for part, name in zip(parts, names):
+    for part, name in zip(parts, names, strict=True):
         _require_pandas(part, "tag_partitions")
         if not part.index.isin(df.index).all():
             raise SplitError(f"Partition '{name}' has rows that are not in the DataFrame")
@@ -310,7 +310,7 @@ def _split_spark(
     counts = {r[_PART]: r["count"] for r in labeled.groupBy(_PART).count().collect()}
     sizes = [counts.get(name, 0) for name in names]
     if sum(sizes) >= 2 and 0 in sizes:
-        empty = ", ".join(n for n, size in zip(names, sizes) if size == 0)
+        empty = ", ".join(n for n, size in zip(names, sizes, strict=True) if size == 0)
         raise SplitError(
             f"split.method='{method}' produced an empty partition ({empty}) — too few "
             "distinct groups/classes (or too skewed a distribution) for the requested "

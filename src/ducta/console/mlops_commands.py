@@ -51,7 +51,7 @@ def _discover_context(env: Optional[str]) -> Optional[Any]:
         config_manager = ConfigManager(base_path=None, require_config=False)
         config_manager.change_to_config_directory()
         return ContextInitializer(config_manager).initialize(env)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.debug(f"Context discovery failed for env='{env}': {e}")
         return None
 
@@ -176,7 +176,7 @@ def experiment_list(
             )
         print("-" * 60)
         return 0
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error(f"Failed to list experiments: {e}")
         return 1
 
@@ -194,13 +194,15 @@ def _resolve_run_id(tracker: ExperimentTracker, run_id: str) -> str:
     try:
         tracker.get_run(run_id)
         return run_id
-    except RunNotFoundError:
+    except RunNotFoundError as exc:
         known = [str(r) for r in tracker._load_runs_index()["run_id"]]
         matches = [r for r in known if r.startswith(run_id)]
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
-            raise ValueError(f"'{run_id}' matches {len(matches)} runs; give more characters")
+            raise ValueError(
+                f"'{run_id}' matches {len(matches)} runs; give more characters"
+            ) from exc
         raise
 
 
@@ -495,7 +497,7 @@ def model_promote(
     except PromotionGateError as e:
         logger.error(f"Promotion refused by gate: {e}")
         return ExitCode.EXECUTION_ERROR.value
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error(f"Failed to promote model: {e}")
         return ExitCode.GENERAL_ERROR.value
 
@@ -570,6 +572,6 @@ def model_gc(
                 print(f"  {v['name']} v{v['version']}: {runs}")
         print("-" * 60)
         return 0
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error(f"Failed to run garbage collection: {e}")
         return 1

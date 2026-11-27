@@ -505,5 +505,5 @@ def try_format_error(error: Exception, label: str, scope: Optional[str] = "node"
 
         format_error_for_developer(error, label, RichLoggerManager.get_error_console(), scope)
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 — falls back: the CLI reports it instead of a traceback
         return False

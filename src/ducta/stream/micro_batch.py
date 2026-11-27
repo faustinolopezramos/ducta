@@ -108,7 +108,7 @@ class _BufferedStorage:
         for method, args, kwargs in self._pending:
             try:
                 method(*args, **kwargs)
-            except Exception as e:  # a report must never fail the batch
+            except Exception as e:  # a report must never fail the batch  # noqa: BLE001 — logged: a micro-batch side task must not fail the batch
                 logger.warning("Could not save a stream quality report: {}", e)
         self._pending.clear()
 
@@ -194,7 +194,7 @@ class MicroBatchSink:
         if self.on_batch is not None:
             try:
                 self.on_batch(stats)
-            except Exception as e:  # bookkeeping must never fail the batch
+            except Exception as e:  # bookkeeping must never fail the batch  # noqa: BLE001 — logged: a micro-batch side task must not fail the batch
                 logger.debug("on_batch hook for '{}' failed: {}", self.node_name, e)
 
     def _process(self, df: Any, batch_id: int, stats: Dict[str, Any]) -> None:
@@ -314,7 +314,7 @@ class MicroBatchSink:
             gs = gs if isinstance(gs, dict) else {}
             try:
                 profiles = load_profiles(gs)
-            except Exception:
+            except Exception:  # noqa: BLE001 — falls back: a micro-batch side task must not fail the batch
                 profiles = {}
             self._runner = ValidationPhaseRunner(
                 context=self.context,
@@ -331,7 +331,7 @@ class MicroBatchSink:
             query_id = None
             try:
                 query_id = self._read_query_id(spark, self.checkpoint_location)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: a micro-batch side task must not fail the batch
                 logger.debug("Could not read the query id of '{}': {}", self.node_name, e)
             if not query_id:
                 query_id = "{}::{}".format(

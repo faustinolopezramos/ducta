@@ -59,7 +59,7 @@ class TestSurface:
         # A typo must not surface as an ImportError from somewhere deep in the
         # package.
         with pytest.raises(AttributeError, match="no attribute 'NotAThing'"):
-            ducta_server.NotAThing
+            _ = ducta_server.NotAThing
 
     def test_dir_matches_all(self):
         assert dir(ducta_server) == sorted(ducta_server.__all__)

@@ -25,23 +25,25 @@ orders_raw:
 
 ```yaml
 # pipelines/etl.yaml — checks on a node's output
-clean:
-  run: pipelines.etl:clean
-  inputs: {raw: orders_raw}
-  outputs: [silver.sales.orders]
-  quality:
-    checks:
-      null_rate: {columns: [order_id], threshold: 0}
-      duplicates: {columns: [order_id]}
-      range: {column: amount, min: 0, max: 1000000}
-    gate:
-      max_errors: 0
-      on_fail: stop_all
+nodes:
+  clean:
+    run: pipelines.etl:clean
+    inputs: {raw: orders_raw}
+    outputs: [silver.sales.orders]
+    quality:
+      checks:
+        null_rate: {columns: [order_id], threshold: 0}
+        duplicates: {columns: [order_id]}
+        range: {column: amount, min: 0, max: 1000000}
+      gate:
+        max_errors: 0
+        on_fail: stop_all
 ```
 
 Checks may also be written directly next to `gate` without `checks:`. `name: true`
-enables a check with defaults; `false` disables one (e.g. from a profile). With several
-outputs, `dataset_name` picks the one checked (default: the first).
+enables a check with defaults; `false` disables one (e.g. from a profile). The checks
+run on what the node returns, which every output receives; `dataset_name` only names
+the reports (default: the node's name).
 
 ## Built-in checks
 
@@ -83,6 +85,13 @@ What fails the node:
 - A quality block that cannot run fails the node whatever `fail_fast` says: a
   misspelled `severity`, an unknown profile, a gate whose values are not numbers, an
   output the checks cannot read. Nothing was checked, so it is not a pass.
+  `ducta check` catches the first two before the run (with file:line), and a gate's
+  `required_checks`/`score_weights` naming a check the block lacks.
+- Checks may live in their own files: `quality/pipelines/<pipeline>.yaml` (node →
+  `{quality, input_checks}`) or `quality/pipelines/<pipeline>/<node>.yaml` (one node).
+  Same blocks; an unknown pipeline/node or a block in two places is an error.
+  `ducta config show --quality` lists, per node, what runs on each input (input_checks,
+  contract or ML default) and on the output, with the gate and the file of each.
 
 Stricter only in production:
 

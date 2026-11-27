@@ -102,3 +102,43 @@ def test_a_serving_node_shows_the_model_it_declares(tmp_path):
         "stage": "production",
         "features": ["x"],
     }
+
+
+def test_the_search_shows_its_runs_objective_and_what_every_run_keeps(tmp_path):
+    root = _root(
+        tmp_path,
+        ML.replace("type: ml\n", "type: ml\nhyperparams_config: {path: s.yaml, key: churn}\n"),
+    )
+    (root / "s.yaml").write_text(
+        "churn:\n  algorithm: grid\n  objective: {metric: val_auc, type: maximize}\n"
+        "  search_space: {depth: [2, 4, 8], lr: [0.1, 0.3]}\n"
+    )
+    search = ml_plan(root, None)["churn"]["search"]
+    assert search["from"] == "s.yaml:churn"
+    assert search["runs"] == "6 (every combination)"
+    assert search["objective"] == "val_auc (maximize)"
+    assert search["searched"] == ["depth", "lr"]
+    assert search["kept_from_hyperparams"] == {"trees": 50}
+
+
+def test_a_search_with_no_direction_says_what_will_refuse_to_start(tmp_path):
+    root = _root(
+        tmp_path,
+        ML.replace("type: ml\n", "type: ml\nhyperparams_config: {path: s.yaml, key: churn}\n"),
+    )
+    (root / "s.yaml").write_text(
+        "churn: {algorithm: random, n_trials: 4, search_space: {depth: [2]}}\n"
+    )
+    search = ml_plan(root, None)["churn"]["search"]
+    assert search["runs"] == 4 and "refuse to start" in search["objective"]
+
+
+def test_a_search_file_that_does_not_load_is_shown_not_raised(tmp_path):
+    root = _root(
+        tmp_path,
+        ML.replace("type: ml\n", "type: ml\nhyperparams_config: {path: s.yaml, key: churn}\n"),
+    )
+    (root / "s.yaml").write_text(
+        "churn: {algorithm: random, n_trials: 0, search_space: {depth: [2]}}\n"
+    )
+    assert "n_trials" in ml_plan(root, None)["churn"]["search"]["error"]

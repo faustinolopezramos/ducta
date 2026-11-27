@@ -379,7 +379,7 @@ class DFAdapter:
         try:
             return len(self.df.query(sql_condition))
         except Exception as e:
-            raise QualityEngineError(f"Pandas query failed: {e}", engine_type=self.engine)
+            raise QualityEngineError(f"Pandas query failed: {e}", engine_type=self.engine) from e
 
     def to_pandas(self) -> Any:
         return self.df if self.engine == "pandas" else self.df.toPandas()
@@ -395,10 +395,10 @@ class CheckSeverity(StrEnum):
             return value
         try:
             return cls[value.upper()]
-        except KeyError:
+        except KeyError as exc:
             raise ValueError(
                 f"Invalid severity: {value!r}. Must be one of {[e.value for e in cls]}"
-            )
+            ) from exc
 
     def is_error(self) -> bool:
         return self == CheckSeverity.ERROR
@@ -551,7 +551,7 @@ class BaseQualityCheck(ABC):
         subclasses implement only :meth:`_run_impl`."""
         try:
             return self._run_impl(df, config, adapter, context_datasets)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: quality reporting is best-effort
             logger.exception(f"Error executing '{self.name}' check: {e}")
             return self._create_result(
                 False, f"Check execution failed: {str(e)}", {"error": str(e)}

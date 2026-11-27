@@ -153,6 +153,6 @@ def launch_ui(
         get_settings.cache_clear()  # DATABASE_URL, HOST… are set now: read them afresh
         uvicorn.run("ducta_server.main:app", host=host, port=port, log_level="info")
         return 0
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: the server keeps running
         logger.error("Failed to start UI server: {}", e)
         return 1

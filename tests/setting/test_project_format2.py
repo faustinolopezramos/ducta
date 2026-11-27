@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from ducta.setting.project.loader import (
     ProjectConfigError,
@@ -233,7 +234,7 @@ class TestDetection:
 def test_kind_defaults_to_transform_and_other_kinds_forbid_transform_keys():
     ok = PipelineFile.model_validate({"nodes": {"a": {"run": "m:f"}}})
     assert ok.nodes["a"].kind == "transform"
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         PipelineFile.model_validate(
             {"nodes": {"a": {"kind": "ingest", "run": "m:f", "ingest": {}}}}
         )
@@ -245,6 +246,9 @@ def test_json_schema_covers_every_file_kind():
         "project",
         "catalog",
         "pipeline",
+        "hyperparams",
+        "quality_node",
+        "quality_pipeline",
         "profiles",
         "node_template",
         "pipeline_template",
@@ -517,3 +521,32 @@ class TestYamlErrorsNameTheLine:
         message = str(exc.value)
         assert "<unicode string>" not in message
         assert message.startswith("not valid YAML at line ")
+
+
+class TestMlopsBlock:
+    """`settings.mlops` used to accept any key and ignore what nothing reads."""
+
+    def _load(self, tmp_path, mlops):
+        project = PROJECT.replace("settings:\n", f"settings:\n  mlops: {mlops}\n", 1)
+        return validate_project(_project(tmp_path, project=project))
+
+    def test_the_keys_it_reads_pass(self, tmp_path):
+        self._load(
+            tmp_path, "{enabled: true, storage_path: m, promotion_policy: {metric: val_auc}}"
+        )
+
+    @pytest.mark.parametrize(
+        "mlops, message",
+        [
+            ("{backend_type: local}", "unknown settings.mlops key 'backend_type'"),
+            ("{promotion_polcy: {metric: f1}}", "did you mean 'promotion_policy'?"),
+            (
+                "{required: true}",
+                "settings.mlops.required is not read — write it as settings.mlops_required",
+            ),
+        ],
+    )
+    def test_any_other_key_is_an_error_that_says_where_it_goes(self, tmp_path, mlops, message):
+        with pytest.raises(ProjectConfigError) as e:
+            self._load(tmp_path, mlops)
+        assert any(message in str(p) for p in e.value.problems), e.value.problems

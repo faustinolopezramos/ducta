@@ -97,7 +97,7 @@ def _guarded_to_pandas(dfs: List[Any], node_name: str, max_rows: Optional[int]) 
         if max_rows and max_rows > 0:
             try:
                 overflow = df.limit(max_rows + 1).count() > max_rows
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: bookkeeping is best-effort
                 logger.debug("Vectorized row-count guard skipped for '{}': {}", node_name, e)
                 overflow = False
             if overflow:
@@ -184,7 +184,7 @@ class NodeCommand(Command):
                     f"Node '{self.node_name}': {len(self.input_names)} named inputs "
                     f"({self.input_names}) but {len(inputs)} datasets were loaded."
                 )
-            return (), dict(zip(self.input_names, inputs))
+            return (), dict(zip(self.input_names, inputs, strict=True))
         return tuple(inputs), {}
 
     def execute(self) -> Any:

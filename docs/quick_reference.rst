@@ -26,7 +26,7 @@ Core CLI Commands
    * - ``ducta config schema [--out DIR]``
      - Prints (or writes) the JSON Schemas used for editor autocompletion.
    * - ``ducta config show [--env ENV] [--pipeline NAME] [--format F]``
-     - The project as it resolves for an environment (templates, defaults, overrides).
+     - The project as it resolves for an environment (templates, defaults, overrides). ``--ml``: what each ML node gets and what a search would run; ``--quality``: what each node checks.
    * - ``ducta config explain PATH [--env ENV]``
      - Where one value comes from, with the file and line of each step.
    * - ``ducta config diff ENV_A ENV_B``

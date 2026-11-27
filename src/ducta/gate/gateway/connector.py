@@ -464,7 +464,7 @@ class JDBCConnector:
                 os.replace(partial, jar_path)
                 logger.info(f"✓ Downloaded to: {jar_path}")
                 return jar_path
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — falls back: driver probing falls back
                 last_exception = e
                 partial.unlink(missing_ok=True)
                 if attempt < max_retries:
@@ -550,7 +550,7 @@ class JDBCConnector:
             logger.info(f"✓ Connection successful. Database: {self.source_type}, Host: {self.host}")
             return True
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: driver probing falls back
             logger.error(f"✗ Connection failed: {e}")
             hint = self.tls_hint(e)
             if hint:

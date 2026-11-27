@@ -57,7 +57,7 @@ class _HandoffStore:
             try:
                 if hasattr(previous, "unpersist"):
                     previous.unpersist()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 — logged: handoff bookkeeping must never fail the write
                 logger.warning("Failed to unpersist replaced handoff frame: {}", error)
 
     def get(self, key: str) -> Optional[Any]:
@@ -76,7 +76,7 @@ class _HandoffStore:
         if dropped is not None and hasattr(dropped, "unpersist"):
             try:
                 dropped.unpersist()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 — logged: handoff bookkeeping must never fail the write
                 logger.warning("Failed to unpersist dropped handoff frame: {}", error)
 
     def clear(self) -> None:
@@ -88,7 +88,7 @@ class _HandoffStore:
             try:
                 if hasattr(dataframe, "unpersist"):
                     dataframe.unpersist()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 — logged: handoff bookkeeping must never fail the write
                 logger.warning("Failed to unpersist cached handoff frame: {}", error)
 
 
@@ -144,10 +144,10 @@ def offer(context: Any, path: Any, dataframe: Any, write_mode: Optional[str]) ->
             from pyspark import StorageLevel  # type: ignore
 
             dataframe.persist(StorageLevel.MEMORY_AND_DISK)
-        except Exception:
+        except Exception:  # noqa: BLE001 — logged: handoff bookkeeping must never fail the write
             try:
                 dataframe.persist()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 — logged: handoff bookkeeping must never fail the write
                 logger.warning("Could not persist DataFrame for handoff at '{}': {}", path, error)
                 return
         store.put(normalize_key(path), dataframe)
@@ -157,7 +157,7 @@ def offer(context: Any, path: Any, dataframe: Any, write_mode: Optional[str]) ->
     if _is_pandas_dataframe(dataframe):
         try:
             snapshot = dataframe.copy(deep=True)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: handoff bookkeeping must never fail the write
             logger.warning("Could not snapshot pandas frame for handoff at '{}': {}", path, error)
             return
         store.put(normalize_key(path), snapshot)
@@ -179,7 +179,7 @@ def take(context: Any, path: Any) -> Optional[Any]:
     if _is_pandas_dataframe(dataframe):
         try:
             return dataframe.copy(deep=True)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: handoff bookkeeping must never fail the write
             logger.warning(
                 "Could not copy cached pandas frame for '{}': {}; falling back to a disk "
                 "read so no node can mutate another's input",

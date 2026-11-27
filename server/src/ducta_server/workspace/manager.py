@@ -329,7 +329,7 @@ class WorkspaceManager:
             if path:
                 kwargs["paths"] = path
             return [format_commit(c) for c in repo.iter_commits(**kwargs)]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logged: git metadata is optional
             logger.debug("get_git_log skipped: {exc}", exc=exc)
             return []
 
@@ -360,7 +360,7 @@ class WorkspaceManager:
             if path:
                 return str(repo.git.diff(commit_a, commit_b, "--", path))
             return _diff_without_secrets(repo, commit_a, commit_b, hide)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logged: git metadata is optional
             logger.debug("get_git_diff failed: {exc}", exc=exc)
             return ""
 
@@ -389,8 +389,8 @@ class WorkspaceManager:
             target = repo.commit(commit)
             try:
                 blob = target.tree[path]
-            except KeyError:
-                raise ValueError(f"File '{path}' not found in commit '{commit}'")
+            except KeyError as exc:
+                raise ValueError(f"File '{path}' not found in commit '{commit}'") from exc
             abs_path = self.root / path
             abs_path.parent.mkdir(parents=True, exist_ok=True)
             abs_path.write_bytes(blob.data_stream.read())
@@ -437,7 +437,7 @@ class WorkspaceManager:
                     )
                     line_number += 1
             return result
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logged: git metadata is optional
             logger.debug("get_file_blame failed: {exc}", exc=exc)
             return []
 
@@ -449,7 +449,7 @@ class WorkspaceManager:
                 repo = get_repo(self.root)
                 if repo.remotes:
                     git_remote = repo.remotes[0].url
-            except Exception:
+            except Exception:  # noqa: BLE001 — ignored: git metadata is optional
                 pass
 
         if git_remote is not None:
@@ -459,7 +459,7 @@ class WorkspaceManager:
         try:
             settings = self._project_document().get("settings") or {}
             active_env = settings.get("environment") or settings.get("env")
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: git metadata is optional
             pass
 
         return {
@@ -481,14 +481,14 @@ class WorkspaceManager:
             email: Optional[str] = None
             try:
                 name = str(reader.get_value("user", "name", "")) or None
-            except Exception:
+            except Exception:  # noqa: BLE001 — ignored: git metadata is optional
                 pass
             try:
                 email = str(reader.get_value("user", "email", "")) or None
-            except Exception:
+            except Exception:  # noqa: BLE001 — ignored: git metadata is optional
                 pass
             return {"name": name or None, "email": email or None}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logged: git metadata is optional
             logger.debug("get_git_identity failed: {exc}", exc=exc)
             return {"name": None, "email": None}
 

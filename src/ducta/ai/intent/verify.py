@@ -346,6 +346,15 @@ def _static(
         errors += [f"preflight: {e}" for e in report.errors]
     except Exception as e:  # noqa: BLE001
         errors.append(f"preflight could not run: {e}")
+    if intent.is_stream:
+        # What `ducta stream plan` refuses (a sink that cannot take the output mode,
+        # a transform the module does not register) would stop the query at start.
+        try:
+            from ducta.stream.plan import plan_pipeline
+
+            errors += [f"stream plan: {e}" for e in plan_pipeline(ctx, intent.pipeline).errors]
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"stream plan could not run: {e}")
     return errors, ctx, node
 
 
@@ -359,6 +368,14 @@ def _load_function(root: Path, ctx: Any, node: Dict[str, Any]) -> Any:
         strict_mode=CoreSettings.from_context(ctx).strict_module_import,
     )
     return importer.get_function_from_module(node["module"], node["function"])
+
+
+def _load_transform(root: Path, ctx: Any, intent: Intent) -> Any:
+    """A streaming intent's transform, from the module its pipeline names."""
+    from ducta.ai.intent.render import module_path
+
+    module = module_path(code_folder(root), intent)
+    return _load_function(root, ctx, {"module": module, "function": intent.node})
 
 
 def _call(fn: Any, intent: Intent, node: Dict[str, Any], frames: List[Any], ex: Any) -> Any:
@@ -493,10 +510,16 @@ def verify_project(
         result.static_errors = errors or ["the pipeline could not be loaded"]
         return result.decide()
     try:
-        fn = _load_function(root, ctx, node)
+        fn = (
+            _load_transform(root, ctx, intent)
+            if intent.is_stream
+            else _load_function(root, ctx, node)
+        )
     except Exception as e:  # noqa: BLE001
         result.static_errors = [f"{intent.node}() cannot be imported: {e}"]
         return result.decide()
+    if intent.is_stream:
+        return _verify_stream(result, ctx, fn, intent, sample_rows)
 
     spark = ctx.spark
     t0 = time.monotonic()
@@ -504,7 +527,7 @@ def verify_project(
     real, reason = _observe_inputs(ctx, intent, node, sample_rows, window)
     observed: Dict[str, Dict[str, str]] = {}
     if real is not None:
-        for ds, frame in zip(intent.inputs.values(), real):
+        for ds, frame in zip(intent.inputs.values(), real, strict=False):
             observed[ds] = {f.name: f.dataType.simpleString() for f in frame.schema.fields}
     result.observed_schemas = observed
 
@@ -590,6 +613,8 @@ def _run_sample(
     real: Optional[List[Any]],
     reason: str,
     window: Optional[Window] = None,
+    *,
+    compute: Optional[Any] = None,
 ) -> None:
     from ducta.ai.intent.render import RUNTIME_ONLY, all_checks
     from ducta.check.core import DFAdapter
@@ -605,9 +630,12 @@ def _run_sample(
         return
     try:
         result.sample_rows_in = {
-            ds: int(frame.count()) for ds, frame in zip(intent.inputs.values(), real)
+            ds: int(frame.count()) for ds, frame in zip(intent.inputs.values(), real, strict=False)
         }
-        out = _call(fn, intent, node, real, window if intent.requires_dates else None)
+        if compute is not None:
+            out = compute(real)
+        else:
+            out = _call(fn, intent, node, real, window if intent.requires_dates else None)
         out = out.cache() if hasattr(out, "cache") else out
         adapter = DFAdapter(out)
         result.sample_rows_out = int(adapter.count())
@@ -636,6 +664,139 @@ def _coverage(result: VerifyResult, intent: Intent) -> None:
     }
     result.columns_covered = [c for c in intent.columns if c in covered]
     result.columns_uncovered = [c for c in intent.columns if c not in covered]
+
+
+# ── streaming intents ───────────────────────────────────────────────────────
+
+#: The most one example's micro-batch may take (an ``availableNow`` query stops by itself).
+MICRO_BATCH_SECONDS = 300
+
+
+def _verify_stream(
+    result: VerifyResult, ctx: Any, fn: Any, intent: Intent, sample_rows: int
+) -> VerifyResult:
+    """Examples through a real micro-batch; rules on a static sample of the real inputs.
+
+    Each example's stream rows are written to a scratch folder and read back with
+    ``readStream``, run through the transform, and written to a memory sink with
+    the intent's output mode and an ``availableNow`` trigger: what a streaming
+    query refuses (an aggregation without a watermark in append mode) fails the
+    example as it would fail the pipeline, and only what a micro-batch emits is
+    compared. Lookups are written as parquet and given to the transform as the
+    engine gives them (``params[<name>]``, read with ``ducta.stream.read_lookup``).
+    """
+    spark = ctx.spark
+    t0 = time.monotonic()
+    node = {"input": dict(intent.inputs)}
+    real, reason = _observe_inputs(ctx, intent, node, sample_rows, Window())
+    observed: Dict[str, Dict[str, str]] = {}
+    if real is not None:
+        for ds, frame in zip(intent.inputs.values(), real, strict=False):
+            observed[ds] = {f.name: f.dataType.simpleString() for f in frame.schema.fields}
+    result.observed_schemas = observed
+    schemas = example_schemas(intent, observed)
+    tolerances = {c.name: c.tolerance for c in intent.columns.values()}
+    typed = False
+    with tempfile.TemporaryDirectory(prefix="ducta-intent-stream-") as tmp:
+        for i, ex in enumerate(intent.examples):
+            folder = Path(tmp) / f"example_{i}"
+            frames = {
+                ds: build_frame(spark, schemas[ds], ex.given.get(ds, []))
+                for ds in intent.inputs.values()
+            }
+            try:
+                rows, schema = _micro_batch(spark, fn, intent, frames, folder, i)
+            except Exception as e:  # noqa: BLE001 — the query failing is the result
+                result.examples.append(ExampleResult(ex.name, False, problem=_stream_error(e)))
+                continue
+            if not typed:
+                result.type_problems = _type_problems(spark, intent, schema)
+                typed = True
+            missing, unexpected = match_rows(ex.expect, rows, tolerances)
+            ok = not missing and not unexpected
+            problem = ""
+            if not ok:
+                problem = f"the micro-batch emitted {len(rows)} row(s), expected {len(ex.expect)}"
+            result.examples.append(
+                ExampleResult(
+                    ex.name,
+                    ok,
+                    problem=problem,
+                    missing=_shown(missing),
+                    unexpected=_shown(unexpected),
+                    rows_out=len(rows),
+                )
+            )
+        result.seconds["examples"] = round(time.monotonic() - t0, 2)
+
+        t0 = time.monotonic()
+
+        def compute(frames: List[Any]) -> Any:
+            # The real sample is static: watermarks are ignored, aggregations close.
+            by_ds = dict(zip(intent.inputs.values(), frames, strict=False))
+            params = _lookup_params(intent, by_ds, Path(tmp) / "sample")
+            return fn(by_ds[intent.source[1]], params)
+
+        _run_sample(result, spark, fn, intent, node, real, reason, compute=compute)
+    result.seconds["rules"] = round(time.monotonic() - t0, 2)
+    _coverage(result, intent)
+    return result.decide()
+
+
+def _lookup_params(intent: Intent, frames: Dict[str, Any], folder: Path) -> Dict[str, Any]:
+    """The transform's params: each lookup written as parquet, named as the engine names it."""
+    params: Dict[str, Any] = {}
+    for param, ds in intent.lookups.items():
+        path = folder / f"lookup_{param}"
+        frames[ds].write.mode("overwrite").parquet(str(path))
+        params[param] = {"dataset": ds, "format": "parquet", "path": str(path), "options": {}}
+    return params
+
+
+def _micro_batch(
+    spark: Any, fn: Any, intent: Intent, frames: Dict[str, Any], folder: Path, n: int
+) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    """What one ``availableNow`` micro-batch of the example's stream rows emits."""
+    source = frames[intent.source[1]]
+    stream_dir = folder / "stream"
+    source.write.mode("overwrite").parquet(str(stream_dir))
+    stream = spark.readStream.schema(source.schema).parquet(str(stream_dir))
+    out = fn(stream, _lookup_params(intent, frames, folder))
+    if not getattr(out, "isStreaming", False):
+        raise TypeError(
+            "the transform must return the streaming DataFrame it was given, transformed"
+        )
+    schema = {f.name: f.dataType.simpleString() for f in out.schema.fields}
+    name = f"ducta_intent_{intent.name}_{n}_{os.getpid()}"
+    query = (
+        out.writeStream.format("memory")
+        .queryName(name)
+        .outputMode(intent.output_mode)
+        .option("checkpointLocation", str(folder / "checkpoint"))
+        .trigger(availableNow=True)
+        .start()
+    )
+    try:
+        finished = query.awaitTermination(MICRO_BATCH_SECONDS)
+    finally:
+        if query.isActive:
+            query.stop()
+    if finished is False:
+        # What the sink holds now is part of a batch: comparing it would mislead.
+        spark.catalog.dropTempView(name)
+        raise TimeoutError(f"the micro-batch did not finish in {MICRO_BATCH_SECONDS} s")
+    try:
+        rows = [r.asDict(recursive=True) for r in spark.table(name).collect()]
+    finally:
+        spark.catalog.dropTempView(name)
+    return rows, schema
+
+
+def _stream_error(e: Exception) -> str:
+    """A query's error, first line only (Spark appends the whole plan)."""
+    text = str(getattr(e, "desc", None) or e).strip().splitlines()
+    first = text[0] if text else ""
+    return f"{type(e).__name__}: {first[:400]}"
 
 
 # ── in a child process ──────────────────────────────────────────────────────

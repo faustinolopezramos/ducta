@@ -30,12 +30,12 @@ class TestStreamingSparkMixinSpark:
     def test_missing_context_raises(self):
         reader = FileStreamReader(None)
         with pytest.raises(StreamingError, match="Context is not set"):
-            reader.spark
+            _ = reader.spark
 
     def test_missing_spark_in_context_raises(self):
         reader = FileStreamReader({"spark": None})
         with pytest.raises(StreamingError, match="Spark session is not available"):
-            reader.spark
+            _ = reader.spark
 
 
 class TestBaseStreamingReaderHelpers:
@@ -287,6 +287,12 @@ class TestFileStreamReader:
         reader = FileStreamReader(dict_context)
         reader.read_stream({"options": {"path": "/tmp/in"}})
         spark_session.readStream.format.assert_called_with("parquet")
+
+    def test_reads_input_path_as_the_project_schema_documents_it(self, dict_context, spark_session):
+        # `input.path` used to be ignored: only `input.options.path` was read.
+        reader = FileStreamReader(dict_context)
+        reader.read_stream({"file_format": "json", "path": "/tmp/top"})
+        spark_session.readStream.load.assert_called_with("/tmp/top")
 
 
 class TestKinesisStreamingReader:

@@ -57,6 +57,8 @@ class IntentSummary(BaseModel):
     next_step: str = ""
     edited_by: Optional[str] = None
     verified: Dict[str, Any] = Field(default_factory=dict)
+    #: ``batch``, ``streaming`` or ``ml``: the pipeline type it compiles into.
+    type: str = "batch"
 
 
 class IntentColumn(BaseModel):
@@ -78,6 +80,13 @@ class IntentExample(BaseModel):
 class IntentDetail(IntentSummary):
     want: str = ""
     inputs: Dict[str, str] = Field(default_factory=dict)
+    #: A streaming intent: the stream it reads, and the tables it looks up.
+    stream_source: Optional[str] = None
+    lookups: Dict[str, str] = Field(default_factory=dict)
+    output_mode: Optional[str] = None
+    ml_stage: Optional[str] = None
+    #: Input dataset → the intent that produces it (a hybrid flow's table, say).
+    input_intents: Dict[str, str] = Field(default_factory=dict)
     produces: str = ""
     columns: List[IntentColumn] = Field(default_factory=list)
     rules: Dict[str, Any] = Field(default_factory=dict)
@@ -93,8 +102,9 @@ def _project_dir(root: Path, project_id: str) -> Path:
     return WorkspaceManager(root).for_project(project_id).root
 
 
-def _summary(state: Any) -> IntentSummary:
+def _summary(state: Any, kind: str = "batch") -> IntentSummary:
     return IntentSummary(
+        type=kind,
         name=state.name,
         state=state.state,
         details=list(state.details),
@@ -114,10 +124,14 @@ async def list_intents(
     project_id: str, source_path: SourcePathDep, manager: WorkspaceManagerDep
 ) -> List[IntentSummary]:
     from ducta.ai.intent.lock import project_states
+    from ducta.ai.intent.spec import intent_type_of
 
     root = _project_dir(manager.root, project_id)
-    states = await asyncio.to_thread(project_states, root)
-    return [_summary(s) for s in states]
+
+    def build() -> List[IntentSummary]:
+        return [_summary(s, intent_type_of(root, s.name)) for s in project_states(root)]
+
+    return await asyncio.to_thread(build)
 
 
 @router.get(
@@ -130,7 +144,7 @@ async def get_intent(
     project_id: str, name: str, source_path: SourcePathDep, manager: WorkspaceManagerDep
 ) -> IntentDetail:
     from ducta.ai.intent.lock import intent_state, read_lock
-    from ducta.ai.intent.spec import load_intent, valid_name
+    from ducta.ai.intent.spec import intent_producers, intent_type_of, load_intent, valid_name
 
     if not valid_name(name):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No intent '{name}'")
@@ -140,7 +154,8 @@ async def get_intent(
         intent, problems, text = load_intent(root, name)
         if text is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No intent '{name}'")
-        detail = IntentDetail(**_summary(intent_state(root, name)).model_dump(), text=text)
+        kind = intent_type_of(root, name)
+        detail = IntentDetail(**_summary(intent_state(root, name), kind).model_dump(), text=text)
         detail.problems = problems
         lock = read_lock(root, name)
         if lock is not None:
@@ -150,6 +165,17 @@ async def get_intent(
             return detail
         detail.want = intent.want
         detail.inputs = dict(intent.inputs)
+        if intent.is_stream:
+            detail.stream_source = intent.source[1]
+            detail.lookups = dict(intent.lookups)
+            detail.output_mode = intent.output_mode
+        detail.ml_stage = intent.ml_stage
+        producers = intent_producers(root)
+        detail.input_intents = {
+            ds: producers[ds]
+            for ds in intent.inputs.values()
+            if ds in producers and producers[ds] != name
+        }
         detail.produces = intent.produces
         detail.rules = dict(intent.rules)
         detail.columns = [

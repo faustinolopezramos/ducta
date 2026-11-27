@@ -20,36 +20,20 @@ SPDX-License-Identifier: Apache-2.0
 
 from __future__ import annotations
 
-import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
+from ducta.fsio import atomic_write_bytes
+from ducta.fsio import atomic_write_json as _atomic_write_json
+
+# The server's names for Ducta's one atomic-write implementation (`ducta.fsio`).
+
 
 def atomic_write(path: Path, data: bytes) -> None:
-    """Write *data* to *path* via a temp file + atomic replace.
-
-    The temp file lives in the same directory as *path* (so the final
-    ``os.replace`` is atomic on the same filesystem) and is cleaned up if
-    the write fails, so a crash never leaves readers with partial content.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_fd, tmp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp", prefix=f".{path.name}.")
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(tmp_fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
+    """Write *data* to *path* via a temp file in the same folder + ``os.replace``."""
+    atomic_write_bytes(path, data)
 
 
 def atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> None:
     """Serialize *data* as JSON and write it to *path* atomically."""
-    payload = json.dumps(data, indent=indent, ensure_ascii=False, default=str)
-    atomic_write(path, payload.encode("utf-8"))
+    _atomic_write_json(path, data, indent=indent)

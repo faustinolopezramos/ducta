@@ -119,9 +119,12 @@ Without ``mlops_path``, each pipeline keeps its tracking next to its data, in
 
 .. note::
 
-   Only the keys above are read from ``ducta.yaml``. A ``settings.mlops`` block
-   with other keys (``storage_path``, ``backend_type``, ...) is accepted without
-   an error and **has no effect** on a pipeline run.
+   ``settings.mlops`` holds only ``enabled`` (the same switch as ``mlops_enabled``),
+   ``promotion_policy`` (see `Model Registry`_) and ``storage_path`` (where
+   ``ducta experiment``/``ducta model`` look when no ``mlops_path`` resolves). Any
+   other key is an error that says where it goes — ``settings.mlops.required`` is
+   ``settings.mlops_required``; the backend and its tuning are the environment
+   variables below.
 
 **Tuning knobs, through the environment.** The retention, buffering, retry and
 backend options of the MLOps module are read from environment variables by
@@ -569,10 +572,38 @@ project; ``ml_basic`` ships one:
        gamma:                                   # only searched with the parent's value
          depends_on: {param: kernel, mapping: {linear: [scale], rbf: [0.01, 0.1, 1.0]}}
 
-A ``search_space`` entry is a list of values, a range ``{min, max}`` (with ``step`` and
-``log: true``, whose ``min`` must be above zero), or a ``depends_on`` condition whose
-``mapping`` gives the values for each value of its parent (one level only). Anything else
-is an error that names the parameter. A random search over a space with conditions can
+A ``search_space`` entry is a list of values, a range ``{min, max}`` (``min`` below
+``max``, with ``step`` above zero and ``log: true``, whose ``min`` must be above zero), or
+a ``depends_on`` condition whose ``mapping`` gives the values for each value of its parent
+(one level only). Anything else is an error that names the parameter.
+
+**Checked before anything runs.** ``ducta check`` loads the search the pipeline names and
+reports what it does not understand as an error: an unknown key (``trials`` — did you
+mean ``n_trials``?), ``n_trials`` below 1 (``0`` used to become 30), ``cv_folds`` below 2,
+``objective.type`` other than ``maximize``/``minimize``. ``objective.type`` is **never
+assumed**: ``--search``, and a ``--sweep`` ranked by a metric, refuse to start without it
+(a missing objective used to rank as "minimize", so a sweep ranked by ``val_auc`` named
+its worst run the best). It warns about what loads but does not do what was meant: an
+objective on a ``test_*`` metric; ``type: minimize`` on a scikit-learn ``neg_*`` score
+(higher is better there); a ``hyperparams`` name one letter off a ``search_space`` name
+(``max_dept``/``max_depth``) — the model would get both — and a number written as text.
+
+``ducta init`` writes the file's editor schema to ``.ducta/schema/hyperparams.json``;
+start the file with ``# yaml-language-server: $schema=.ducta/schema/hyperparams.json``.
+``ducta config show --ml`` shows what a search would run:
+
+.. code-block:: text
+
+   search:
+     from: hyperparams.yaml:churn_model
+     algorithm: random
+     runs: 6
+     objective: val_auc (maximize)
+     cv_folds: 5
+     searched: [max_depth, n_estimators]
+     kept_from_hyperparams: {class_weight: balanced}   # every run keeps these
+
+A random search over a space with conditions can
 propose combinations that do not go together, and says so: use ``grid`` or ``bayesian``
 there. ``bayesian`` uses Optuna (in the ``mlops`` extra); ``pruner`` (``median``, ``hyperband`` or ``none``),
 ``storage`` and ``study_name`` are passed to its study, so a study kept in ``storage``

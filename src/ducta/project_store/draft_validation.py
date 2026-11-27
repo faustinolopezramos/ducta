@@ -88,6 +88,59 @@ def _governance(store: V2ProjectStore) -> List[Problem]:
     return out
 
 
+def _wiring(store: V2ProjectStore) -> List[Problem]:
+    """Connections that load but read nothing (a dataset no node writes...)."""
+    from ducta.setting.project.quality_advice import quality_problems
+    from ducta.setting.project.wiring import wiring_problems
+
+    try:
+        project = store.project()
+        return wiring_problems(project) + quality_problems(project)
+    except Exception:  # noqa: BLE001 — config problems were already reported
+        return []
+
+
+def preflight_problems(store: V2ProjectStore) -> List[Problem]:
+    """What ``ducta check`` finds beyond loading — read from the files only.
+
+    The same preflight the CLI runs, in its static mode: no project module is
+    imported and no registry is asked (:func:`code_problems` checks the
+    functions from their syntax tree). Run in the base configuration and in
+    every declared environment, since an override can break one of them only;
+    a problem found in several is reported once.
+    """
+    from ducta.core.preflight import validate_all_pipelines
+    from ducta.setting.project.context import load_project_context
+
+    root = store.root
+    try:
+        envs = ["base", *validate_project(root).project.environments]
+    except Exception:  # noqa: BLE001 — config problems were already reported
+        return []
+    out: List[Problem] = []
+    seen: set = set()
+    for env in envs:
+        try:
+            _, ctx = load_project_context(root, env, allow_python_config=False)
+            reports = validate_all_pipelines(ctx, static=True, root=root)
+        except Exception:  # noqa: BLE001 — a project that does not load is reported elsewhere
+            continue
+        for pipeline, report in reports.items():
+            for problem in parse_problems(report.errors, report.warnings, source="preflight"):
+                key = (problem.severity, pipeline, problem.message)
+                if key in seen:
+                    continue
+                seen.add(key)
+                # A path in a message names the scratch copy, not the project.
+                problem.message = problem.message.replace(f"{root}/", "")
+                problem.pipeline = problem.pipeline or pipeline
+                if not problem.file:
+                    path = store.pipeline_path(pipeline)
+                    problem.file = path.relative_to(root).as_posix() if path.exists() else None
+                out.append(problem)
+    return out
+
+
 def code_problems(store: V2ProjectStore) -> List[Problem]:
     """Each node's ``run:`` checked against its source file, without importing it."""
     root = store.root
@@ -183,5 +236,7 @@ def validate_draft(store: V2ProjectStore, drafts: Dict[str, str]) -> List[Proble
             draft_store = V2ProjectStore.detect(scratch)
             if draft_store is not None:
                 problems += code_problems(draft_store)
+                problems += preflight_problems(draft_store)
                 problems += _governance(draft_store)
+                problems += _wiring(draft_store)
         return problems

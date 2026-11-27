@@ -197,6 +197,7 @@ The project after templates (extends), defaults and the environment's overrides 
 | `--format` | Output format (default: yaml) — one of `yaml`, `toml`, `json`; default `yaml` |
 | `--engine` | Print the five documents the engine reads instead of the project's shape |
 | `--ml` | What each ML node will be given: its split and where it was declared, whether it must apply it, its merged hyperparameters and model version |
+| `--quality` | What each node checks: per input the block that applies (input_checks, contract or ML default), per output its checks and gate, each with its file |
 | `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
 
 ### ducta config explain
@@ -638,11 +639,11 @@ Show the configuration and check the model answers
 
 ### ducta ai eval
 
-Runs fixed cases (new pipelines, fixes, a review, an explanation) on fresh copies of the medallion_basic template in a temporary folder, and reports which pass Ducta's checks, attempts, tokens and time. Nothing of yours is read or changed; with a remote model the template is sent to it.
+Runs fixed cases (intents, fixes, extensions, a review, an explanation) on fresh copies of Ducta's templates (medallion_basic, streaming_basic) in a temporary folder, and reports which pass Ducta's checks, attempts, tokens and time. Nothing of yours is read or changed; with a remote model the templates are sent to it.
 
 | Option | What it does |
 |---|---|
-| `--case` | Run only this case (repeatable; default: all) — one of `new-gold-daily`, `new-silver-filter`, `new-spanish`, `fix-wrong-dataset`, `fix-missing-function`, `extend-add-node`, `revise-draft`, `architect-plan`, `intent-category-totals`, `intent-daily-unique`, `intent-run-window`, `intent-two-inputs`, `intent-latest-per-order`, `intent-share-of-total`, `intent-unknown-category`, `intent-empty-result`, `review-pipeline`, `explain-keyerror` |
+| `--case` | Run only this case (repeatable; default: all) — one of `new-gold-daily`, `new-silver-filter`, `new-spanish`, `fix-wrong-dataset`, `fix-missing-function`, `fix-stream-setting`, `fix-quality-file`, `extend-stream-node`, `extend-add-node`, `revise-draft`, `architect-plan`, `intent-category-totals`, `intent-daily-unique`, `intent-run-window`, `intent-two-inputs`, `intent-latest-per-order`, `intent-share-of-total`, `intent-unknown-category`, `intent-empty-result`, `intent-stream-enrich`, `intent-ml-features`, `review-pipeline`, `explain-keyerror` |
 | `--repeat` | Run every case N times (1-10): it passes only when every run does — default `1` |
 | `--out` | Also write the report to this JSON file |
 | `--list` | List the kept reports (~/.ducta/ai/evals); no model is asked |

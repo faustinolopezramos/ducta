@@ -1,8 +1,27 @@
 # Streaming pipelines (Spark Structured Streaming)
 
 A pipeline with `type: streaming` (or `hybrid`, mixing batch and stream nodes) whose
-nodes are `kind: stream`. Start from `ducta template --template streaming_basic` (a file
-stream that runs locally) or `hybrid_basic`.
+nodes are `kind: stream`. `type` may be left out: it is deduced from the nodes. Start
+from `ducta template --template streaming_basic` (a file stream that runs locally) or
+`hybrid_basic`.
+
+`stream.input` / `stream.output` take either an inline source/sink (below) or a
+**catalog dataset's name** — prefer the name whenever a batch node reads what the
+stream writes, or the stream reads a dataset: only names connect nodes.
+
+```yaml
+land_events:
+  kind: stream
+  stream:
+    input: raw.shop.events        # json/csv/parquet need `schema` in the catalog
+    output: bronze.shop.events    # format delta|parquet|json|csv|kafka, write.mode append|merge
+```
+
+A named sink takes its options and partitioning from the catalog (`write.options`,
+`write.partition`), not from `defaults.stream.output`. A batch pipeline reading the
+stream's dataset does not wait for it; inside a `hybrid`
+pipeline the batch nodes run first, so they cannot read a stream of the same pipeline.
+`ducta check` warns when an inline `path` is a catalog dataset's location.
 
 ```yaml
 # pipelines/events.yaml
@@ -113,8 +132,11 @@ score each micro-batch.
 - A stateful node (watermark, aggregation) should set `streaming.shuffle_partitions`: the
   first run fixes it in the checkpoint for good (`stream plan` warns).
 - `continuous` writes only to kafka/console/memory, without micro-batches or watermarks.
-- Joins go in the transform: read the other side with `df.sparkSession.read` (stream-static)
-  or `df.sparkSession.readStream` with its own `withWatermark` and a time bound in the join
+- Joins go in the transform. Stream-static: name the static side in
+  `stream.lookups: {customers: silver.crm.customers}` and read it with
+  `ducta.stream.read_lookup(df.sparkSession, params["customers"])` (a catalog name, so
+  `ducta check` connects it; never a hand-written path in `params`). Stream-stream:
+  `df.sparkSession.readStream` with its own `withWatermark` and a time bound in the join
   condition (stream-stream). The node still declares one `input`; its `sources` in the
   status list both.
 - Status and journal carry `watermark`, `state_rows`, `state_memory_bytes`,

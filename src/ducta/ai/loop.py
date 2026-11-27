@@ -116,6 +116,9 @@ class Scope:
     #: The pipeline it is about, and the node or intent, if one.
     pipeline: Optional[str] = None
     target: Optional[str] = None
+    #: Existing catalog entries the draft may rewrite in its ```yaml catalog
+    #: block: for a fix, those of the datasets its pipeline writes.
+    datasets: FrozenSet[str] = frozenset()
 
 
 NEW = Scope()
@@ -275,6 +278,34 @@ def feedback_message(
     return "\n".join(lines)
 
 
+#: Warnings that usually mean a mistake in a draft (a dataset nothing writes, a
+#: required parameter no input fills): a draft that adds one is sent back once,
+#: and accepted the second time whatever the model decides.
+ADVISED = ("wiring.", "parameter_not_given")
+
+
+def advised_warnings(
+    problems: List[Dict[str, Any]], known: Set[Tuple[Any, ...]]
+) -> List[Dict[str, Any]]:
+    """The :data:`ADVISED` warnings in *problems* the project did not already have."""
+    return [
+        p
+        for p in problems
+        if p.get("severity") == "warning"
+        and str(p.get("code") or "").startswith(ADVISED)
+        and problem_key(p) not in known
+    ]
+
+
+def advice_message(advice: List[Dict[str, Any]], again: str = AGAIN) -> str:
+    lines = [
+        "Ducta's validator accepts the draft, but warns about what is usually a mistake. "
+        "Fix each point that is one; keep what is intended. Then " + again
+    ]
+    lines += [f"- {describe_problem(p)}" for p in advice]
+    return "\n".join(lines)
+
+
 def describe_problem(p: Dict[str, Any]) -> str:
     where = ":".join(str(x) for x in (p.get("file"), p.get("line")) if x)
     fix = p.get("fix")
@@ -326,6 +357,7 @@ def run_loop(
     if current is None:
         current = validate_files(root, {})
     baseline = {problem_key(p) for p in current if p.get("severity") == "error"}
+    warned = {problem_key(p) for p in current if p.get("severity") == "warning"}
     attempts = max_attempts or provider.config.max_attempts
     # A retry sends the request, the last answer and what was wrong with it:
     # earlier answers are superseded (each one is complete), so the
@@ -339,6 +371,8 @@ def run_loop(
     answer = ParsedAnswer()
     completion: Optional[Completion] = None
     interrupted = ""
+    #: The accepted draft sent back once with its warnings: kept if the retry is worse.
+    advised: Optional[Tuple[Assembled, List[Dict[str, Any]], ParsedAnswer, Completion]] = None
     for number in range(1, attempts + 1):
         if should_stop and should_stop():
             raise AICancelledError("Stopped")
@@ -368,12 +402,25 @@ def run_loop(
         if on_attempt:
             on_attempt(attempt)
         if assembled.files and not blocking and not assembled.rejected:
+            advice = advised_warnings(problems, warned)
+            if advice and advised is None and number < attempts:
+                advised = (assembled, problems, answer, completion)
+                messages = base + [
+                    ChatMessage("assistant", completion.text),
+                    ChatMessage("user", advice_message(advice, again)),
+                ]
+                continue
+            advised = None
             break
         messages = base + [
             ChatMessage("assistant", completion.text),
             ChatMessage("user", feedback_message(assembled, blocking, completion.truncated, again)),
         ]
 
+    if advised is not None and (blocking or assembled.rejected or not assembled.files):
+        # The answer to the warnings is worse than the draft they were about.
+        assembled, problems, answer, completion = advised
+        blocking = []
     rejected = [{"severity": "error", "message": r, "source": "ai"} for r in assembled.rejected]
     return Draft(
         id=new_id(),

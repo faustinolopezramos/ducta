@@ -346,7 +346,7 @@ class ExperimentTracker:
                 if tracker is not None:
                     try:
                         tracker._cleanup_active_runs()
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
                         logger.warning(f"Error cleaning up tracker: {e}")
 
     def _cleanup_active_runs(self) -> None:
@@ -356,7 +356,7 @@ class ExperimentTracker:
                 try:
                     self.end_run(run_id, RunStatus.FAILED)
                     logger.warning(f"Auto-closed orphaned run: {run_id}")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
                     logger.warning(f"Failed to close run {run_id}: {e}")
 
     def _ensure_tracking_structure(self) -> None:
@@ -381,7 +381,7 @@ class ExperimentTracker:
                         f"{path}/.tracking_marker.json",
                         mode="overwrite",
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: tracking must never fail the run
                     pass
 
         self._structure_ensured = True
@@ -506,7 +506,7 @@ class ExperimentTracker:
                 self._end_run_internal(run_id, RunStatus.FAILED)
                 cleaned += 1
                 self._cleanup_count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
                 logger.warning(f"Failed to cleanup stale run {run_id}: {e}")
 
         return cleaned
@@ -573,7 +573,7 @@ class ExperimentTracker:
             run_path = f"{self.tracking_path}/runs/{run.experiment_id}/{run_id}.json"
             self.storage.write_json(run.to_dict(), run_path, mode="overwrite")
             self._update_runs_index(run)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
             logger.error(f"Failed to persist run {run_id}: {e}")
 
         del self._active_runs[run_id]
@@ -792,7 +792,7 @@ class ExperimentTracker:
         run_path = f"{self.tracking_path}/runs/{run.experiment_id}/{run_id}.json"
         try:
             self.storage.delete(run_path)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
             logger.warning(f"Could not delete run file for {run_id}: {e}")
 
         lock_path = f"{self.tracking_path}/runs/.index.lock"
@@ -826,7 +826,7 @@ class ExperimentTracker:
                     self.storage.write_dataframe(kept, index_path, mode="overwrite")
         except FileNotFoundError:
             pass
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
             logger.warning(f"Could not drop run {run.run_id} from the metrics index: {e}")
 
         stem = f"{self.tracking_path}/metrics/{run.experiment_id}/{run.run_id}_metrics"
@@ -835,7 +835,7 @@ class ExperimentTracker:
                 self.storage.delete(stem + suffix)
             except FileNotFoundError:
                 pass
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
                 logger.warning(f"Could not delete {stem + suffix}: {e}")
 
     def get_run(self, run_id: str) -> Run:
@@ -913,7 +913,7 @@ class ExperimentTracker:
                                 }
                             ]
                 result.append(item)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
                 logger.warning(f"Could not load run {row['run_id']}: {e}")
                 continue
 
@@ -945,8 +945,8 @@ class ExperimentTracker:
     def _compare(self, value: float, op: str, threshold: float) -> bool:
         try:
             return bool(_METRIC_OPS[op](value, threshold))
-        except KeyError:
-            raise ValueError(f"Unsupported operator: {op}")
+        except KeyError as exc:
+            raise ValueError(f"Unsupported operator: {op}") from exc
 
     def _metric_ok(self, run: Run, metric_name: str, op: str, threshold: float) -> bool:
         latest = run.metric_index.get_latest(metric_name)
@@ -969,7 +969,7 @@ class ExperimentTracker:
         # Try to use metrics index for faster search
         try:
             return self._search_runs_optimized(experiment_id, metric_filter)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
             logger.debug(f"Falling back to full scan search: {e}")
             # Fallback to full scan
             return self._search_runs_full_scan(experiment_id, metric_filter)
@@ -1040,7 +1040,7 @@ class ExperimentTracker:
                         f"Artifact '{artifact_path}' is not registered under run '{run_id}'. "
                         f"Proceeding with download but ownership could not be verified."
                     )
-            except Exception:
+            except Exception:  # noqa: BLE001 — ignored: tracking must never fail the run
                 pass  # If run cannot be loaded, proceed with best-effort download
 
         self.storage.read_artifact(artifact_path, local_destination)
@@ -1093,7 +1093,7 @@ class ExperimentTracker:
             self.storage.append_lines(new_lines, deltas_path)
             logger.debug(f"Flushed {len(new_lines)} new metric point(s) for run {run_id}")
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
             logger.warning(f"Could not flush metrics for run {run_id}: {e}")
             return False
 
@@ -1113,7 +1113,7 @@ class ExperimentTracker:
                 f"{self.tracking_path}/metrics/{run.experiment_id}/{run.run_id}_metrics.json"
             )
             self.storage.write_json(metrics_data, metrics_path, mode="overwrite")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
             logger.warning(f"Could not write final metrics snapshot for run {run.run_id}: {e}")
 
     def _get_active_run(self, run_id: str) -> Run:
@@ -1132,8 +1132,8 @@ class ExperimentTracker:
             exp_path = f"{self.tracking_path}/experiments/{experiment_id}.json"
             data = self.storage.read_json(exp_path)
             return Experiment.from_dict(data)
-        except FileNotFoundError:
-            raise ExperimentNotFoundError(experiment_id)
+        except FileNotFoundError as exc:
+            raise ExperimentNotFoundError(experiment_id) from exc
 
     def list_experiments(self) -> List[Dict[str, Any]]:
         """List all experiments from the index (most recent first)."""
@@ -1242,7 +1242,7 @@ class ExperimentTracker:
             self.storage.write_dataframe(metrics_df, metrics_index_path, mode="overwrite")
             logger.debug(f"Updated metrics index for run {run.run_id}")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
             logger.warning(f"Could not update metrics index: {e}")
 
     def _is_run_stale(self, run, now: datetime, max_age_seconds: float) -> bool:
@@ -1298,7 +1298,7 @@ class ExperimentTracker:
                     cleaned_count += 1
                     self._cleanup_count += 1
                     logger.info(f"Cleaned up stale run {run_id}")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: tracking must never fail the run
                     logger.error(f"Failed to clean up stale run {run_id}: {e}")
 
             if cleaned_count > 0:

@@ -66,7 +66,7 @@ class QualityCheckExecutor:
 
             gs = getattr(self.context, "global_config", {}) or {}
             return _load_profiles(gs) if isinstance(gs, dict) else {}
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: quality profiles are optional
             return {}
 
     def _ml_default_sanity_enabled(self) -> bool:
@@ -247,9 +247,9 @@ class QualityCheckExecutor:
             sanity_config = self.DEFAULT_ML_SANITY_CONFIG
             node_config = {**node_config, "sanity_checks": sanity_config}
             logger.info(
-                "Node '{}': applying default ML sanity checks ({}). Disable with "
-                "sanity_checks.enabled=false on the node or "
-                "global_config.ml_default_sanity_checks=false.",
+                "Node '{}': applying default ML input checks ({}). Disable with "
+                "input_checks: {{<input>: {{enabled: false}}}} on the node, or "
+                "settings.ml_default_sanity_checks: false.",
                 node_name,
                 ", ".join(str(check) for check in sanity_config["checks"]),
             )
@@ -385,7 +385,7 @@ class QualityCheckExecutor:
                 global_summary=config_dict.get("global_summary", False),
                 base_path=config_dict.get("base_path"),
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: quality profiles are optional
             logger.error(f"Failed to create quality output config: {e}")
             return None
 
@@ -437,5 +437,5 @@ class QualityCheckExecutor:
             )
             if output_path and self.context and hasattr(self.context, "add_quality_output_path"):
                 self.context.add_quality_output_path(output_path)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: quality profiles are optional
             logger.error(f"Failed to persist {report_type} report for node {node_name}: {e}")

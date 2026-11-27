@@ -81,4 +81,4 @@ class ConfigManager:
             try:
                 os.chdir(SecurityValidator.validate_project_root(self.project_root))
             except SecurityError as e:
-                raise ConfigurationError(f"Failed to change directory: {e}")
+                raise ConfigurationError(f"Failed to change directory: {e}") from e

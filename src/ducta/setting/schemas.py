@@ -514,9 +514,10 @@ class GlobalConfigSchema(BaseModel):
     ml_default_sanity_checks: bool = Field(
         default=True,
         description=(
-            "Apply a minimal sanity-check floor (empty_dataset) to nodes of type: ml "
-            "pipelines that declare no sanity_checks block. Per-node opt-out: "
-            "sanity_checks: {enabled: false}"
+            "Check that what a node of a type: ml pipeline reads is not empty "
+            "(empty_dataset) when nothing else checks its inputs — no input_checks on the "
+            "node and no contract (catalog quality) on what it reads. Per-node opt-out: "
+            "input_checks: {<input>: {enabled: false}}"
         ),
     )
 

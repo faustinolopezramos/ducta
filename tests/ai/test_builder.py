@@ -7,12 +7,13 @@ from typing import List
 
 import pytest
 
-from ducta.ai.builder import apply_draft, fix, generate
+from ducta.ai.builder import apply_draft, fix
 from ducta.ai.config import AIConfig
 from ducta.ai.drafts import list_drafts, load_draft, save_draft
 from ducta.ai.errors import AIError
 from ducta.ai.loop import parse_answer
 from ducta.ai.providers import ChatMessage, Completion
+from tests.ai.new_draft import generate
 
 GOOD = """Here it is.
 
@@ -312,17 +313,19 @@ def test_a_model_that_fails_at_once_raises(tmp_path):
 def test_a_revision_continues_the_conversation_with_the_change(tmp_path):
     from ducta.ai.builder import revise
 
-    root = _project(tmp_path)
-    first = generate(root, "totals", FakeProvider(GOOD))
-    provider = FakeProvider(GOOD.replace("Order totals", "Order totals per day"))
-    second = revise(root, first, "describe it per day", provider)
+    # A fix: `new` drafts are intents since 0.4, and an old one cannot be revised.
+    root = _broken(tmp_path)
+    first = fix(root, "etl", FakeProvider(FIXED_MODULE))
+    again = FIXED_MODULE.replace("return orders", "return orders.copy()")
+    provider = FakeProvider(again)
+    second = revise(root, first, "copy it", provider)
     assert second.ok and second.revision_of == first.id
     sent = provider.calls[0]
     assert [m.role for m in sent] == ["user", "assistant", "user"]
     assert sent[0].content == first.prompt and sent[1].content == first.raw_answer
-    assert "describe it per day" in sent[2].content
-    assert "per day" in second.files["pipelines/silver.totals.yaml"]
-    assert second.request == "totals — describe it per day"
+    assert "copy it" in sent[2].content
+    assert "orders.copy()" in second.files["src/m.py"]
+    assert second.request.endswith("— copy it")
 
 
 def test_a_fix_is_revised_within_its_scope(tmp_path):

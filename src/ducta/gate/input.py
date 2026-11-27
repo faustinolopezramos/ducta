@@ -388,7 +388,7 @@ class InputLoader(BaseIO):
                     fmt = str(cfg.get("format", "")).lower().strip()
                     if fmt:
                         formats.add(fmt)
-            except Exception:
+            except Exception:  # noqa: BLE001 — logged: I/O bookkeeping is best-effort
                 logger.debug("Skipping format detection for malformed input_config key: {}", key)
 
         return formats

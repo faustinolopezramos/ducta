@@ -30,6 +30,8 @@ from ducta.project_store.store import V2ProjectStore
 
 #: The module a pipeline file's ``run:`` names.
 RUN_REFERENCE = re.compile(r"run:\s*[\"']?([\w.]+):")
+#: The module a stream node's ``transform`` names (``module: pipelines.transforms``).
+TRANSFORM_MODULE = re.compile(r"\bmodule[\"']?\s*:\s*[\"']?([\w.]+)")
 
 
 @dataclass
@@ -57,7 +59,8 @@ class NodeCodeEntry:
 
 
 def code_folder(root: Path) -> str:
-    """Where the project keeps the code its nodes run: the folder most ``run:`` use."""
+    """Where the project keeps the code its nodes run: the folder most ``run:`` and
+    stream ``transform.module`` references use (``src`` when there are none)."""
     from collections import Counter
 
     from ducta.setting.project.reader import PIPELINES_DIR, visible_in
@@ -74,7 +77,7 @@ def code_folder(root: Path) -> str:
             text = f.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        for module in RUN_REFERENCE.findall(text):
+        for module in RUN_REFERENCE.findall(text) + TRANSFORM_MODULE.findall(text):
             parts = module.split(".")
             if len(parts) > 1 and all(parts):
                 folders[parts[0]] += 1
@@ -109,7 +112,7 @@ def top_level_functions(source: str) -> List[FunctionEntry]:
             # Defaults apply to the last positional parameters.
             no_default = positional[: len(positional) - len(args.defaults)]
             required = [a.arg for a in no_default] + [
-                a.arg for a, d in zip(args.kwonlyargs, args.kw_defaults) if d is None
+                a.arg for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is None
             ]
             out.append(
                 FunctionEntry(

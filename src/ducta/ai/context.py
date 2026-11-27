@@ -427,7 +427,7 @@ def _add_code(ctx: ProjectContext, root: Path, project: Any) -> None:
         files = read_project(root).pipeline_files
     except ProjectConfigError:
         files = {}
-    for pname, path in sorted(files.items()):
+    for _pname, path in sorted(files.items()):
         if path.suffix not in (".yaml", ".yml"):
             continue
         try:

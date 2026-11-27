@@ -37,6 +37,16 @@ os.environ.setdefault(
     "COVERAGE_RCFILE", str(Path(__file__).resolve().parent.parent / "pyproject.toml")
 )
 
+# Every Python subprocess a test starts (the CLI, run and sweep workers, the server's
+# isolated run) must import this checkout, not a Ducta installed in the interpreter.
+# PYTHONPATH is on sys.path before site-packages from the first line of the child, so
+# coverage's subprocess hook, which resolves `ducta` when the child starts, measures
+# these files too; a `sys.path.insert` inside the child comes too late for that.
+_TREES = [str(Path(__file__).resolve().parent.parent / t) for t in ("src", "server/src")]
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    _TREES + [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+)
+
 # Starlette's TestClient sends ``Host: testserver``; the API refuses names it does not
 # answer to (DNS rebinding guard), so the suite declares that one. Set at import, before
 # any test module builds the app. An operator-supplied value wins.
@@ -90,7 +100,7 @@ _REAL_MODULES = (
 for _name in _REAL_MODULES:
     try:
         importlib.import_module(_name)
-    except Exception:  # pragma: no cover - best effort; absent deps stay absent
+    except Exception:  # noqa: BLE001 — a module that does not import stays absent
         pass
 
 
@@ -139,7 +149,10 @@ def _forget_project_modules(tmp_path_factory):
     for name in set(sys.modules) - before:
         module = sys.modules.get(name)
         locations = [getattr(module, "__file__", None) or ""]
-        locations += list(getattr(module, "__path__", None) or [])
+        try:
+            locations += list(getattr(module, "__path__", None) or [])
+        except TypeError:  # a namespace that is not a list of folders (torch._classes)
+            pass
         if any(loc and os.path.realpath(loc).startswith(base) for loc in locations):
             del sys.modules[name]
 
@@ -172,7 +185,7 @@ def _silence_loguru_atexit():
         from loguru import logger
 
         logger.remove()
-    except Exception:
+    except Exception:  # noqa: BLE001 — teardown: loguru may already be gone
         pass
 
 

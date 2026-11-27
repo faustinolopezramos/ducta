@@ -154,7 +154,6 @@ nodes:
   enrich_orders:
     description: "Join each order with its product and compute the revenue"
     kind: stream
-    after: [build_products]
     stream:
       input:
         format: file_stream
@@ -165,14 +164,11 @@ nodes:
           path: ${paths.input}/orders
           # One file per micro-batch, so the demo shows several batches.
           maxFilesPerTrigger: 1
-      # `params` is a plain dict and cannot carry a DataFrame, so the dimension
-      # is passed as a path and read inside the transform. Keep it under a key
-      # named `path`: that is what gets ${paths.output} and ${env} expanded.
-      transform:
-        key: enrich_orders
-        module: pipelines.orders
-        params:
-          products: {path: "${paths.output}/${env}/silver/shop/products"}
+      # The static side of the join, by catalog name: the transform gets
+      # params.products ({dataset, format, path}) and reads it with read_lookup.
+      lookups:
+        products: silver.shop.products
+      transform: {key: enrich_orders, module: pipelines.orders}
       output:
         format: parquet
         path: ${paths.output}/${env}/gold/shop/orders_enriched
@@ -233,17 +229,19 @@ def build_products(
 def enrich_orders(df: Any, params: Optional[Dict[str, Any]] = None) -> Any:
     """Stream-static join: attach each order's category and compute its revenue.
 
-    The products are plain Parquet written by the batch node. Spark treats a
+    ``params["products"]`` is the node's lookup (``lookups: {products:
+    silver.shop.products}``): the dataset the batch node writes. Spark treats a
     static DataFrame joined with a streaming one as a stream-static join and
     reads the table as it is at the start of each micro-batch, so re-running
     ``build_products`` with corrected data is picked up by a running stream.
     """
     from pyspark.sql import functions as F
 
-    path = ((params or {}).get("products") or {}).get("path")
-    if not path:
-        raise ValueError("enrich_orders needs params.products.path (see pipelines/orders.yaml)")
-    products = df.sparkSession.read.parquet(path).select("product_id", "category", "unit_price")
+    from ducta.stream import read_lookup
+
+    products = read_lookup(df.sparkSession, (params or {})["products"]).select(
+        "product_id", "category", "unit_price"
+    )
     return (
         df.join(products, "product_id", "left")
         .withColumn("revenue", F.round(F.col("quantity") * F.col("unit_price"), 2))
@@ -284,13 +282,14 @@ gold orders         15 rows    each order with its category and revenue
 
 ## What is different from a batch pipeline
 
-**1. Order between a stream node and the rest is explicit.** The stream node's
-input is inline, so Ducta cannot infer the order from a dataset:
-`after: [build_products]`.
+**1. The batch nodes run first.** A `type: hybrid` pipeline runs every batch node
+to the end (with its quality gate) before any stream starts, so the stream finds
+`silver.shop.products` written.
 
-**2. A transform cannot receive a DataFrame.** `params` is a plain dict, so the
-dimension travels as a *path* and the transform reads it. Keep the path under a
-key named `path`: that is what gets `${{paths.output}}` and `${{env}}` expanded.
+**2. The static side of the join is named, not a path.** `lookups: {{products:
+silver.shop.products}}` hands the transform `params["products"]` (the dataset's
+format and path, from the catalog); `ducta.stream.read_lookup` reads it. Ducta
+knows the stream reads what `build_products` writes, like any other input.
 
 **3. A batch pipeline cannot depend on a streaming one**, because a stream never
 completes. Inside a `type: hybrid` pipeline, a stream can depend on batch nodes.

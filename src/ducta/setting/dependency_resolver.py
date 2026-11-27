@@ -49,7 +49,7 @@ def kahn_topological_sort(
 ) -> List[str]:
     """Topologically sort using Kahn's algorithm."""
     in_degree: Dict[str, int] = {node: 0 for node in node_order}
-    for node, dependents in adjacency.items():
+    for dependents in adjacency.values():
         for dependent in dependents:
             in_degree[dependent] = in_degree.get(dependent, 0) + 1
 

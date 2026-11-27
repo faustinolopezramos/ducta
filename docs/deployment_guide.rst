@@ -135,6 +135,12 @@ Compose Configuration
      pgdata:
      ducta_data:
 
+A project mounted from the host (a bind mount, a shared volume) is often owned by a
+different user than the one in the container, and the CLI then stops with
+``File not owned by current user``. Run the container as the folder's owner, or set
+``DUCTA_PERMISSIVE_PATH_VALIDATION=1``: it skips only that ownership check, and
+world-writable files are still refused.
+
 Enterprise Git Repositories Setup
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

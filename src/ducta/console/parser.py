@@ -739,6 +739,14 @@ class UnifiedArgumentParser:
                 "whether it must apply it, its merged hyperparameters and model version"
             ),
         )
+        show_parser.add_argument(
+            "--quality",
+            action="store_true",
+            help=(
+                "What each node checks: per input the block that applies (input_checks, "
+                "contract or ML default), per output its checks and gate, each with its file"
+            ),
+        )
 
         explain_parser = config_subparsers.add_parser(
             "explain",
@@ -1496,12 +1504,13 @@ class UnifiedArgumentParser:
 
         evaluate = ai_sub.add_parser(
             "eval",
-            help="Measure how well the configured model drafts, on Ducta's template project",
+            help="Measure how well the configured model drafts, on Ducta's template projects",
             description=(
-                "Runs fixed cases (new pipelines, fixes, a review, an explanation) on fresh "
-                "copies of the medallion_basic template in a temporary folder, and reports "
-                "which pass Ducta's checks, attempts, tokens and time. Nothing of yours is "
-                "read or changed; with a remote model the template is sent to it."
+                "Runs fixed cases (intents, fixes, extensions, a review, an explanation) on "
+                "fresh copies of Ducta's templates (medallion_basic, streaming_basic) in a "
+                "temporary folder, and reports which pass Ducta's checks, attempts, tokens "
+                "and time. Nothing of yours is read or changed; with a remote model the "
+                "templates are sent to it."
             ),
         )
         evaluate.add_argument(

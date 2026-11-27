@@ -54,11 +54,18 @@ Ducta Stream is the Structured Streaming layer, implementing:
 
 ## 2. Configuration & Schemas
 
-A streaming pipeline is a pipeline file with `type: streaming` whose nodes are
-`kind: stream`. Stream nodes declare their I/O **inline** under `stream:`
-rather than through `catalog.yaml`; the loader compiles each into the node
-document this module reads (`input`, `output`, `streaming`, `function`,
-`dependencies`):
+A streaming pipeline is a pipeline file whose nodes are `kind: stream` (`type:
+streaming` is deduced; a mix with batch nodes is `hybrid`). A stream node's
+`stream.input` / `stream.output` is either **inline** (below) or a **catalog
+dataset's name**: the loader (`setting/project/compiler.py`) turns a name into
+the same inline spec — format, path, options, partitioning, merge — plus
+`dataset: <name>`, so this module needs nothing else, and the validator
+connects the stream to the nodes that read or write that dataset. Either way
+the loader compiles each node into the document this module reads (`input`,
+`output`, `streaming`, `function`, `dependencies`). A `file_stream` reads
+`input.path` (or the older `input.options.path`). A named sink takes its options and
+partitioning from the catalog (`write.options`, `write.partition`), never from
+`defaults.stream.output`; e.g. `output: silver.orders.enriched`:
 
 *   **`stream.input.format`**: `kafka` | `kinesis` | `delta_stream` (alias `delta`) | `file_stream` (with `file_format`) | `socket` | `rate`, with format-specific `options`. A `delta_stream` streams appended data; `options.readChangeFeed: true` streams the change feed, and only then does `auto_enable_cdf` (default true) enable CDF on a table without it. The reader never alters a table it merely reads.
 *   **`stream.output.format`**: `kafka` | `delta` | `parquet` | `json` | `csv` | `console` | `memory`, with `path` and `options`.
@@ -73,7 +80,7 @@ Checkpoint base resolution order: node `streaming.checkpoint_location` → `chec
 
 Node state (`node_state.py`): `active` (plus `idle`/`stalled` health), `restarting`, `failed`, `skipped`, `stopped`. Pipeline `status`: `running`, `partial_failure` (a node failed to start, was skipped, is restarting, or is stalled), `failed` (no node started), `completed` (every query ended cleanly), `stopped`, `error`. The trigger `adaptive` derives its start interval from the batch durations earlier runs of the same node measured (`StreamingProgressSink`, keyed by `pipeline::node`, seeded from the previous run's journal), falling back to `streaming_adaptive_base_interval`.
 
-**Joins** are written in the transform (it can read more through `df.sparkSession`: stream-static, or stream-stream with a watermark on both sides); the node declares one `input`, and its `sources` in the status show what Spark really reads. See "Joins" in `docs/streaming.rst`.
+**Joins** are written in the transform. A stream-static join names its static side in `stream.lookups: {param: catalog dataset}`: the loader puts each in the transform's `params[param]` as `{dataset, format, path, options}` (and, in a hybrid pipeline, makes the node wait for the batch node writing it), and `lookups.read_lookup` reads it on each call. A stream-stream join reads the other side through `df.sparkSession` with a watermark on both sides; the node declares one `input`, and its `sources` in the status show what Spark really reads. See "Joins" in `docs/streaming.rst`.
 
 ---
 

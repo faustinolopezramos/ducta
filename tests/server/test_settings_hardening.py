@@ -5,6 +5,7 @@ from __future__ import annotations
 import warnings
 
 import pytest
+from pydantic import ValidationError
 
 from ducta_server.config import Settings
 
@@ -24,7 +25,7 @@ class TestEnvironmentIsConstrained:
 
     @pytest.mark.parametrize("value", ["prod", "produccion", "prd", "live", ""])
     def test_unrecognised_values_are_rejected(self, value):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             _settings(environment=value)
 
     @pytest.mark.parametrize("value", ["Production", "PRODUCTION", "  production  "])
@@ -40,7 +41,7 @@ class TestEnvironmentIsConstrained:
 
     def test_a_mistyped_production_can_no_longer_skip_the_secret_check(self):
         """The guard that `ENVIRONMENT=prod` used to slip past."""
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             _settings(environment="prod", jwt_secret_key="change-me-in-production")
 
 
@@ -55,5 +56,5 @@ class TestJwtAlgorithmIsConstrained:
 
     @pytest.mark.parametrize("alg", ["none", "NONE", "RS256", "ES256", "nonsense"])
     def test_everything_else_fails_at_startup_not_at_first_login(self, alg):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             _settings(jwt_algorithm=alg)

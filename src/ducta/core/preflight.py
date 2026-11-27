@@ -25,7 +25,8 @@ import inspect
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger  # type: ignore
 
@@ -129,7 +130,8 @@ def _check_ml_contract(
 
     for name, cfg in node_configs.items():
         if (
-            _is_streaming_node(cfg)
+            loader is None
+            or _is_streaming_node(cfg)
             or _is_ingestion_node(cfg)
             or not must_apply_split(cfg, pipeline_split)
         ):
@@ -148,7 +150,11 @@ def _check_ml_contract(
 
 
 def _check_hyperparams_config(
-    report: PreflightReport, context: Any, pipeline_name: str, raw_pipeline: Any
+    report: PreflightReport,
+    context: Any,
+    pipeline_name: str,
+    raw_pipeline: Any,
+    root: Optional[Path] = None,
 ) -> None:
     """``hyperparams_config`` names a search, it does not contain one.
 
@@ -189,20 +195,97 @@ def _check_hyperparams_config(
         report.error(f"{where} must be a key name or {{path, key}}, got {type(declared).__name__}.")
         return
 
-    from pathlib import Path
-
     from ducta.mlrun.hyperparams import load_hyperparams_config
 
-    if not Path(str(path)).is_file():
+    # A run reads it from the project folder (the CLI moves there first).
+    found = Path(str(path))
+    if root is not None and not found.is_absolute():
+        found = root / found
+    if not found.is_file():
         report.error(f"{where} '{key}': the search file {path} does not exist.")
         return
     try:
-        loaded = load_hyperparams_config(str(path), pipeline_key=str(key))
+        loaded = load_hyperparams_config(str(found), pipeline_key=str(key))
     except Exception as e:  # noqa: BLE001 — whatever stops it loading stops the run too
         report.error(f"{where} '{key}' cannot be loaded from {path}: {e}")
         return
     if loaded is None:  # the loader answers a missing key with None and a warning
         report.error(f"{where} '{key}' is not a key of {path}.")
+        return
+    for advice in loaded.advice():
+        report.warn(f"{where} '{key}': {advice}")
+    _check_hyperparams_against_space(report, context, raw_pipeline, loaded, f"{path}:{key}")
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _space_values(spec: Any) -> Tuple[List[Any], bool]:
+    """``(the values a search_space entry lists, whether it is a numeric range)``."""
+    if isinstance(spec, (list, tuple)):
+        return list(spec), False
+    if isinstance(spec, dict) and "min" in spec and "max" in spec:
+        return [spec["min"], spec["max"]], True
+    if isinstance(spec, dict) and isinstance(spec.get("depends_on"), dict):
+        mapping = spec["depends_on"].get("mapping") or {}
+        values = [v for vs in mapping.values() if isinstance(vs, list) for v in vs]
+        return values, False
+    return [], False
+
+
+def _check_hyperparams_against_space(
+    report: PreflightReport, context: Any, raw_pipeline: Any, config: Any, source: str
+) -> None:
+    """The fixed ``hyperparams`` and the ``search_space`` name the same model parameters.
+
+    Ducta cannot know a model's parameters, but a name in one that is almost a name in
+    the other (``max_dept`` / ``max_depth``), or a value written as text where the space
+    holds numbers (``n_estimators: "100"``), fails only when the model is fitted.
+    """
+    space = dict(getattr(config, "search_space", None) or {})
+    if not space or not isinstance(raw_pipeline, dict):
+        return
+    nodes_config = getattr(context, "nodes_config", {}) or {}
+    blocks: List[Tuple[str, Any]] = [("pipeline", raw_pipeline.get("hyperparams"))]
+    try:
+        names = extract_pipeline_nodes(raw_pipeline)
+    except Exception:  # noqa: BLE001 — the pipeline's own checks report it
+        names = []
+    blocks += [(f"node '{n}'", (nodes_config.get(n) or {}).get("hyperparams")) for n in names]
+    fixed: set = set()
+    for owner, params in blocks:
+        if not isinstance(params, dict):
+            continue
+        fixed.update(params)
+        for name, value in params.items():
+            if name not in space:
+                close = difflib.get_close_matches(str(name), list(space), n=1, cutoff=0.88)
+                if close:
+                    report.warn(
+                        f"hyperparams of the {owner}: '{name}' is not in the search space "
+                        f"({source})\n  ← did you mean '{close[0]}'? The model would get both "
+                        "names, and fail on the one it does not know"
+                    )
+                continue
+            values, numeric = _space_values(space[name])
+            if isinstance(value, str) and values and (numeric or all(_number(v) for v in values)):
+                report.warn(
+                    f"hyperparams of the {owner}: {name} is the text {value!r}\n"
+                    f"  ← the search space ({source}) holds numbers: {values}\n"
+                    f"  ← write it without quotes, or the model gets a string"
+                )
+    if not fixed:
+        return
+    for name in space:
+        if name in fixed:
+            continue
+        close = difflib.get_close_matches(str(name), list(fixed), n=1, cutoff=0.88)
+        if close:
+            report.warn(
+                f"search space '{name}' ({source}) is not in the pipeline's hyperparams\n"
+                f"  ← did you mean '{close[0]}'? Each trial would pass both names to the model"
+            )
 
 
 def _check_ingestion_node(
@@ -281,6 +364,28 @@ def _check_input_names(
             f"Node '{node_name}': inputs key '{key}' is not a parameter of {origin}"
             f"({', '.join(accepted) or 'no inputs'}){hint}. The node would fail when it runs."
         )
+    # The other way round: a parameter the function needs that no input fills.
+    missing = [
+        name
+        for name, p in sig.parameters.items()
+        if p.default is inspect.Parameter.empty
+        and p.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+        and name not in _INJECTED_KWARGS
+        and name not in named
+    ]
+    if missing:
+        listed = ", ".join(f"'{m}'" for m in missing)
+        report.error(
+            f"Node '{node_name}': {origin} needs {listed}, which no input fills\n"
+            f"  ← inputs: {{{', '.join(f'{k}: {v}' for k, v in named.items())}}}\n"
+            f"  ← add {', '.join(f'{m}: <dataset>' for m in missing)} to the node's inputs, "
+            "or give the parameter a default. The node would fail when it runs."
+        )
 
 
 def _check_node_function(
@@ -297,7 +402,7 @@ def _check_node_function(
     node_with_name = {**node_config, "name": node_name}
     try:
         func = loader.load(node_with_name)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — bookkeeping is best-effort
         report.error(f"Node '{node_name}': cannot load function — {e}")
         return
 
@@ -585,8 +690,11 @@ def _check_quality_config(
     report: PreflightReport, node_name: str, node_config: Dict[str, Any]
 ) -> None:
     """Validate a node's quality blocks: check names, check parameters, gate behavior."""
+    from ducta.setting.project.compiler import project_spelling
+
     for block_name, block in _quality_blocks(node_config):
-        where = f"Node '{node_name}'.{block_name}"
+        # As the project files spell it (quality, input_checks.<x>), not the engine.
+        where = f"Node '{node_name}'.{project_spelling(block_name)}"
         _check_check_entries(report, where, block.get("checks") or {})
         gate = block.get("gate") if block_name.startswith("sanity_checks.inputs.") else None
         _check_quality_gate(report, where, gate or block.get("quality_gate"))
@@ -743,6 +851,62 @@ def _written_paths(context: Any, node_configs: Dict[str, Dict[str, Any]]) -> Dic
             if key not in keys:
                 keys.append(key)
     return written
+
+
+def _catalog_paths(context: Any) -> Dict[str, str]:
+    """``{normalized path: dataset}`` for every catalog dataset with a resolvable path."""
+    from ducta.core.settings import CoreSettings
+    from ducta.gate.output.paths import _PathManager
+
+    found: Dict[str, str] = {}
+    try:
+        paths = _PathManager(context, ConfigValidator())
+        env = CoreSettings.from_context(context).env
+    except Exception as e:  # noqa: BLE001 — never let a checker crash the preflight
+        logger.debug("Stream path check skipped: {}", e)
+        return found
+    for config in (
+        getattr(context, "output_config", {}) or {},
+        getattr(context, "input_config", {}) or {},
+    ):
+        for key, entry in config.items():
+            if not isinstance(entry, dict) or key in found.values():
+                continue
+            try:
+                path = paths.resolve_output_path(entry, key, env)
+            except Exception:  # noqa: BLE001 — a key with no derivable path
+                continue
+            found.setdefault(os.path.normpath(str(path)), key)
+    return found
+
+
+def _check_stream_paths_named(
+    report: PreflightReport, context: Any, node_configs: Dict[str, Dict[str, Any]]
+) -> None:
+    """A stream that reads or writes a catalog dataset by its path is not connected to the
+    nodes on the other side: Ducta only connects datasets by name."""
+    streams = {n: c for n, c in node_configs.items() if _is_streaming_node(c)}
+    if not streams:
+        return
+    known = _catalog_paths(context)
+    if not known:
+        return
+    for node_name, config in streams.items():
+        for side, verb in (("input", "reads"), ("output", "writes")):
+            spec = config.get(side)
+            if not isinstance(spec, dict) or spec.get("dataset"):
+                continue
+            path = spec.get("path") or (spec.get("options") or {}).get("path")
+            if not isinstance(path, str) or not path.strip():
+                continue
+            dataset = known.get(os.path.normpath(path.strip()))
+            if dataset:
+                report.warn(
+                    f"Node '{node_name}' {verb} {path}\n"
+                    f"  ← that is where catalog dataset '{dataset}' lives\n"
+                    f"  ← write `{side}: {dataset}` in its stream block so Ducta connects it "
+                    "with the nodes on the other side"
+                )
 
 
 def _check_shared_output_paths(
@@ -920,8 +1084,18 @@ def _check_evidence_policy(report: PreflightReport, context: Any) -> None:
             )
 
 
-def validate_pipeline(context: Any, pipeline_name: str) -> PreflightReport:
-    """Validate a single pipeline's configuration without executing it."""
+def validate_pipeline(
+    context: Any, pipeline_name: str, *, static: bool = False, root: Optional[Path] = None
+) -> PreflightReport:
+    """Validate a single pipeline's configuration without executing it.
+
+    With *static* only what the files say is checked: no node function is
+    imported (its module's top-level code would run) and no model registry is
+    asked. Draft validation uses it on code a model wrote and nobody has
+    reviewed yet; it checks the functions from their syntax tree instead.
+    *root* is the project folder relative file names are read from (default:
+    the working directory, where a CLI run already is).
+    """
     report = PreflightReport(pipeline_name=pipeline_name)
 
     pipelines = getattr(context, "pipelines", {}) or {}
@@ -963,11 +1137,11 @@ def validate_pipeline(context: Any, pipeline_name: str) -> PreflightReport:
                 )
 
     requires_dates = bool(pipeline.get("requires_dates", True))
-    loader = _make_function_loader(context)
+    loader = None if static else _make_function_loader(context)
     for node_name in pipeline_nodes:
         if _is_ingestion_node(node_configs[node_name]):
             _check_ingestion_node(report, node_name, node_configs[node_name])
-        else:
+        elif loader is not None:
             _check_node_function(report, loader, node_name, node_configs[node_name], requires_dates)
 
     input_config = getattr(context, "input_config", {}) or {}
@@ -989,6 +1163,7 @@ def validate_pipeline(context: Any, pipeline_name: str) -> PreflightReport:
             report, node_name, node_configs[node_name], input_config, output_config
         )
     _check_shared_output_paths(report, context, pipeline_name, node_configs)
+    _check_stream_paths_named(report, context, node_configs)
 
     _check_profiles(report, context)
     _check_evidence_policy(report, context)
@@ -1008,8 +1183,9 @@ def validate_pipeline(context: Any, pipeline_name: str) -> PreflightReport:
             report.error(f"Pipeline '{pipeline_name}': invalid split config — {e}")
 
     _check_ml_contract(report, context, pipeline_name, split_config, node_configs, loader)
-    _check_hyperparams_config(report, context, pipeline_name, raw_pipeline)
-    _check_serving_models(report, context, node_configs)
+    _check_hyperparams_config(report, context, pipeline_name, raw_pipeline, root)
+    if not static:
+        _check_serving_models(report, context, node_configs)
 
     streaming_nodes = [n for n in pipeline_nodes if _is_streaming_node(node_configs[n])]
     if streaming_nodes:
@@ -1032,10 +1208,12 @@ def validate_pipeline(context: Any, pipeline_name: str) -> PreflightReport:
     return report
 
 
-def validate_all_pipelines(context: Any) -> Dict[str, PreflightReport]:
-    """Validate every pipeline defined in the context."""
+def validate_all_pipelines(
+    context: Any, *, static: bool = False, root: Optional[Path] = None
+) -> Dict[str, PreflightReport]:
+    """Validate every pipeline in the context (*static*, *root*: see :func:`validate_pipeline`)."""
     pipelines = getattr(context, "pipelines", {}) or {}
-    return {name: validate_pipeline(context, name) for name in pipelines}
+    return {name: validate_pipeline(context, name, static=static, root=root) for name in pipelines}
 
 
 def _make_function_loader(context: Any) -> Any:
@@ -1043,4 +1221,5 @@ def _make_function_loader(context: Any) -> Any:
     from ducta.core.execution.loader import FunctionLoader
 
     is_ml_layer = bool(getattr(context, "is_ml_layer", False))
-    return FunctionLoader(context, is_ml_layer=is_ml_layer)
+    # The preflight reports a function that does not load; the loader need not log it.
+    return FunctionLoader(context, is_ml_layer=is_ml_layer, log_errors=False)

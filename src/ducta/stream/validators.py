@@ -329,13 +329,17 @@ class StreamingValidator:
 
             # Check required options
             required_options = format_config.get("required_options", [])
-            missing_options = []
-            for opt in required_options:
-                if opt not in options:
-                    missing_options.append(opt)
+            # A required option may sit on the input itself (`input.path`), as the
+            # readers accept it there.
+            missing_options = [
+                opt
+                for opt in required_options
+                if options.get(opt) in (None, "") and input_config.get(opt) in (None, "")
+            ]
             if missing_options:
                 raise StreamingValidationError(
-                    f"Node '{node_name}' missing required options for {format_type}: {missing_options}",
+                    f"Node '{node_name}' {format_type} input needs "
+                    + ", ".join(f"'input.{opt}'" for opt in missing_options),
                     field=INPUT_OPTIONS_FIELD,
                     expected=str(required_options),
                     actual=str(list(options.keys())),
@@ -355,7 +359,7 @@ class StreamingValidator:
             raise StreamingValidationError(
                 f"Error validating input config for node '{node_name}': {str(e)}",
                 cause=e,
-            )
+            ) from e
 
     def _validate_streaming_output_config(self, output_config: Any, node_name: str) -> None:
         """Validate streaming output configuration with comprehensive checks.
@@ -438,7 +442,7 @@ class StreamingValidator:
             raise StreamingValidationError(
                 f"Error validating output config for node '{node_name}': {str(e)}",
                 cause=e,
-            )
+            ) from e
 
     def _validate_output_mode(
         self, output_config: Dict[str, Any], format_type: str, node_name: str
@@ -725,13 +729,13 @@ class StreamingValidator:
                 max_concurrent_queries = int(max_concurrent_queries)
                 if max_concurrent_queries <= 0:
                     raise ValueError()
-            except (ValueError, TypeError):
+            except (ValueError, TypeError) as exc:
                 raise StreamingValidationError(
                     "max_concurrent_queries must be a positive integer",
                     field="streaming.max_concurrent_queries",
                     expected="positive integer",
                     actual=str(max_concurrent_queries),
-                )
+                ) from exc
 
     def _validate_kafka_options(self, options: Dict[str, Any], node_name: str) -> None:
         """Validate Kafka-specific options with comprehensive checks."""
@@ -813,10 +817,10 @@ class StreamingValidator:
         self, options: Dict[str, Any], node_name: str, input_config: Dict[str, Any]
     ) -> None:
         """Validate file stream-specific options."""
-        path_value = options.get("path")
+        path_value = input_config.get("path") or options.get("path")
         if not path_value:
             raise StreamingValidationError(
-                f"Node '{node_name}' file stream requires 'path' in input.options",
+                f"Node '{node_name}' file stream requires 'input.path'",
                 field=f"{INPUT_OPTIONS_FIELD}.path",
                 expected=NON_EMPTY_STRING,
                 actual=str(path_value),
@@ -846,13 +850,13 @@ class StreamingValidator:
             if opt in options:
                 try:
                     int(options[opt])
-                except (ValueError, TypeError):
+                except (ValueError, TypeError) as exc:
                     raise StreamingValidationError(
                         f"Node '{node_name}' file stream option '{opt}' must be numeric",
                         field=f"{INPUT_OPTIONS_FIELD}.{opt}",
                         expected="numeric",
                         actual=str(options[opt]),
-                    )
+                    ) from exc
 
     def _validate_pipeline_dependencies(
         self, nodes: List[Any], satisfied_dependencies: Optional[Set[str]] = None

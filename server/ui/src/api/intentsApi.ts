@@ -31,6 +31,9 @@ export interface IntentVerified {
   columns_covered?: string;
 }
 
+/** The pipeline type an intent compiles into. */
+export type IntentType = "batch" | "streaming" | "ml";
+
 export interface IntentSummary {
   name: string;
   state: IntentStateName;
@@ -38,6 +41,7 @@ export interface IntentSummary {
   next_step: string;
   edited_by: "model" | "human" | null;
   verified: IntentVerified;
+  type: IntentType;
 }
 
 export interface IntentColumn {
@@ -63,6 +67,13 @@ export interface IntentLock {
 export interface IntentDetail extends IntentSummary {
   want: string;
   inputs: Record<string, string>;
+  /** A streaming intent: the stream it reads, the tables it looks up, its output mode. */
+  stream_source: string | null;
+  lookups: Record<string, string>;
+  output_mode: string | null;
+  ml_stage: string | null;
+  /** Input dataset → the intent that produces it. */
+  input_intents: Record<string, string>;
   produces: string;
   columns: IntentColumn[];
   rules: Record<string, unknown>;

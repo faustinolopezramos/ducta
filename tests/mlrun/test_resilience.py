@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from ducta.mlrun.resilience import RetryConfig, retry_call, with_instance_retry
+from ducta.mlrun.resilience import RetryConfig, RetryExhaustedError, retry_call, with_instance_retry
 
 
 class TestRetryCallResolvesConfigAtCallTime:
@@ -22,12 +22,12 @@ class TestRetryCallResolvesConfigAtCallTime:
             calls["n"] += 1
             raise OSError("boom")
 
-        with pytest.raises(Exception):
+        with pytest.raises(RetryExhaustedError):
             retry_call(RetryConfig(max_attempts=1, initial_delay=0), "op", boom)
         assert calls["n"] == 1
 
         calls["n"] = 0
-        with pytest.raises(Exception):
+        with pytest.raises(RetryExhaustedError):
             retry_call(RetryConfig(max_attempts=4, initial_delay=0), "op", boom)
         assert calls["n"] == 4
 
@@ -38,7 +38,7 @@ class TestRetryCallResolvesConfigAtCallTime:
             calls["n"] += 1
             raise OSError("boom")
 
-        with pytest.raises(Exception):
+        with pytest.raises(RetryExhaustedError):
             retry_call(None, "op", boom)
         assert calls["n"] > 0  # DEFAULT_RETRY_CONFIG.max_attempts
 
@@ -62,9 +62,9 @@ class TestWithInstanceRetryIsPerInstance:
         b1 = self._Backend(RetryConfig(max_attempts=1, initial_delay=0))
         b3 = self._Backend(RetryConfig(max_attempts=3, initial_delay=0))
 
-        with pytest.raises(Exception):
+        with pytest.raises(RetryExhaustedError):
             b1.flaky()
-        with pytest.raises(Exception):
+        with pytest.raises(RetryExhaustedError):
             b3.flaky()
 
         assert b1.calls == 1
@@ -81,6 +81,6 @@ class TestWithInstanceRetryIsPerInstance:
                 raise OSError("boom")
 
         b = NoConfigBackend()
-        with pytest.raises(Exception):
+        with pytest.raises(RetryExhaustedError):
             b.flaky()
         assert b.calls > 0

@@ -114,4 +114,4 @@ class StreamingHandlerFactory:
             logger.info(f"Registered custom {self._KIND} '{format_name}'")
         except Exception as e:
             logger.error(f"Error registering custom {self._KIND} '{format_name}': {str(e)}")
-            raise StreamingError(f"Failed to register custom {self._KIND}: {str(e)}")
+            raise StreamingError(f"Failed to register custom {self._KIND}: {str(e)}") from e

@@ -97,7 +97,7 @@ see :doc:`ai`.
      - The catalog dataset it writes. Nobody else may write it.
    * - ``grain``
      - The columns that identify one row: checked as ``duplicates`` with no
-       duplicate allowed.
+       duplicate allowed. In a streaming intent, within each micro-batch only.
    * - ``columns``
      - Every output column, with a Spark ``type`` (``string``, ``bigint``,
        ``decimal(12,2)``, ``date``…). ``not_null`` becomes ``null_rate``,
@@ -115,10 +115,76 @@ see :doc:`ai`.
    * - ``requires_dates``
      - ``true``: the function receives ``start_date`` and ``end_date``, and
        every example must set both.
+   * - ``type``
+     - ``batch`` (the default), ``streaming`` or ``ml``: the pipeline type it
+       compiles into. See :ref:`intent-types`.
+   * - ``stream``
+     - ``type: streaming`` only: ``output_mode`` (``append``, the default;
+       ``update``, ``complete``) and ``trigger``.
+   * - ``ml_stage``
+     - ``type: ml`` only: ``feature_engineering`` (the default and, for now,
+       the only stage an intent compiles).
 
 The example rows are typed like the real inputs when those can be read here
 (their schema wins), so ``ts: "2026-11-18 10:00:00"`` arrives as a timestamp if
 the source has a timestamp column.
+
+.. _intent-types:
+
+Streaming, ML and hybrid
+------------------------
+
+**Streaming.** ``type: streaming`` compiles into a ``kind: stream`` node. The
+first ``from`` dataset is the stream (a catalog dataset a stream can read:
+json/csv/parquet with a ``schema``, or delta); every other one is a table it
+looks up (``stream.lookups``). The model writes a transform
+``def <name>(df, params)``; Ducta registers it.
+
+.. code-block:: yaml
+
+   intent: 1
+   type: streaming
+   want: Valid events (amount zero or more) with the segment of their customer.
+   from: [raw.shop.events, silver.crm.customers]   # the stream, then a lookup
+   produces: bronze.shop.events_clean
+   columns:
+     event_id: {type: string, not_null: true}
+     amount:   {type: double, min: 0}
+     segment:  {type: string}
+   examples:
+     - name: negative amounts are dropped and the segment is added
+       given:
+         raw.shop.events:
+           - {event_id: e1, customer_id: c1, amount: 5.0, ts: "2026-11-20 10:00:00"}
+           - {event_id: e2, customer_id: c1, amount: -1.0, ts: "2026-11-20 10:01:00"}
+         silver.crm.customers:
+           - {customer_id: c1, segment: gold}
+       expect:
+         - {event_id: e1, amount: 5.0, segment: gold}
+
+Each example runs as a **real micro-batch**: its stream rows are read with
+``readStream``, go through the transform and are written to a memory sink with
+the intent's output mode and an ``availableNow`` trigger. What a streaming query
+refuses — an aggregation without a watermark in append mode — fails the example
+as it would fail the pipeline, and only what the micro-batch emits is compared
+(with a watermark, only closed windows). The lookups reach the transform as the
+engine gives them (``read_lookup(df.sparkSession, params["customers"])``). The
+static step also runs ``ducta stream plan``. The rules run on a static sample of
+the real inputs, and with the pipeline on every micro-batch (a blocking gate
+quarantines the batch). So the ``grain`` holds within a micro-batch: a row
+repeated in a later batch is not caught (the compiled YAML says so); dedupe in
+the transform when that matters. A streaming intent has no ``requires_dates``.
+
+**ML.** ``type: ml`` compiles a feature-engineering node
+(``ml_stage: feature_engineering``), proved exactly like a batch one: its rows
+can be stated in examples. Training and evaluation depend on the model, so an
+intent does not compile them: write those nodes yourself (:doc:`mlops`).
+
+**Hybrid.** A hybrid flow is two intents: a batch one producing a table, and a
+streaming one listing that table in ``from`` after its stream. Ducta writes
+``depends_on`` with the pipelines that produce a streaming intent's lookups, so
+a chained run builds the table before the stream starts. ``type: hybrid`` is
+refused with this explanation.
 
 Compile it with a model
 -----------------------
@@ -250,9 +316,13 @@ A pipeline written by hand has no such block; its certificate is unchanged.
 In the web app
 --------------
 
-**Intents** in a project's rail lists every intent with its state. One intent
-shows what it asks for (want, columns, examples) beside what was proved (the
-lock's examples, rules, sample and coverage, and the model that compiled it).
+**Intents** in a project's rail lists every intent with its state, and tags a
+streaming (``stream``) or ML (``ml``) one. One intent shows what it asks for
+(want, what it reads, columns, examples) beside what was proved (the lock's
+examples, rules, sample and coverage, and the model that compiled it). *Reads*
+names a stream's source, its lookups and output mode, or an ML intent's stage;
+a dataset another intent produces links to that intent (the table of a hybrid
+flow).
 **Compile** opens the AI draft dialog; **Verify** proves the code again without
 a model (``pipeline.write``). From the API: ``GET /api/projects/{id}/intents``,
 ``GET …/intents/{name}``, ``POST …/intents/{name}/verify`` and the AI job
@@ -271,7 +341,9 @@ prove it with ``ducta compile --verify <name>``.
 What is not covered yet
 -----------------------
 
-- One intent compiles into one node. Several datasets are several intents.
-- Batch only: no streaming intents.
+- One intent compiles into one node. Several datasets are several intents; a
+  hybrid flow is a batch intent plus a streaming one.
+- A streaming intent reads one stream (no stream-stream joins); ML intents
+  compile features only, not training or evaluation.
 - Sentinel does not yet propose a recompile when a source changes;
   ``ducta intent status --deep`` shows it.

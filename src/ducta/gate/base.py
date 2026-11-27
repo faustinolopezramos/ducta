@@ -148,7 +148,7 @@ class BaseIO:
                 sample_rows=sample_rows,
                 **options,
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — I/O bookkeeping is best-effort
             self._note_fingerprint_gap(f"{scope} fingerprint for '{key}'", error)
             return None
 

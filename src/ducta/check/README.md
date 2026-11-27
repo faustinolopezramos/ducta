@@ -54,7 +54,7 @@ Ducta Check is the validation layer, implementing:
 
 ## 2. Configuration & Schemas
 
-Users write checks in three places (see `docs/quality.rst`): a dataset's `checks` in `catalog.yaml` and a node's `input_checks` — both compiled into the node's `sanity_checks` (pre-execution, per input) — and a node's `quality` block, compiled into `data_quality` (post-execution). The `quality` block's `gate` becomes `quality_gate`; per-input blocks keep theirs as `gate` under `sanity_checks.inputs.<dataset>`; `on_fail` becomes `behavior`. The engine-side keys are:
+Users write checks in three places (see `docs/quality.rst`): a dataset's `quality` (its contract) in the catalog and a node's `input_checks` — both compiled into the node's `sanity_checks` (pre-execution, per input) — and a node's `quality` block, compiled into `data_quality` (post-execution). A node's blocks may also live in `quality/pipelines/` (merged into the node by the loader). Messages to users name the project keys (`quality`, `input_checks`, `gate`), not these engine keys. The `quality` block's `gate` becomes `quality_gate`; per-input blocks keep theirs as `gate` under `sanity_checks.inputs.<dataset>`; `on_fail` becomes `behavior`. The engine-side keys are:
 
 *   **`sanity_checks`**: `inputs: {dataset: {checks, gate, profile, fail_fast}}` (one block per input), or node-wide `enabled`, `fail_fast`, `profile`, `checks`, optional `sanity_gate`.
 *   **`data_quality`**: `enabled`, `fail_fast`, `dataset_name`, `profile`, `checks: {name: config}`, optional `quality_gate`, `output`.

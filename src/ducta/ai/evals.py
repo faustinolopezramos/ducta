@@ -103,7 +103,25 @@ class EvalCase:
     #: Text added to the project before the case runs (path → text; appended when
     #: the file exists): an ``intent`` case's intent file and its output's catalog entry.
     files: Dict[str, str] = field(default_factory=dict)
+    #: The template the case's project is made from.
+    template: str = TEMPLATE
 
+
+#: The streaming template's silver node, as written, and with ``checkpoint_location``
+#: moved inside ``output`` — where a query setting is refused.
+_STREAM_SINK = (
+    "        path: ${paths.output}/${env}/silver/events\n"
+    "      streaming:\n"
+    "        checkpoint_location: ${paths.output}/${env}/_ckpt/clean_events\n"
+)
+_STREAM_SINK_BROKEN = (
+    "        path: ${paths.output}/${env}/silver/events\n"
+    "        checkpoint_location: ${paths.output}/${env}/_ckpt/clean_events\n"
+)
+#: The medallion template's gold checks, inline.
+_LOAD_CHECKS = (
+    "    quality:\n      checks:\n        empty_dataset: true\n        row_count: {min: 1}\n"
+)
 
 CASES: List[EvalCase] = [
     EvalCase(
@@ -145,6 +163,34 @@ CASES: List[EvalCase] = [
             "pipelines/etl.yaml": ("run: pipelines.etl:load\n", "run: pipelines.etl:load_data\n")
         },
         about="a node runs a function that is not there",
+    ),
+    EvalCase(
+        "fix-stream-setting",
+        "fix",
+        breaks={"pipelines/events_stream.yaml": (_STREAM_SINK, _STREAM_SINK_BROKEN)},
+        about="a stream's checkpoint written inside its output",
+        pipeline="events_stream",
+        template="streaming_basic",
+    ),
+    EvalCase(
+        "fix-quality-file",
+        "fix",
+        breaks={"pipelines/etl.yaml": (_LOAD_CHECKS, "")},
+        files={
+            "quality/pipelines/etl.yaml": "load:\n  quality:\n    checks:\n"
+            "      empty_dataset: true\n      row_count: {mni: 1}\n"
+        },
+        about="a misspelt check in the pipeline's quality file",
+    ),
+    EvalCase(
+        "extend-stream-node",
+        "extend",
+        "a stream node that reads the silver events and keeps only the category 'books', "
+        "written as parquet",
+        expect=("kind: stream",),
+        about="a new stream node in a streaming pipeline",
+        pipeline="events_stream",
+        template="streaming_basic",
     ),
     EvalCase(
         "extend-add-node",
@@ -466,6 +512,88 @@ examples:
         },
         about="compile an intent: a boundary and an empty result",
     ),
+    EvalCase(
+        "intent-stream-enrich",
+        "intent",
+        pipeline="order_events_grouped",
+        files={
+            "data/order_events/a.json": '{"order_id": "1", "category": "toys", "amount": 2.0, '
+            '"ts": "2025-01-02 10:00:00"}\n',
+            "data/category_groups.csv": "category,group_name\ntoys,leisure\nhome,household\n",
+            "catalog.yaml": "raw.etl.order_events:\n"
+            "  description: Orders as they arrive\n"
+            "  format: json\n"
+            "  path: data/order_events\n"
+            "  schema: order_id STRING, category STRING, amount DOUBLE, ts TIMESTAMP\n"
+            "category_groups:\n"
+            "  description: The group each category belongs to\n"
+            "  format: csv\n"
+            "  path: data/category_groups.csv\n"
+            "  options: {header: true}\n"
+            "bronze.etl.order_events_grouped:\n"
+            "  description: Valid orders with their category group, as they arrive\n",
+            "intents/order_events_grouped.intent.yaml": """\
+intent: 1
+type: streaming
+want: >
+  Each arriving order with a positive amount, with the group of its category
+  (looked up in category_groups; 'other' when the category has none).
+from: [raw.etl.order_events, category_groups]
+produces: bronze.etl.order_events_grouped
+columns:
+  order_id:   {type: string, not_null: true}
+  group_name: {type: string, not_null: true}
+  amount:     {type: double, min: 0}
+examples:
+  - name: a refund is dropped, an unknown category is other
+    given:
+      raw.etl.order_events:
+        - {order_id: "1", category: toys, amount: 2.0, ts: "2025-01-02 10:00:00"}
+        - {order_id: "2", category: toys, amount: -2.0, ts: "2025-01-02 10:01:00"}
+        - {order_id: "3", category: garden, amount: 1.5, ts: "2025-01-02 10:02:00"}
+      category_groups:
+        - {category: toys, group_name: leisure}
+    expect:
+      - {order_id: "1", group_name: leisure, amount: 2.0}
+      - {order_id: "3", group_name: other, amount: 1.5}
+""",
+        },
+        about="compile a streaming intent: filter and enrich with a lookup",
+    ),
+    EvalCase(
+        "intent-ml-features",
+        "intent",
+        pipeline="category_features",
+        files={
+            "catalog.yaml": "ml.etl.category_features:\n"
+            "  description: Model features per category\n"
+            "  format: parquet\n",
+            "intents/category_features.intent.yaml": """\
+intent: 1
+type: ml
+want: >
+  Features per category for a model: how many orders it has and their
+  average amount. Orders with no amount do not count.
+from: [source_data]
+produces: ml.etl.category_features
+grain: [category]
+columns:
+  category:    {type: string, not_null: true}
+  order_count: {type: bigint, min: 0}
+  avg_amount:  {type: double, tolerance: 0.01}
+examples:
+  - name: orders without an amount are left out
+    given:
+      source_data:
+        - {order_id: 1, category: toys, amount: 2.0, order_date: 2025-01-02}
+        - {order_id: 2, category: toys, amount: 4.0, order_date: 2025-01-02}
+        - {order_id: 3, category: toys, amount: null, order_date: 2025-01-02}
+    expect:
+      - {category: toys, order_count: 2, avg_amount: 3.0}
+""",
+        },
+        about="compile an ML features intent (feature_engineering)",
+    ),
     EvalCase("review-pipeline", "review", about="review the etl pipeline"),
     EvalCase("explain-keyerror", "explain", about="explain a KeyError in transform"),
 ]
@@ -558,7 +686,7 @@ class EvalReport:
 
     def to_dict(self) -> Dict[str, Any]:
         out = asdict(self)
-        for row, result in zip(out["results"], self.results):
+        for row, result in zip(out["results"], self.results, strict=True):
             row["status"] = result.status
         out["summary"] = self.summary()
         return out
@@ -611,21 +739,28 @@ def select(ids: Optional[Sequence[str]] = None) -> List[EvalCase]:
     return [known[i] for i in ids]
 
 
-def make_template(folder: Path) -> Path:
-    """The ``shop`` project from the template, in *folder*."""
+def templates_sent(cases: Sequence[EvalCase]) -> str:
+    """What an evaluation of *cases* sends to the model, for the question asked first."""
+    names = sorted({c.template for c in cases})
+    plural = "projects" if len(names) > 1 else "project"
+    return f"Ducta's {' and '.join(names)} template {plural}"
+
+
+def make_template(folder: Path, template: str = TEMPLATE) -> Path:
+    """The ``shop`` project from *template*, in *folder*."""
     from ducta.console.template import TemplateCommand
 
-    target = folder / "shop"
+    target = folder / ("shop" if template == TEMPLATE else f"shop-{template}")
     command = TemplateCommand()
     # Its "Created … / Next:" summary is for a person creating a project. Silenced
     # on this instance only: redirecting sys.stdout would silence the whole process —
     # every other request of the API server that runs an evaluation.
     command._show_success_message = lambda *args, **kwargs: None  # type: ignore[method-assign]
     code = command.handle_template_command(
-        template_type=TEMPLATE, project_name="shop", output_path=str(target)
+        template_type=template, project_name="shop", output_path=str(target)
     )
     if code != 0 or not (target / "ducta.yaml").is_file():
-        raise AIConfigError(f"The {TEMPLATE} template could not be created for the evaluation")
+        raise AIConfigError(f"The {template} template could not be created for the evaluation")
     return target
 
 
@@ -838,7 +973,7 @@ def run_eval(
         raise AIConfigError(f"--repeat goes from 1 to {MAX_REPEAT}")
     results: List[EvalResult] = []
     with tempfile.TemporaryDirectory(prefix="ducta-ai-eval-") as tmp:
-        template = make_template(Path(tmp))
+        templates: Dict[str, Path] = {}
         n = 0
         for case in cases or CASES:
             runs: List[EvalResult] = []
@@ -847,7 +982,9 @@ def run_eval(
                     raise AICancelledError("The evaluation was stopped")
                 root = Path(tmp) / f"case-{n}"
                 n += 1
-                shutil.copytree(template, root)
+                if case.template not in templates:
+                    templates[case.template] = make_template(Path(tmp), case.template)
+                shutil.copytree(templates[case.template], root)
                 runs.append(run_case(root, case, provider, should_stop=should_stop))
                 shutil.rmtree(root, ignore_errors=True)
             result = _merge(runs)

@@ -105,7 +105,7 @@ def validate_git_url(url: str, allow_file: bool = False) -> ParseResult:
     try:
         parsed = urlparse(url)
     except Exception as e:
-        raise URLValidationError(f"Failed to parse URL: {e}")
+        raise URLValidationError(f"Failed to parse URL: {e}") from e
 
     if is_ssh_style:
         return parsed

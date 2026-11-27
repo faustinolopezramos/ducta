@@ -25,9 +25,9 @@ Local models: use a code model of ~7B+ (`qwen2.5-coder:7b`/`:14b`); 3B models ra
 produce a valid draft. For Ollama, raise `context_tokens` in `ai.toml` if the request
 "fills the context window".
 
-`ducta ai eval` measures the configured model on Ducta's own template (ten fixed
-cases: new pipelines, fixes, an extension, a revision, a blueprint, a review, an
-explanation) and reports pass rate, attempts, tokens and time; nothing of the
+`ducta ai eval` measures the configured model on Ducta's own template (fixed
+cases: intents, fixes, an extension, a revision, a blueprint, a review, an
+explanation, and stream and quality-file configurations) and reports pass rate, attempts, tokens and time; nothing of the
 user's is read. `--repeat N` runs each case N times and names the *flaky* ones.
 Reports are kept in `~/.ducta/ai/evals/`: `ducta ai eval --list` and
 `--compare A [B]` read them without a model. With a remote model it sends the
@@ -59,14 +59,24 @@ ducta ai review etl [--no-ai]                         # the whole pipeline, plus
 `quality` sends column statistics only (never rows), and Ducta runs the proposed checks
 on the measured data before the draft is shown: it passes on today's data. `quality` and
 `document` drafts only add — a node's `quality` block, or a missing `description` /
-`metadata.pii` — and keep the file's comments.
+`metadata.pii` — and keep the file's comments. A node's checks are written where they
+already live: inline, or the `quality/pipelines/` file that holds them (a node with none
+yet goes to its pipeline's quality file when there is one).
+
+A draft is judged by what `ducta check` reports — the same preflight, run without
+importing the draft's code — so a draft Ducta accepts also passes `ducta check`. A
+warning the draft adds that is usually a mistake (a dataset nothing writes, a required
+parameter no input fills) goes back to the model once; the draft is kept either way and
+the warning is shown with it. A `fix` or `extend` of a streaming, hybrid or ML pipeline
+is told that pipeline type's format.
 
 Drafts are kept in `.ducta/ai/drafts/`. `ai new` drafts an intent (kind `intent_spec`):
 the intent file and, for a new output, its catalog entry (description; format from the
 defaults) — never code. Its examples were proposed by the model: have the user check
 every row before `ducta compile`, since the code is proved against them. An older `new`
-draft (pipeline + code) only adds (one pipeline file, new modules, new catalog entries); a `fix` may rewrite that pipeline's file and the modules
-its nodes run; an `extend` only adds to them — Ducta refuses (also at `apply`, even
+draft (pipeline + code) only adds (one pipeline file, new modules, new catalog entries); a `fix` may rewrite that pipeline's file, the modules
+its nodes run (stream transforms' modules included) and the catalog entries of the datasets
+the pipeline writes — never an entry it only reads; an `extend` only adds to them — Ducta refuses (also at `apply`, even
 forced) a draft that changes an existing node, key, function or import. To grow a
 pipeline, prefer `extend` over a `fix` with a note. A pipeline review's ideas are the
 model's, unchecked: each is a request for `extend`. `apply` refuses if a file changed since, and re-validates against the

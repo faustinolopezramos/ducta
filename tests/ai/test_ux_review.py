@@ -13,9 +13,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from ducta.ai.builder import code_folder, generate
+from ducta.ai.builder import code_folder
 from ducta.ai.errors import AIConfigError, AIError, AINotFoundError
 from ducta.console.commands.ai_cmds import AICommands, pick_model
+from tests.ai.new_draft import generate
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_builder import FakeProvider, _project  # noqa: E402

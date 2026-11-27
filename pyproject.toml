@@ -195,6 +195,11 @@ markers = [
 [tool.coverage.run]
 source = ["ducta", "ducta_server"]
 branch = true
+# Measure the Python subprocesses too: the CLI the integration tests launch, the
+# server's isolated run (`execution/child.py`), node and sweep workers. Without this
+# that code read as 0–50 % covered while tests did run it.
+patch = ["subprocess"]
+parallel = true
 omit = [
     "*/__pycache__/*",
 ]
@@ -227,8 +232,15 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I"]
-ignore = ["E501"]
+# BLE: every `except Exception` says why it may catch everything
+# (`# noqa: BLE001 — <reason>`). B: bugbear, the likely-bug patterns.
+select = ["E", "W", "F", "I", "BLE", "B"]
+ignore = [
+    "E501",
+    "B008",  # FastAPI's `Depends(...)` in parameter defaults is the framework's idiom
+    "B009",  # getattr/setattr with a constant name: used on purpose for attributes
+    "B010",  # that objects carry at run time and their declared types do not
+]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["F401", "F811"]

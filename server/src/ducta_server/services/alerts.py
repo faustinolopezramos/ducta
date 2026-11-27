@@ -186,11 +186,11 @@ async def sla_watch(workspace: Any, env: str, interval_seconds: float) -> None:
             svc = ProjectService(Path(workspace))
 
             def run_all() -> None:
-                for item in svc.list_projects_paginated(limit=10_000).projects:
+                for item in svc.list_projects_paginated(limit=10_000).projects:  # noqa: B023 — run_all is awaited in this iteration
                     if getattr(item, "config_status", "ok") == "invalid":
                         continue
                     try:
-                        store = svc.store(item.id)
+                        store = svc.store(item.id)  # noqa: B023 — run_all is awaited in this iteration
                         if store is not None and store.project().project.alerts:
                             check_sla(item.id, store, env, alerted)
                     except Exception as e:  # noqa: BLE001 — one project must not stop the others

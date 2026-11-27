@@ -225,8 +225,8 @@ class SecurityValidator:
         """Check if target is within base path."""
         try:
             resolved_target.relative_to(resolved_base)
-        except ValueError:
-            raise SecurityError(f"Path traversal attempt blocked: {resolved_target}")
+        except ValueError as exc:
+            raise SecurityError(f"Path traversal attempt blocked: {resolved_target}") from exc
 
     @staticmethod
     def _check_sensitive_dirs(resolved_target: Path) -> None:
@@ -384,7 +384,7 @@ def validate_date_range(start_date: Optional[str], end_date: Optional[str]) -> N
         try:
             sd = datetime.strptime(start_date, "%Y-%m-%d")
             ed = datetime.strptime(end_date, "%Y-%m-%d")
-        except ValueError:
-            raise ValidationError("Dates must be in YYYY-MM-DD format")
+        except ValueError as exc:
+            raise ValidationError("Dates must be in YYYY-MM-DD format") from exc
         if sd > ed:
             raise ValidationError(f"Start date {start_date} must be <= end date {end_date}")

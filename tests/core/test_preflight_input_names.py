@@ -66,3 +66,34 @@ def test_a_function_taking_kwargs_accepts_any_key():
 
 def test_the_list_form_binds_by_position_and_is_not_judged_by_name():
     assert _check(two, ["a", "b"]).ok
+
+
+def test_a_required_parameter_no_input_fills_is_an_error():
+    report = _check(two, {"left": "a"})
+    (message,) = report.errors
+    assert "needs 'right', which no input fills" in message
+    assert "← inputs: {left: a}" in message
+    assert "add right: <dataset>" in message
+
+
+def test_parameters_with_defaults_and_injected_ones_are_not_required():
+    def f(orders, start_date, end_date, ml_context, limit=10):
+        return orders
+
+    assert _check(f, {"orders": "ds"}).ok
+
+
+def test_a_keyword_only_parameter_is_required_too():
+    def f(orders, *, customers):
+        return orders
+
+    assert "needs 'customers'" in _check(f, {"orders": "ds"}).errors[0]
+
+
+def test_the_preflight_loader_does_not_log_what_the_report_already_says():
+    from types import SimpleNamespace
+
+    from ducta.core.execution.loader import FunctionLoader
+
+    loader = preflight._make_function_loader(SimpleNamespace(global_config={}))
+    assert isinstance(loader, FunctionLoader) and loader.log_errors is False

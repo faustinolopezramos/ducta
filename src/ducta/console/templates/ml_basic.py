@@ -255,6 +255,11 @@ nodes:
     #: The search `--search` runs. Each trial is a run of its own; the objective is the
     #: validation AUC the training node logs — never a test metric.
     _HYPERPARAMS = """\
+# yaml-language-server: $schema=.ducta/schema/hyperparams.json
+#
+# One search per key; pipelines/churn_model.yaml names this one with
+# `hyperparams_config`. `ducta check` validates it (unknown keys, ranges, the
+# objective) and `ducta config show --ml` shows what a search would run.
 churn_model:
   algorithm: random
   n_trials: 6
@@ -327,7 +332,9 @@ def train(features: Any, ml_context: Any = None) -> Any:
     from ducta.mlrun import persist_model, split_dataframe
 
     ml_context = ml_context or {}
-    params = {"n_estimators": 100, "max_depth": 6, **(ml_context.get("hyperparams") or {})}
+    # Declared once, in pipelines/churn_model.yaml (`hyperparams`), and overridden
+    # per run by --hyperparams, a --sweep or a --search trial: no copy here.
+    params = dict(ml_context.get("hyperparams") or {})
     seed = ml_context.get("node_seed", 42)
 
     # The model needs pandas. Converting here, not in the catalog, works whether

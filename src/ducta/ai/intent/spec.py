@@ -67,7 +67,18 @@ _TOP_KEYS = {
     "columns",
     "rules",
     "examples",
+    "type",
+    "stream",
+    "ml_stage",
 }
+#: What an intent can compile into: the pipeline ``type`` it is written as.
+INTENT_TYPES = ("batch", "streaming", "ml")
+#: The ML stages an intent compiles: deterministic ones, whose rows an example can state.
+ML_STAGES = ("feature_engineering",)
+#: How a streaming intent's query runs; the rest of ``stream.streaming`` is the catalog's
+#: and Ducta's defaults.
+_STREAM_KEYS = {"output_mode", "trigger"}
+_OUTPUT_MODES = ("append", "update", "complete")
 _COLUMN_KEYS = {"type", "not_null", "min", "max", "tolerance", "description"}
 _EXAMPLE_KEYS = {"name", "given", "expect", "start_date", "end_date"}
 
@@ -104,6 +115,30 @@ class Intent:
     grain: List[str] = field(default_factory=list)
     requires_dates: bool = False
     rules: Dict[str, Any] = field(default_factory=dict)
+    #: ``batch``, ``streaming`` or ``ml`` (:data:`INTENT_TYPES`).
+    type: str = "batch"
+    #: A streaming intent's query settings (``output_mode``, ``trigger``).
+    stream: Dict[str, Any] = field(default_factory=dict)
+    #: An ML intent's stage (:data:`ML_STAGES`).
+    ml_stage: Optional[str] = None
+
+    @property
+    def is_stream(self) -> bool:
+        return self.type == "streaming"
+
+    @property
+    def source(self) -> Tuple[str, str]:
+        """A streaming intent's stream: the first ``from`` entry (parameter, dataset)."""
+        return next(iter(self.inputs.items()))
+
+    @property
+    def lookups(self) -> Dict[str, str]:
+        """A streaming intent's static tables: every ``from`` entry after the first."""
+        return dict(list(self.inputs.items())[1:]) if self.is_stream else {}
+
+    @property
+    def output_mode(self) -> str:
+        return str(self.stream.get("output_mode") or "append")
 
     @property
     def node(self) -> str:
@@ -346,6 +381,7 @@ def parse_intent(name: str, data: Any) -> Tuple[Optional[Intent], List[str]]:
         problems.append("`requires_dates` is true or false")
         requires_dates = False
     examples = _examples(data.get("examples"), inputs, columns, problems)
+    kind, stream, ml_stage = _kind(data, requires_dates, examples, problems)
     if requires_dates:
         undated = [e.name for e in examples if not (e.start_date and e.end_date)]
         if undated:
@@ -366,9 +402,65 @@ def parse_intent(name: str, data: Any) -> Tuple[Optional[Intent], List[str]]:
             grain=[str(g) for g in grain],
             requires_dates=requires_dates,
             rules=rules,
+            type=kind,
+            stream=stream,
+            ml_stage=ml_stage,
         ),
         [],
     )
+
+
+def _kind(
+    data: Dict[str, Any], requires_dates: bool, examples: List[Example], problems: List[str]
+) -> Tuple[str, Dict[str, Any], Optional[str]]:
+    """``(type, stream settings, ml_stage)``, and what is wrong with them."""
+    kind = data.get("type", "batch")
+    if kind == "hybrid":
+        problems.append(
+            "`type: hybrid`: a hybrid flow is two intents — a batch one producing the "
+            "table, and a `type: streaming` one listing that table in `from` after its "
+            "stream (it becomes a lookup). Ducta orders them from the datasets."
+        )
+        return "batch", {}, None
+    if kind not in INTENT_TYPES:
+        problems.append(f"`type` is one of {', '.join(INTENT_TYPES)} (got {kind!r})")
+        return "batch", {}, None
+    stream = data.get("stream")
+    if stream is not None and kind != "streaming":
+        problems.append("`stream` is only for `type: streaming`")
+    stream = stream if isinstance(stream, dict) else {}
+    if data.get("stream") is not None and not isinstance(data.get("stream"), dict):
+        problems.append("`stream` is a mapping: {output_mode: append, trigger: {...}}")
+    if kind == "streaming":
+        problems += _unknown(stream, _STREAM_KEYS, "stream")
+        mode = stream.get("output_mode", "append")
+        if mode not in _OUTPUT_MODES:
+            problems.append(f"stream.output_mode is one of {', '.join(_OUTPUT_MODES)}")
+        trigger = stream.get("trigger")
+        if trigger is not None and not isinstance(trigger, dict):
+            problems.append(
+                "stream.trigger is a mapping, e.g. {type: processing_time, interval: 10 seconds}"
+            )
+        if requires_dates:
+            problems.append("a streaming intent has no run window: drop `requires_dates`")
+        dated = [e.name for e in examples if e.start_date or e.end_date]
+        if dated:
+            problems.append(
+                "a streaming intent's examples take no start_date/end_date "
+                f"(in: {', '.join(dated)})"
+            )
+    ml_stage = data.get("ml_stage")
+    if ml_stage is not None and kind != "ml":
+        problems.append("`ml_stage` is only for `type: ml`")
+    if kind == "ml":
+        ml_stage = ml_stage or "feature_engineering"
+        if ml_stage not in ML_STAGES:
+            problems.append(
+                f"`ml_stage: {ml_stage}`: an intent compiles {', '.join(ML_STAGES)} only — "
+                "its rows can be stated in examples. Training and evaluation depend on "
+                "the model: write those nodes yourself (see the MLOps docs)."
+            )
+    return str(kind), dict(stream), (str(ml_stage) if kind == "ml" else None)
 
 
 def _rule_problems(rules: Dict[str, Any]) -> List[str]:
@@ -384,6 +476,30 @@ def _rule_problems(rules: Dict[str, Any]) -> List[str]:
             known = ", ".join(sorted(QUALITY_CHECKS_REGISTRY))
             problems.append(f"rules.{name}: '{kind}' is not a Ducta check (known: {known})")
     return problems
+
+
+def intent_type_of(root: Path, name: str) -> str:
+    """The ``type`` intent *name* declares (``batch`` when it says none or cannot be read)."""
+    try:
+        data = yaml.safe_load(intent_path(root, name).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return "batch"
+    kind = data.get("type") if isinstance(data, dict) else None
+    return str(kind) if kind in INTENT_TYPES else "batch"
+
+
+def intent_producers(root: Path) -> Dict[str, str]:
+    """Dataset → the intent that produces it, read from each intent file's ``produces``."""
+    out: Dict[str, str] = {}
+    for name in list_intents(root):
+        try:
+            data = yaml.safe_load(intent_path(root, name).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            continue
+        produced = data.get("produces") if isinstance(data, dict) else None
+        if isinstance(produced, str) and produced:
+            out.setdefault(produced, name)
+    return out
 
 
 def load_intent(root: Path, name: str) -> Tuple[Optional[Intent], List[str], Optional[str]]:
@@ -425,7 +541,10 @@ def project_problems(root: Path, intent: Intent, also_in_catalog: Sequence[str] 
         if pname == intent.pipeline:
             continue
         for nname, node in ((pipe or {}).get("nodes") or {}).items():
-            outs = (node or {}).get("outputs") or []
+            outs = list((node or {}).get("outputs") or [])
+            stream = (node or {}).get("stream") if isinstance(node, dict) else None
+            if isinstance(stream, dict) and isinstance(stream.get("output"), str):
+                outs.append(stream["output"])  # a stream writing it by name
             if intent.produces in outs:
                 problems.append(
                     f"'{intent.produces}' is already written by {pname}.{nname}; "
@@ -442,6 +561,8 @@ intent: 1
 want: >
   Describe the dataset in words: what one row is, which rows count, and any
   rule that is not obvious from the columns.
+# type: batch                # or streaming (the first `from` is the stream, the
+                             # others are tables it looks up), or ml (features)
 from: [{source}]             # input datasets of the catalog
 produces: {produces}         # a catalog dataset nobody else writes
 grain: []                    # the columns that identify one row

@@ -351,6 +351,8 @@ def render_plan(plan: PipelinePlan) -> str:
         lines.append(f"    writes      {node.sink}")
         if node.transform:
             lines.append(f"    transform   {node.transform}")
+        for lookup in getattr(node, "lookups", None) or []:
+            lines.append(f"    looks up    {lookup}")
         if node.quality:
             lines.append(f"    checks      {node.quality} {dot} a blocked batch is quarantined")
         if node.quarantine:

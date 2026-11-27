@@ -26,6 +26,13 @@ export interface Execution {
   model_version?: string;
   sweep_id?: string;
   sweep_index?: number;
+  /** What the run was asked for; a retry repeats it. */
+  start_date?: string | null;
+  end_date?: string | null;
+  hyperparams?: Record<string, unknown> | null;
+  sanity_only?: boolean;
+  reuse_upstream?: boolean;
+  rerun_all?: boolean;
   certificate_run_id?: string;
   /** `cli`: a run started with `ducta start`, known only from its certificate (no logs, no actions). */
   origin?: "server" | "cli";

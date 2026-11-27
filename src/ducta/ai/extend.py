@@ -47,11 +47,18 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import yaml  # type: ignore[import-untyped]
 
-from ducta.ai.builder import BASE_PROMPT, MAX_EDITABLE_CHARS, assemble, fix_scope
+from ducta.ai.builder import (
+    BASE_PROMPT,
+    MAX_EDITABLE_CHARS,
+    assemble,
+    find_pipeline_file,
+    fix_scope,
+)
 from ducta.ai.context import MAX_CHARS, build_context, refuse_credentials
 from ducta.ai.draft_paths import is_pipeline_file, where_code_goes
 from ducta.ai.drafts import Attempt, Draft, read_text, text_sha
 from ducta.ai.errors import AIConfigError
+from ducta.ai.format_notes import notes_for
 from ducta.ai.loop import (
     MIN_CONTEXT_CHARS,
     REWRITE,
@@ -98,8 +105,13 @@ def _nodes(doc: Any) -> Dict[str, Any]:
 
 
 def _is_node(spec: Any) -> bool:
-    """A mapping with ``run``: how every pipeline node starts."""
-    return isinstance(spec, dict) and isinstance(spec.get("run"), str)
+    """A mapping with ``run`` (a transform) or a ``kind`` and its block (an ingest, a stream)."""
+    if not isinstance(spec, dict):
+        return False
+    kind = spec.get("kind")
+    return isinstance(spec.get("run"), str) or (
+        kind in ("ingest", "stream") and isinstance(spec.get(kind), dict)
+    )
 
 
 def _lift_nodes(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
@@ -207,7 +219,7 @@ def _module_changes(rel: str, before: str, after: str) -> List[str]:
     out: List[str] = []
     # Statement by statement: each old one must be matched by one of the new.
     unmatched = [(ast.dump(n), n) for n in new_nodes]
-    for node, dumped in zip(old_nodes, old_dumps):
+    for node, dumped in zip(old_nodes, old_dumps, strict=True):
         found = next((i for i, (d, _n) in enumerate(unmatched) if d == dumped), None)
         if found is None:
             out.append(
@@ -461,6 +473,9 @@ def extend(
         seen[rel] = text_sha(text)
         refuse_credentials(rel, text, provider)
         parts.append(f"```{lang} file={rel}\n{(text or '').rstrip()}\n```")
+    notes = notes_for(read_text(find_pipeline_file(root, pipeline)) or "")
+    if notes:
+        parts.append(notes)
     parts.append("# What to add\n" + request.strip())
     own = sum(len(x) + 2 for x in parts)
     if own > MAX_EDITABLE_CHARS:

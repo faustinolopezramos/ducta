@@ -143,7 +143,7 @@ class ParallelCoordinator:
                 f"{total_nodes} node{'' if total_nodes == 1 else 's'}",
             )
             get_reporter().run_summary(self._summary_rows(execution_state))
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: one node's failure is recorded, the others go on
             pass
 
         logger.debug(
@@ -210,7 +210,7 @@ class ParallelCoordinator:
             logger.warning("Cancelling future for node '{}'", node_name)
             try:
                 future.cancel()
-            except Exception:
+            except Exception:  # noqa: BLE001 — logged: one node's failure is recorded, the others go on
                 logger.debug("Could not cancel future for node '{}'", node_name)
             if hard:
                 try:
@@ -235,7 +235,7 @@ class ParallelCoordinator:
 
             try:
                 get_reporter().node_started(node_name)
-            except Exception:
+            except Exception:  # noqa: BLE001 — logged: one node's failure is recorded, the others go on
                 logger.info("Starting execution of node: {}", node_name)
 
             node_ml_info = self._ml_builder.prepare_node_ml_info(node_name, ml_info)
@@ -299,7 +299,7 @@ class ParallelCoordinator:
                 processing_timeout,
                 execution_state.get_running_count(),
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: one node's failure is recorded, the others go on
             logger.error("Unexpected error in _process_completed_nodes: {}", e)
             execution_state.set_failed()
 
@@ -383,7 +383,7 @@ class ParallelCoordinator:
             self._cancel_timed_out(node_name, f"exceeded its timeout of {limit}s")
             try:
                 future.cancel()
-            except Exception:
+            except Exception:  # noqa: BLE001 — logged: one node's failure is recorded, the others go on
                 logger.debug("Could not cancel timed-out future for node '{}'", node_name)
 
         self._fail_on_execution_timeout(execution_state)
@@ -466,7 +466,7 @@ class ParallelCoordinator:
         except MissingDependencyError as mde:
             return self._handle_missing_deps_skip(node_name, execution_state, dag, mde)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — one node's failure is recorded, the others go on
             self._handle_node_failure(node_name, node_info, execution_state, e)
             return True
 
@@ -613,7 +613,7 @@ class ParallelCoordinator:
         try:
             duration = time.time() - node_info["start_time"]
             get_reporter().node_completed(node_name, duration, self._output_rows(node_info))
-        except Exception:
+        except Exception:  # noqa: BLE001 — logged: one node's failure is recorded, the others go on
             logger.info("Node '{}' completed successfully", node_name)
 
         newly_ready = self._find_newly_ready_nodes(node_name, dag, execution_state)
@@ -732,7 +732,7 @@ class ParallelCoordinator:
                 try:
                     future.result()
                     logger.info("Late completion of node '{}'", node_name)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — logged: one node's failure is recorded, the others go on
                     logger.error("Late failure of node '{}': {}", node_name, e)
                 execution_state.remove_running_future(future)
         except TimeoutError:
@@ -757,7 +757,7 @@ class ParallelCoordinator:
                 )
                 try:
                     future.cancel()
-                except Exception:
+                except Exception:  # noqa: BLE001 — ignored: one node's failure is recorded, the others go on
                     pass
 
     def _cleanup_futures(self, running_snapshot: List) -> None:
@@ -775,9 +775,9 @@ class ParallelCoordinator:
                 else:
                     try:
                         future.result(timeout=0.1)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 — ignored: one node's failure is recorded, the others go on
                         pass
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: one node's failure is recorded, the others go on
                 logger.debug("Error during cleanup of future for '{}': {}", node_name, e)
 
     def _log_ml_pipeline_summary(
@@ -813,5 +813,5 @@ class ParallelCoordinator:
                 "ML PIPELINE SUMMARY",
                 f"{len(successful_nodes)}/{len(successful_nodes) + len(failed_nodes)} nodes",
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: one node's failure is recorded, the others go on
             pass

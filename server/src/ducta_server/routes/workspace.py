@@ -72,7 +72,7 @@ async def auto_detect_workspace() -> dict:
 
             source = detect_workspace()
             auto_detected = bool(source)
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: answered as an error, the server keeps serving
             pass
 
     if not source:

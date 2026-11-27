@@ -49,7 +49,7 @@ def _read_lock_file_metadata(lock_file: Path) -> Optional[dict]:
     try:
         raw = lock_file.read_text(encoding="utf-8")
         return json.loads(raw) if raw else None
-    except Exception:
+    except Exception:  # noqa: BLE001 — falls back: lock bookkeeping is best-effort
         return None
 
 
@@ -171,7 +171,7 @@ class LockManager:
                 if lock is not None:
                     try:
                         lock.release()
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 — logged: lock bookkeeping is best-effort
                         logger.warning(f"Error releasing lock {key} on exit: {e}")
 
             for lock_file in list(self._lock_files):
@@ -307,7 +307,7 @@ class FileLock:
         except Exception:
             try:
                 os.close(fd)
-            except Exception:
+            except Exception:  # noqa: BLE001 — ignored: lock bookkeeping is best-effort
                 pass
             raise
 
@@ -402,7 +402,7 @@ class FileLock:
                     logger.debug(f"Lock released: {self.lock_file} (held: {hold_time:.3f}s)")
                 else:
                     logger.debug(f"Lock released: {self.lock_file}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: lock bookkeeping is best-effort
                 logger.warning(f"Error releasing lock {self.lock_file}: {e}")
             finally:
                 self.lock_fd = None
@@ -435,7 +435,7 @@ class FileLock:
     def __del__(self):
         try:
             self.release()
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: lock bookkeeping is best-effort
             pass
 
 

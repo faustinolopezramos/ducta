@@ -41,7 +41,7 @@ def daily(orders: DataFrame) -> DataFrame:
 | Key | Meaning |
 |---|---|
 | `nodes` | the nodes, by name |
-| `type` | `batch` (default), `ml`, `streaming`, `hybrid` |
+| `type` | optional — deduced from the nodes: only streams `streaming`, streams + others `hybrid`, a node with `ml_stage`/`model` `ml`, else `batch`. Declared, it must run the nodes (`batch` with a stream node is an error) |
 | `requires_dates` | `true` (default) — set `false` for pipelines that process everything |
 | `depends_on` | pipelines to run before this one (a chain); with `reuse_if_materialized: true` an upstream whose outputs are still valid is skipped |
 | `spark_config` | Spark settings for this pipeline only |
@@ -72,13 +72,17 @@ Rules the validator enforces:
 
 - **Node names are unique across the whole project**, and a node belongs to one pipeline.
 - Every dataset in `inputs`/`outputs` must be in the catalog.
-- Each `inputs` key must be a **parameter of the function** (checked by
+- Each `inputs` key must be a **parameter of the function**, and every parameter
+  without a default must be filled by an `inputs` key (both checked by
   `ducta config validate` without running anything). Ducta also passes `start_date`
   and `end_date` (the run's window) and, in ML pipelines, `ml_context`, to a function
   that declares them or takes `**kwargs`.
 - A dataset is written by one node only.
 - No cycles — through data, `after`, or `depends_on`.
 - Order comes from the data: nodes with no path between them run in parallel.
+- Connect nodes by **dataset name, never by path** — streams too (below). `ducta check`
+  warns (`Wiring:`) about a dataset no node writes and that has no path of its own,
+  naming the closest one that is written.
 
 ## Other node kinds (no Python)
 
@@ -96,7 +100,11 @@ land_orders:
 ```
 
 **Stream** — Structured Streaming (see [streaming](streaming.md)): `kind: stream` with a
-`stream:` block (`input`, `transform`, `model`, `output`, `streaming`).
+`stream:` block (`input`, `transform`, `model`, `output`, `streaming`). `input`/`output`
+can be a catalog dataset's name (`output: bronze.shop.events`): that connects the stream
+to the nodes reading or writing it. The static side of a stream-static join goes in
+`lookups: {customers: silver.crm.customers}` (read with `ducta.stream.read_lookup`).
+A stream node never takes `outputs:` (error).
 
 Each kind accepts only its own keys: an `ingest` node with `run:` is an error.
 

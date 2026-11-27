@@ -419,7 +419,7 @@ class AICommands:
         provider = make_provider(config)
         if not config.is_local:
             console.print(
-                f"The eval sends Ducta's {evals.TEMPLATE} template project (no files of yours) "
+                f"The eval sends {evals.templates_sent(cases)} (no files of yours) "
                 f"to {config.endpoint}, {len(cases) * repeat} run(s), several requests each."
             )
             if not _confirm("Run it?", getattr(parsed_args, "yes", False)):

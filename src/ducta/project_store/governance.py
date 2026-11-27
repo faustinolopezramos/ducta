@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Iterable, List, Optional
 
 from ducta.setting.problems import Problem
+from ducta.setting.project.validation import node_reads, node_writes
 
 PROTECTED_PERMISSION = "pipeline.execute.protected"
 DEFAULT_PROTECTED = ("prod", "production")
@@ -112,11 +113,10 @@ def governance_problems(project: Any) -> List[Problem]:
     built_from: dict[str, set[str]] = {}
     for pname, pipeline in project.pipelines.items():
         for node in pipeline.nodes.values():
-            raw = getattr(node, "inputs", None) or {}
-            inputs = [str(ds) for ds in (raw.values() if isinstance(raw, dict) else raw)]
+            inputs = [str(ds) for ds in node_reads(node)]
             for ds in inputs:
                 readers.setdefault(ds, set()).add(pname)
-            for ds in getattr(node, "outputs", None) or []:
+            for ds in node_writes(node):
                 writers[str(ds)] = pname
                 built_from.setdefault(str(ds), set()).update(inputs)
         if settings.missing_owner and not (pipeline.metadata or {}).get("owner"):

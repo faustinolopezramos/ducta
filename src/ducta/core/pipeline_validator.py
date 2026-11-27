@@ -193,7 +193,7 @@ class PipelineValidator:
 
             validation_result["is_valid"] = len(validation_result["errors"]) == 0
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — falls back: bookkeeping is best-effort
             validation_result["is_valid"] = False
             validation_result["errors"].append(f"Validation failed with error: {str(e)}")
 

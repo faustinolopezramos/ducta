@@ -79,4 +79,19 @@ def require_allowed(root: Path, config: AIConfig) -> None:
         )
 
 
-__all__ = ["project_policy", "require_allowed"]
+def ai_available(root: Path) -> bool:
+    """Whether a model is configured on this machine and the project lets it be used.
+
+    For hints only (``ducta check`` naming ``ducta ai fix``): never raises, reads
+    two small files, and sends nothing anywhere.
+    """
+    from ducta.ai.config import load_config
+
+    try:
+        require_allowed(root, load_config())
+    except Exception:  # noqa: BLE001 — no model, no project policy: no hint
+        return False
+    return True
+
+
+__all__ = ["ai_available", "project_policy", "require_allowed"]

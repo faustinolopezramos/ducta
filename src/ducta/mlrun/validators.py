@@ -85,7 +85,7 @@ class PathValidator:
                 raise ValidationError(
                     f"Path '{path}' resolves to '{full_path}' which is outside "
                     f"base directory '{base_resolved}'. Original error: {e}"
-                )
+                ) from e
 
             return full_path
 
@@ -492,7 +492,7 @@ class ArtifactValidator:
                 artifact_path_obj, framework, trust_artifact_source
             )
         except Exception as e:
-            raise ValidationError(f"Cannot load artifact with framework '{framework}': {e}")
+            raise ValidationError(f"Cannot load artifact with framework '{framework}': {e}") from e
 
     @staticmethod
     def _lightweight_validate(artifact_path: Path, framework: str) -> None:
@@ -682,15 +682,15 @@ class ArtifactValidator:
         try:
             ArtifactValidator._load_pickle(artifact_path)
             return
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: any loader failure means the artifact cannot be loaded
             pass
 
         try:
             import joblib  # type: ignore
-        except ImportError:
-            raise ValueError("Cannot load as pickle and joblib not available")
+        except ImportError as exc:
+            raise ValueError("Cannot load as pickle and joblib not available") from exc
 
         try:
             joblib.load(artifact_path)
         except Exception as e:
-            raise ValueError(f"Cannot load as pickle or joblib: {e}")
+            raise ValueError(f"Cannot load as pickle or joblib: {e}") from e

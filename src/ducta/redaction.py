@@ -130,7 +130,7 @@ def is_secret_name(name: Any) -> bool:
         return False
     if any(p in _SECRET_PARTS for p in parts):
         return True
-    return any(a + b in _SECRET_PAIRS for a, b in zip(parts, parts[1:]))
+    return any(a + b in _SECRET_PAIRS for a, b in zip(parts, parts[1:], strict=False))
 
 
 #: Values that are placeholders, not secrets.

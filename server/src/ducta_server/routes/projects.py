@@ -24,7 +24,7 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Optional, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -35,7 +35,6 @@ from ducta_server.dependencies import (
     CurrentUserDep,
     ExecutionManagerDep,
     NodeServiceDep,
-    SourcePathDep,
     WorkspaceManagerDep,
     require_permission,
 )
@@ -49,7 +48,7 @@ from ducta_server.models.execution import (
     SweepResponse,
 )
 from ducta_server.models.node_schema import PipelineNodeSchemaResponse, PipelineNodesSchemaResponse
-from ducta_server.models.problems import ProblemModel, problem_models
+from ducta_server.models.problems import ProblemModel
 from ducta_server.models.project import (
     ImportProjectRequest,
     ProjectCreateRequest,
@@ -58,7 +57,14 @@ from ducta_server.models.project import (
     ProjectUpdateRequest,
 )
 from ducta_server.models.spec import PipelineSpec, pipeline_node_names, validate_pipeline
-from ducta_server.services.dataset_service import DatasetService
+
+# Shared with the project_* route modules (ai.py and sentinel.py import ProjectServiceDep here).
+from ducta_server.routes._project_deps import (  # noqa: F401 — the _svc factories are dependency_overrides keys
+    DatasetServiceDep,
+    ProjectServiceDep,
+    _dataset_svc,
+    _project_svc,
+)
 from ducta_server.services.dependency_graph import DependencyEdge, build_dependency_graph
 from ducta_server.services.node_schema_service import NodeSchemaService
 from ducta_server.services.project import ProjectService
@@ -66,32 +72,12 @@ from ducta_server.utils.validators import validate_environment_name, validate_id
 from ducta_server.workspace.manager import WorkspaceManager
 from ducta_server.workspace.preflight import (
     PreflightValidator,
-    run_deep_preflight,
-    run_stream_plan,
 )
 
 if TYPE_CHECKING:
-    from ducta_server.services.comments import LocalCommentStore
+    pass
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
-
-
-def _project_svc(source_path: SourcePathDep) -> ProjectService:
-    return ProjectService(source_path)
-
-
-ProjectServiceDep = Annotated[ProjectService, Depends(_project_svc)]
-
-
-def _dataset_svc(
-    source_path: SourcePathDep,
-    project_svc: ProjectServiceDep,
-    node_svc: NodeServiceDep,
-) -> DatasetService:
-    return DatasetService(source_path, project_svc, node_svc)
-
-
-DatasetServiceDep = Annotated[DatasetService, Depends(_dataset_svc)]
 
 
 # ═══════════════════════════════════════════════════════════
@@ -755,507 +741,6 @@ async def get_project_metrics(
     return await asyncio.to_thread(compute)
 
 
-# ── Node templates ───────────────────────────────────────
-
-
-@router.get(
-    "/{project_id}/templates/nodes",
-    summary="The project's node templates (templates/nodes/*.yaml)",
-    dependencies=[Depends(require_permission("project.read"))],
-)
-async def list_node_templates(project_id: str, svc: ProjectServiceDep) -> Dict[str, Any]:
-    from ducta.setting.project.defaults import NODE_TEMPLATES_DIR, template_param_values
-    from ducta.setting.project.files import load
-
-    root = svc.store(project_id).root
-    out: List[Dict[str, Any]] = []
-    folder = root / NODE_TEMPLATES_DIR
-    for path in sorted(folder.glob("*.y*ml")) if folder.is_dir() else []:
-        try:
-            doc = load(path)
-        except Exception as e:  # noqa: BLE001 — a broken template is listed as broken
-            out.append({"name": path.stem, "file": str(path.relative_to(root)), "error": str(e)})
-            continue
-        declared = (doc.get("params") or {}) if isinstance(doc, dict) else {}
-        defaults = template_param_values(declared) if isinstance(declared, dict) else {}
-        out.append(
-            {
-                "name": path.stem,
-                "file": str(path.relative_to(root)),
-                "description": doc.get("description") if isinstance(doc, dict) else None,
-                "params": [
-                    {
-                        "name": k,
-                        "required": v in (None, "<required>"),
-                        "default": None if v in (None, "<required>") else v,
-                    }
-                    for k, v in defaults.items()
-                ],
-                "run": (doc.get("node") or {}).get("run") if isinstance(doc, dict) else None,
-            }
-        )
-    return {"templates": out}
-
-
-@router.get(
-    "/{project_id}/templates/pipelines",
-    summary="The project's subpipelines (templates/pipelines/*.yaml)",
-    dependencies=[Depends(require_permission("project.read"))],
-)
-async def list_pipeline_templates(project_id: str, svc: ProjectServiceDep) -> Dict[str, Any]:
-    from ducta.setting.project.defaults import PIPELINE_TEMPLATES_DIR, template_param_values
-    from ducta.setting.project.files import load
-
-    root = svc.store(project_id).root
-    folder = root / PIPELINE_TEMPLATES_DIR
-    out: List[Dict[str, Any]] = []
-    for path in sorted(folder.glob("*.y*ml")) if folder.is_dir() else []:
-        try:
-            doc = load(path)
-        except Exception as e:  # noqa: BLE001 — a broken subpipeline is listed as broken
-            out.append({"name": path.stem, "file": str(path.relative_to(root)), "error": str(e)})
-            continue
-        declared = (doc.get("params") or {}) if isinstance(doc, dict) else {}
-        defaults = template_param_values(declared) if isinstance(declared, dict) else {}
-        out.append(
-            {
-                "name": path.stem,
-                "file": str(path.relative_to(root)),
-                "description": doc.get("description") if isinstance(doc, dict) else None,
-                "nodes": list((doc.get("nodes") or {}).keys()) if isinstance(doc, dict) else [],
-                "params": [
-                    {
-                        "name": k,
-                        "required": v in (None, "<required>"),
-                        "default": None if v in (None, "<required>") else v,
-                    }
-                    for k, v in defaults.items()
-                ],
-            }
-        )
-    return {"templates": out}
-
-
-class ExtractSubpipelineRequest(BaseModel):
-    template: str = Field(min_length=1, max_length=80)
-    nodes: List[str] = Field(min_length=1)
-    expected_sha: Optional[str] = None
-
-
-@router.post(
-    "/{project_id}/pipelines/{pipeline_name}/extract-subpipeline",
-    summary="Move nodes into a subpipeline and use it in their place",
-    description="Writes templates/pipelines/<template>.yaml with the nodes as they are and "
-    "replaces them with one `use: pipeline:<template>` node. The expanded pipeline is the same "
-    "(names and datasets kept). One validated transaction.",
-    dependencies=[Depends(require_permission("pipeline.write"))],
-)
-async def extract_subpipeline(
-    project_id: str, pipeline_name: str, body: ExtractSubpipelineRequest, svc: ProjectServiceDep
-) -> Dict[str, Any]:
-    store = svc.store(project_id)
-    path = await asyncio.to_thread(
-        store.extract_subpipeline, pipeline_name, body.nodes, body.template, body.expected_sha
-    )
-    return {"template": body.template, "file": str(path.relative_to(store.root))}
-
-
-class ExtractTemplateRequest(BaseModel):
-    template: str = Field(min_length=1, max_length=80)
-    params: List[str] = Field(default_factory=list, description="Node keys that become parameters")
-    expected_sha: Optional[str] = None
-
-
-@router.post(
-    "/{project_id}/pipelines/{pipeline_name}/nodes/{node_name}/extract-template",
-    summary="Move a node's configuration into a reusable node template",
-    description=(
-        "Writes templates/nodes/<template>.yaml with the node's configuration and rewrites "
-        "the node as `use: <template>` (its inputs, outputs and depends_on stay). Each key "
-        "in `params` becomes a template parameter set by the node's `with`. One validated "
-        "transaction: if the project would not load afterwards, nothing changes."
-    ),
-    dependencies=[Depends(require_permission("pipeline.write"))],
-)
-async def extract_node_template(
-    project_id: str,
-    pipeline_name: str,
-    node_name: str,
-    body: ExtractTemplateRequest,
-    svc: ProjectServiceDep,
-) -> Dict[str, Any]:
-    store = svc.store(project_id)
-    path = await asyncio.to_thread(
-        store.extract_node_template,
-        pipeline_name,
-        node_name,
-        body.template,
-        body.params,
-        body.expected_sha,
-    )
-    return {"template": body.template, "file": str(path.relative_to(store.root))}
-
-
-# ── Tests from a run ─────────────────────────────────────
-
-
-def _code_entry(svc: Any, project_id: str, node: str) -> Dict[str, Any]:
-    from ducta.project_store.code_index import build_code_index
-
-    index = build_code_index(svc.store(project_id), svc.workspace_path)
-    entry = next((n for n in index["nodes"] if n["node"] == node), None)
-    if entry is None:
-        raise HTTPException(status_code=404, detail=f"Node '{node}' runs no project function")
-    return cast(Dict[str, Any], entry)
-
-
-class SnapshotTestRequest(BaseModel):
-    env: str = "dev"
-    rows: int = Field(default=20, ge=1, le=1000)
-    overwrite: bool = False
-
-
-@router.post(
-    "/{project_id}/nodes/{node_name}/tests/snapshot",
-    summary="Generate a snapshot test for a node from its materialized inputs",
-    description=(
-        "Writes the first `rows` rows of each input (as materialized in `env`) to "
-        "tests/fixtures/<node>/ and tests/test_<node>_snapshot.py, which runs the node's "
-        "function on them and pins the output's columns. Refuses to overwrite an existing "
-        "test unless `overwrite`. The `metadata.pii` columns are written as stand-ins "
-        "(listed in `masked`); a protected `env` takes `data.read.protected`."
-    ),
-    dependencies=[Depends(require_permission("pipeline.write"))],
-)
-async def generate_node_snapshot_test(
-    project_id: str,
-    node_name: str,
-    body: SnapshotTestRequest,
-    svc: ProjectServiceDep,
-    current_user: CurrentUserDep,
-) -> Dict[str, Any]:
-    from ducta.runs.node_tests import generate_snapshot_test
-    from ducta_server.services.data_access import check_can_read_rows
-
-    with http_error_on(400):
-        validate_environment_name(body.env)
-    # Fixtures are rows copied into the workspace, where the file API serves them to
-    # every role: a protected environment's rows take the permission its preview takes.
-    # (Their metadata.pii columns are written as stand-ins, whoever asks.)
-    check_can_read_rows(current_user, body.env, svc.store(project_id).root)
-
-    def make() -> Dict[str, Any]:
-        entry = _code_entry(svc, project_id, node_name)
-        store = svc.store(project_id)
-        outputs: List[str] = []
-        for p in store.project().pipelines.values():
-            if node_name in p.nodes:
-                outputs = list(getattr(p.nodes[node_name], "outputs", None) or [])
-        return generate_snapshot_test(
-            project_root=store.root,
-            env=body.env,
-            node=node_name,
-            module=entry["module"],
-            function=entry["function"],
-            source_file=store.root / entry["file"],
-            inputs=entry.get("inputs") or {},
-            output=outputs[0] if outputs else None,
-            rows=body.rows,
-            overwrite=body.overwrite,
-        )
-
-    try:
-        return await asyncio.to_thread(make)
-    except FileExistsError as e:
-        raise HTTPException(status_code=409, detail=f"{e} exists — regenerate to replace it") from e
-    except LookupError as e:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Not materialized: {e}. Run the pipeline in this environment first.",
-        ) from e
-
-
-@router.get(
-    "/{project_id}/nodes/{node_name}/tests",
-    summary="The test files that cover a node",
-    dependencies=[Depends(require_permission("node.read"))],
-)
-async def list_node_tests(
-    project_id: str, node_name: str, svc: ProjectServiceDep
-) -> Dict[str, Any]:
-    from ducta.runs.node_tests import tests_for
-
-    entry = await asyncio.to_thread(_code_entry, svc, project_id, node_name)
-    return {"files": tests_for(svc.store(project_id).root, node_name, entry["function"])}
-
-
-class RunTestsRequest(BaseModel):
-    node: Optional[str] = Field(default=None, description="Run the tests that cover this node")
-    paths: List[str] = Field(default_factory=list, description="Or these test files / node ids")
-
-
-@router.post(
-    "/{project_id}/tests/run",
-    summary="Run the project's tests (for one node, some files, or all) with pytest",
-    description=(
-        "Runs pytest in the project directory with the API's Python and returns each test's "
-        "outcome with the file:line where it failed. Tests run project code: it needs "
-        "`pipeline.execute`."
-    ),
-    dependencies=[Depends(require_permission("pipeline.execute"))],
-)
-async def run_project_tests(
-    project_id: str, body: RunTestsRequest, svc: ProjectServiceDep
-) -> Dict[str, Any]:
-    from ducta.runs.node_tests import run_tests, tests_for
-
-    root = svc.store(project_id).root
-    targets = list(body.paths)
-    if body.node:
-        entry = await asyncio.to_thread(_code_entry, svc, project_id, body.node)
-        targets += tests_for(root, body.node, entry["function"])
-        if not targets:
-            return {
-                "ok": True,
-                "tests": [],
-                "summary": {},
-                "output": "No tests cover this node yet.",
-            }
-    for t in targets:
-        target = (root / t.split("::")[0]).resolve()
-        if root.resolve() not in target.parents:
-            raise HTTPException(status_code=400, detail=f"{t} is outside the project")
-    from ducta_server.execution.child_runner import child_environment
-
-    return await asyncio.to_thread(run_tests, root, targets, env=child_environment())
-
-
-# ── Quality: a node's checks, tried on its data ──────────
-
-
-@router.get(
-    "/{project_id}/pipelines/{pipeline_name}/nodes/{node_name}/quality",
-    summary="A node's quality block as written, and the datasets it writes",
-    dependencies=[Depends(require_permission("node.read"))],
-)
-async def get_node_quality(
-    project_id: str, pipeline_name: str, node_name: str, svc: ProjectServiceDep
-) -> Dict[str, Any]:
-    from ducta.setting.project.loader import read_project
-
-    root = svc.store(project_id).root
-
-    def read() -> Dict[str, Any]:
-        located = read_project(root, expand=False)
-        node = ((located.pipelines.get(pipeline_name) or {}).get("nodes") or {}).get(node_name)
-        if not isinstance(node, dict):
-            raise HTTPException(
-                status_code=404, detail=f"Node '{node_name}' is not written in '{pipeline_name}'"
-            )
-        outputs = node.get("outputs") or []
-        return {
-            "quality": node.get("quality"),
-            "outputs": list(outputs) if isinstance(outputs, list) else [],
-            "uses_template": node.get("use"),
-            "kind": node.get("kind", "transform"),
-            "ingest": node.get("ingest"),
-        }
-
-    return await asyncio.to_thread(read)
-
-
-_SQL_DIALECTS = {
-    "sqlserver": "tsql",
-    "postgresql": "postgres",
-    "mysql": "mysql",
-    "mariadb": "mysql",
-    "oracle": "oracle",
-    "snowflake": "snowflake",
-}
-
-
-@router.get(
-    "/{project_id}/pipelines/{pipeline_name}/nodes/{node_name}/column-lineage",
-    summary="Which source columns each column an ingest node writes comes from",
-    description="From the node's query (parsed with sqlglot, in its connection's dialect) or "
-    "its table and columns. Python transforms are not analysed.",
-    dependencies=[Depends(require_permission("node.read"))],
-)
-async def get_column_lineage(
-    project_id: str, pipeline_name: str, node_name: str, svc: ProjectServiceDep
-) -> Dict[str, Any]:
-    from ducta.setting.connections import IngestionService
-    from ducta.setting.project.loader import read_project
-    from ducta_server.services.column_lineage import ingest_column_lineage
-
-    root = svc.store(project_id).root
-
-    def run() -> Dict[str, Any]:
-        located = read_project(root, expand=False)
-        node = ((located.pipelines.get(pipeline_name) or {}).get("nodes") or {}).get(node_name)
-        if not isinstance(node, dict) or not isinstance(node.get("ingest"), dict):
-            return {"columns": [], "note": "Only ingest nodes (SQL) have column lineage here"}
-        ingest = node["ingest"]
-        dialect = None
-        try:
-            kind = IngestionService(root).get_connection(str(ingest.get("source"))).get("type")
-            dialect = _SQL_DIALECTS.get(str(kind or "").lower())
-        except Exception:  # noqa: BLE001 — unknown connection: generic SQL
-            pass
-        return {**ingest_column_lineage(ingest, dialect), "dialect": dialect}
-
-    return await asyncio.to_thread(run)
-
-
-class TryChecksRequest(BaseModel):
-    dataset: str
-    env: str = "dev"
-    checks: Dict[str, Any] = Field(description="check name → its parameters, as in a quality block")
-    rows: int = Field(default=10_000, ge=1, le=1_000_000)
-
-
-@router.post(
-    "/{project_id}/quality/try",
-    summary="Try quality checks on a dataset's data, without saving them or a report",
-    description=(
-        "Reads up to `rows` rows of `dataset` as materialized in `env` and runs `checks` on "
-        "them: what a draft of a quality block would say about the data there now."
-    ),
-    dependencies=[Depends(require_permission("quality.run"))],
-)
-async def try_quality_checks(
-    project_id: str, body: TryChecksRequest, svc: ProjectServiceDep, current_user: CurrentUserDep
-) -> Dict[str, Any]:
-    from ducta.runs.dataset_preview import PreviewUnavailable, dataset_location, read_frame
-    from ducta_server.services.data_access import (
-        check_can_read_rows,
-        hidden_columns,
-        names_in,
-        refuse_hidden,
-    )
-
-    with http_error_on(400):
-        validate_environment_name(body.env)
-    root = svc.store(project_id).root
-    check_can_read_rows(current_user, body.env, root)
-    refuse_hidden(names_in(body.checks), hidden_columns(current_user, root, body.env, body.dataset))
-
-    def run() -> Dict[str, Any]:
-        import tempfile
-
-        from ducta.check import ValidationPhaseRunner
-
-        try:
-            path, fmt = dataset_location(root, body.env, body.dataset)
-            df, _cols, total = read_frame(path, fmt, body.rows)
-        except KeyError as e:
-            raise HTTPException(status_code=404, detail=f"No dataset '{body.dataset}'") from e
-        except PreviewUnavailable as e:
-            raise HTTPException(status_code=409, detail=str(e)) from e
-        # A scratch workspace: trying checks must not leave reports behind.
-        from ducta.check.core import QualityChecksFailed
-
-        with tempfile.TemporaryDirectory(prefix="ducta-try-") as tmp:
-            runner = ValidationPhaseRunner(workspace_path=tmp, fail_fast=False)
-            try:
-                report = runner.run(
-                    dataset_name=body.dataset, df=df, config={"checks": body.checks}
-                )
-                results = report.to_dict().get("results") or []
-            except QualityChecksFailed as failed:  # failing checks are the answer, not an error
-                results = failed.to_dict()["results"]
-        for r in results:
-            # Trying runs on pandas; a check that needs Spark (SQL rules) was not
-            # tried — reporting it as failed would blame the data for the engine.
-            errors = ((r.get("details") or {}).get("rule_errors") or {}).values()
-            if errors and all("only supported for spark" in str(e).lower() for e in errors):
-                params = body.checks.get(r.get("check_name"), {}) or {}
-                try:
-                    from ducta_server.services.failing_rows import failing_mask
-
-                    failing = int(failing_mask(df, "business_rules", params).sum())
-                except Exception:  # noqa: BLE001 — a rule not interpreted here (sql_rules)
-                    r["passed"] = None
-                    r["not_tried"] = True
-                    r["message"] = (
-                        "Not tried here: these SQL rules run on Spark, in a real or sample run"
-                    )
-                    continue
-                allowed = int(params.get("max_failures_allowed") or 0)
-                r["passed"] = failing <= allowed
-                r["message"] = (
-                    f"{failing} row(s) break the rules"
-                    + (f" (up to {allowed} allowed)" if allowed else "")
-                    + " — evaluated here on the sampled rows"
-                )
-        return {
-            "dataset": body.dataset,
-            "env": body.env,
-            "passed": all(r.get("passed") is not False for r in results),
-            "results": results,
-            "sampled_rows": len(df),
-            "total_rows": total,
-        }
-
-    with http_error_on(422, ValueError):
-        return await asyncio.to_thread(run)
-
-
-class FailingRowsRequest(BaseModel):
-    dataset: str
-    env: str = "dev"
-    check: str
-    params: Dict[str, Any] = Field(default_factory=dict)
-    rows: int = Field(default=100_000, ge=1, le=1_000_000, description="Rows to scan")
-    limit: int = Field(default=50, ge=1, le=1000, description="Failing rows to return")
-
-
-@router.post(
-    "/{project_id}/quality/failing-rows",
-    summary="The rows a quality check fails on",
-    description="For checks whose verdict is about rows (null_rate, range, duplicates, "
-    "prediction_contract, SQL business_rules): the failing rows of `dataset` as materialized "
-    "in `env`, up to `limit`, and how many there are among the rows scanned.",
-    dependencies=[Depends(require_permission("quality.read"))],
-)
-async def get_failing_rows(
-    project_id: str, body: FailingRowsRequest, svc: ProjectServiceDep, current_user: CurrentUserDep
-) -> Dict[str, Any]:
-    from ducta.runs.dataset_preview import PreviewUnavailable, dataset_location, read_frame
-    from ducta_server.services.data_access import (
-        check_can_read_rows,
-        hidden_columns,
-        mask_rows,
-        names_in,
-        refuse_hidden,
-    )
-    from ducta_server.services.failing_rows import failing_rows
-
-    with http_error_on(400):
-        validate_environment_name(body.env)
-    root = svc.store(project_id).root
-    check_can_read_rows(current_user, body.env, root)
-    hidden = hidden_columns(current_user, root, body.env, body.dataset)
-    refuse_hidden(names_in(body.params), hidden)
-
-    def run() -> Dict[str, Any]:
-        try:
-            path, fmt = dataset_location(root, body.env, body.dataset)
-            df, _cols, _total = read_frame(path, fmt, body.rows)
-        except KeyError as e:
-            raise HTTPException(status_code=404, detail=f"No dataset '{body.dataset}'") from e
-        except PreviewUnavailable as e:
-            raise HTTPException(status_code=409, detail=str(e)) from e
-        try:
-            out = failing_rows(df, body.check, body.params, body.limit)
-            out["rows"] = mask_rows(out["rows"], hidden)
-            return out
-        except (ValueError, KeyError) as e:
-            raise HTTPException(status_code=422, detail=str(e)) from e
-
-    return await asyncio.to_thread(run)
-
-
 # ── Where things are written ─────────────────────────────
 
 
@@ -1315,148 +800,6 @@ async def get_governance(
     }
 
 
-# ── Comments ─────────────────────────────────────────────
-
-
-def _comment_store(svc: Any, project_id: str) -> "LocalCommentStore":
-    from ducta_server.services.comments import LocalCommentStore
-
-    return LocalCommentStore(svc.store(project_id).root)
-
-
-def _author(user: Any, root: Path) -> str:
-    """Who is commenting: the signed-in user, or — on a local server without
-    accounts — the name git knows the developer by."""
-    if get_settings().auth_enabled:
-        return str(user.username)
-    try:
-        from git import Repo
-
-        with Repo(root, search_parent_directories=True) as repo:
-            return str(repo.config_reader().get_value("user", "name", user.username))
-    except Exception:  # noqa: BLE001 — no repo, no name: the account name will do
-        return str(user.username)
-
-
-class CommentRequest(BaseModel):
-    anchor: Dict[str, Any] = Field(
-        description="{pipeline, node} for a node, or {file, line} for a line of code"
-    )
-    body: str = Field(min_length=1, max_length=10_000)
-
-
-class ReplyRequest(BaseModel):
-    body: str = Field(min_length=1, max_length=10_000)
-
-
-class ResolveRequest(BaseModel):
-    resolved: bool = True
-
-
-@router.get(
-    "/{project_id}/comments",
-    summary="Comment threads on the project's nodes and code",
-    dependencies=[Depends(require_permission("project.read"))],
-)
-async def list_comments(
-    project_id: str,
-    svc: ProjectServiceDep,
-    node: Optional[str] = None,
-    pipeline: Optional[str] = None,
-    file: Optional[str] = None,
-    include_resolved: bool = True,
-) -> Dict[str, Any]:
-    threads = _comment_store(svc, project_id).list(node=node, pipeline=pipeline, file=file)
-    if not include_resolved:
-        threads = [t for t in threads if not t.resolved]
-    return {"threads": [t.to_dict() for t in threads]}
-
-
-@router.post(
-    "/{project_id}/comments",
-    summary="Start a comment thread on a node or a line of code",
-    dependencies=[Depends(require_permission("pipeline.write"))],
-)
-async def add_comment(
-    project_id: str, body: CommentRequest, svc: ProjectServiceDep, current_user: CurrentUserDep
-) -> Dict[str, Any]:
-    store = _comment_store(svc, project_id)
-    with http_error_on(400, ValueError):
-        thread = store.add(body.anchor, _author(current_user, store.dir.parent.parent), body.body)
-    return thread.to_dict()
-
-
-@router.post(
-    "/{project_id}/comments/{thread_id}/replies",
-    summary="Reply to a comment thread",
-    dependencies=[Depends(require_permission("pipeline.write"))],
-)
-async def reply_to_comment(
-    project_id: str,
-    thread_id: str,
-    body: ReplyRequest,
-    svc: ProjectServiceDep,
-    current_user: CurrentUserDep,
-) -> Dict[str, Any]:
-    from ducta_server.services.comments import CommentNotFound
-
-    store = _comment_store(svc, project_id)
-    try:
-        with http_error_on(400, ValueError):
-            thread = store.reply(
-                thread_id, _author(current_user, store.dir.parent.parent), body.body
-            )
-    except CommentNotFound as e:
-        raise HTTPException(status_code=404, detail="No such comment thread") from e
-    return thread.to_dict()
-
-
-@router.patch(
-    "/{project_id}/comments/{thread_id}",
-    summary="Resolve or reopen a comment thread",
-    dependencies=[Depends(require_permission("pipeline.write"))],
-)
-async def resolve_comment(
-    project_id: str,
-    thread_id: str,
-    body: ResolveRequest,
-    svc: ProjectServiceDep,
-    current_user: CurrentUserDep,
-) -> Dict[str, Any]:
-    from ducta_server.services.comments import CommentNotFound
-
-    store = _comment_store(svc, project_id)
-    try:
-        thread = store.resolve(
-            thread_id, _author(current_user, store.dir.parent.parent), body.resolved
-        )
-    except CommentNotFound as e:
-        raise HTTPException(status_code=404, detail="No such comment thread") from e
-    return thread.to_dict()
-
-
-@router.delete(
-    "/{project_id}/comments/{thread_id}",
-    summary="Delete a comment thread (its author, or an admin)",
-    dependencies=[Depends(require_permission("pipeline.write"))],
-)
-async def delete_comment(
-    project_id: str, thread_id: str, svc: ProjectServiceDep, current_user: CurrentUserDep
-) -> Dict[str, Any]:
-    from ducta_server.services.comments import CommentNotFound
-
-    store = _comment_store(svc, project_id)
-    try:
-        thread = store.get(thread_id)
-    except CommentNotFound as e:
-        raise HTTPException(status_code=404, detail="No such comment thread") from e
-    me = _author(current_user, store.dir.parent.parent)
-    if thread.author != me and "admin" not in (current_user.roles or []):
-        raise HTTPException(status_code=403, detail="Only its author or an admin deletes a thread")
-    store.delete(thread_id)
-    return {"deleted": thread_id}
-
-
 # ── Debugger ─────────────────────────────────────────────
 
 
@@ -1497,85 +840,6 @@ async def get_debugger(project_id: str, manager: WorkspaceManagerDep) -> Dict[st
         "root": str(root.resolve()),
         "vscode": debugger.attach_config(root, port),
     }
-
-
-# ── Alerts ───────────────────────────────────────────────
-
-
-@router.get(
-    "/{project_id}/alerts",
-    summary="The project's alert rules (`alerts:` in ducta.yaml)",
-    dependencies=[Depends(require_permission("project.read"))],
-)
-async def get_alert_rules(project_id: str, svc: ProjectServiceDep) -> Dict[str, Any]:
-    import os
-
-    rules = svc.store(project_id).project().project.alerts
-    out = []
-    for rule in rules:
-        channels = []
-        for c in rule.channels:
-            var = c.webhook_env or c.url_env
-            channels.append(
-                {
-                    **c.model_dump(),
-                    # Whether the secret is there — never its value.
-                    "configured": bool(os.environ.get(var))
-                    if var
-                    else bool(os.environ.get("DUCTA_SMTP_HOST")),
-                }
-            )
-        out.append({"when": list(rule.when), "pipelines": rule.pipelines, "channels": channels})
-    return {"rules": out}
-
-
-class AlertTestRequest(BaseModel):
-    rule: int = Field(ge=0, description="Index of the rule in `alerts:`")
-
-
-@router.post(
-    "/{project_id}/alerts/test",
-    summary="Send a test message through one rule's channels",
-    dependencies=[Depends(require_permission("project.write"))],
-)
-async def test_alert_rule(
-    project_id: str, body: AlertTestRequest, svc: ProjectServiceDep
-) -> Dict[str, Any]:
-    from ducta.runs.alerts import AlertEvent, deliver
-
-    rules = svc.store(project_id).project().project.alerts
-    if body.rule >= len(rules):
-        raise HTTPException(status_code=404, detail=f"There is no alert rule #{body.rule}")
-    rule = rules[body.rule]
-    event = AlertEvent(
-        kind=rule.when[0],
-        project=project_id,
-        pipeline=rule.pipelines[0].replace("*", "example"),
-        env="test",
-        summary="This is a test alert from Ducta — nothing failed.",
-    )
-    return {"results": await asyncio.to_thread(deliver, event, [rule])}
-
-
-@router.post(
-    "/{project_id}/alerts/check",
-    summary="Alert on pipelines late for their SLA (call it from a schedule)",
-    description=(
-        "For every pipeline with `metadata.sla` whose last success in `env` is too old, "
-        "send the rules listening for `sla_miss`. Meant to be called periodically — a "
-        "schedule, cron — since nothing else notices that a run did not happen."
-    ),
-    dependencies=[Depends(require_permission("pipeline.execute"))],
-)
-async def check_alerts(
-    project_id: str, svc: ProjectServiceDep, manager: WorkspaceManagerDep, env: str = "prod"
-) -> Dict[str, Any]:
-    from ducta_server.services.alerts import check_sla
-
-    with http_error_on(400):
-        validate_environment_name(env)
-    store = svc.store(project_id)
-    return await asyncio.to_thread(check_sla, project_id, store, env)
 
 
 # ── Canvas edits ──────────────────────────────────────────
@@ -1707,185 +971,6 @@ async def get_code_index(project_id: str, svc: ProjectServiceDep) -> CodeIndexRe
     svc.get_project(project_id)
     index = await asyncio.to_thread(build_code_index, svc.store(project_id), svc.workspace_path)
     return CodeIndexResponse.model_validate(index)
-
-
-# ── Deep preflight ────────────────────────────────────────
-
-
-class PreflightResponse(BaseModel):
-    """Structured result of the deep preflight (same checks as `ducta config validate`)."""
-
-    ok: bool = Field(description="True when no blocking errors were found")
-    pipeline: str
-    errors: list[str] = Field(default_factory=list)
-    warnings: list[str] = Field(default_factory=list)
-    problems: list[ProblemModel] = Field(
-        default_factory=list,
-        description="errors then warnings, each split into file, line, node, dataset and fix",
-    )
-
-
-@router.post(
-    "/{project_id}/pipelines/{name}/preflight",
-    response_model=PreflightResponse,
-    summary="Deep-validate a pipeline before running it",
-    description=(
-        "Runs the same preflight as `ducta config validate`: imports every node "
-        "function and checks its signature, validates I/O catalog keys, intermediate "
-        "registration and DAG cycles, in a fresh subprocess so the API process stays "
-        "clean. Importing a module runs its top-level code, so this needs the same "
-        "permission as running the pipeline."
-    ),
-    dependencies=[Depends(require_permission("pipeline.execute"))],
-)
-async def preflight_project_pipeline(
-    project_id: str,
-    name: str,
-    manager: WorkspaceManagerDep,
-    svc: ProjectServiceDep,
-    env: str = "base",
-) -> PreflightResponse:
-    svc.get_pipeline(project_id, name)
-    _check_subprocess_env(manager, env)
-
-    exec_source = manager.for_project(project_id).root
-    result = await asyncio.to_thread(run_deep_preflight, exec_source, name, env)
-    problems = problem_models(result.get("errors", []), result.get("warnings", []), "preflight")
-    return PreflightResponse(pipeline=name, problems=problems, **result)
-
-
-def _check_subprocess_env(manager: WorkspaceManager, env: str) -> None:
-    """Defense in depth: `env` reaches a subprocess snippet. Validate its shape and, when
-    the workspace declares environments, that it is a known one."""
-    with http_error_on(400):
-        validate_environment_name(env)
-    try:
-        known_envs = manager.list_environments()
-    except Exception:
-        known_envs = []
-    if known_envs and env not in known_envs and env != "base":
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unknown environment '{env}'. Available: {', '.join(sorted(known_envs))}.",
-        )
-
-
-# ── Stream plan ───────────────────────────────────────────
-
-
-class StreamPlanIssue(BaseModel):
-    level: str = Field(description="error | warning")
-    text: str
-
-
-class StreamPlanNode(BaseModel):
-    name: str
-    source: str
-    sink: str
-    trigger: str
-    output_mode: str
-    checkpoint: Optional[str] = None
-    after: List[str] = Field(default_factory=list)
-    transform: Optional[str] = None
-    quarantine: Optional[str] = None
-    quality: Optional[str] = None
-    issues: List[StreamPlanIssue] = Field(default_factory=list)
-
-
-class StreamPlanResponse(BaseModel):
-    """What a streaming pipeline would do, without starting it (`ducta stream plan`)."""
-
-    pipeline: str
-    env: Optional[str] = None
-    ok: bool = Field(description="True when nothing would stop the stream from starting")
-    nodes: List[StreamPlanNode] = Field(default_factory=list)
-    issues: List[StreamPlanIssue] = Field(
-        default_factory=list, description="Problems not tied to one node"
-    )
-
-
-@router.post(
-    "/{project_id}/pipelines/{name}/stream-plan",
-    response_model=StreamPlanResponse,
-    summary="What a streaming pipeline would do, without starting it",
-    description=(
-        "Per node: what it reads and writes, how often it fires, where its checkpoint "
-        "will be, and what would stop it (a transform that is not registered, a source "
-        "path that does not exist, two nodes sharing a checkpoint). Starts no Spark. "
-        "Importing the transform modules runs their top-level code, in a fresh "
-        "subprocess, so this needs the same permission as running the pipeline."
-    ),
-    dependencies=[Depends(require_permission("pipeline.execute"))],
-)
-async def stream_plan(
-    project_id: str,
-    name: str,
-    manager: WorkspaceManagerDep,
-    svc: ProjectServiceDep,
-    env: str = "base",
-) -> StreamPlanResponse:
-    svc.get_pipeline(project_id, name)
-    _check_subprocess_env(manager, env)
-    exec_source = manager.for_project(project_id).root
-    result = await asyncio.to_thread(run_stream_plan, exec_source, name, env)
-    return StreamPlanResponse.model_validate(result)
-
-
-# ── ML plan ───────────────────────────────────────────────
-
-
-class MLPlanResponse(BaseModel):
-    """What each ML node of a pipeline will be given (`ducta config show --ml`)."""
-
-    pipeline: str
-    env: str
-    type: Optional[str] = None
-    split_enforcement: Optional[str] = None
-    split: Optional[Dict[str, Any]] = None
-    hyperparams_config: Optional[Any] = None
-    nodes: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
-
-
-@router.get(
-    "/{project_id}/pipelines/{name}/ml-plan",
-    response_model=MLPlanResponse,
-    summary="What each ML node of a pipeline will be given",
-    description=(
-        "Per node: its ML stage, the train/test split it receives and where it was "
-        "declared, whether it must apply it, its merged hyperparameters and model version — "
-        "resolved as the engine resolves them. A serving node's `model_resolution` is the "
-        "registered version its stage names right now. Reads configuration and registry "
-        "metadata only; no project code is imported. A pipeline without ML returns no nodes."
-    ),
-    dependencies=[Depends(require_permission("pipeline.read"))],
-)
-async def ml_plan_project_pipeline(
-    project_id: str,
-    name: str,
-    manager: WorkspaceManagerDep,
-    svc: ProjectServiceDep,
-    env: str = "base",
-) -> MLPlanResponse:
-    from ducta.setting.project.inspect import ml_plan
-    from ducta.setting.project.loader import ProjectConfigError
-
-    svc.get_pipeline(project_id, name)  # 404 for an unknown project or pipeline
-    with http_error_on(400):
-        validate_environment_name(env)
-    root = manager.for_project(project_id).root
-    try:
-        plan = ml_plan(root, None if env == "base" else env, name)
-    except ProjectConfigError as e:
-        raise HTTPException(status_code=400, detail={"problems": e.problems}) from e
-    entry = plan.get(name, {})
-    nodes = entry.get("nodes") or {}
-    if any(item.get("model") for item in nodes.values()):
-        from ducta_server.routes.mlops import resolve_served_models
-
-        resolve_served_models(
-            nodes, manager.root, None if env == "base" else env, project=project_id
-        )
-    return MLPlanResponse(pipeline=name, env=env, **entry)
 
 
 # ── Execute pipeline ──────────────────────────────────────
@@ -2096,3 +1181,24 @@ async def get_node_schema_in_pipeline(
     return NodeSchemaService(svc, node_svc, exec_manager, dataset_svc).build(
         project_id, pipeline_name, node_id
     )
+
+
+# ── Sub-routers: the same /projects prefix and tag, kept in their own modules ──
+from ducta_server.routes import (  # noqa: E402 — they import nothing from this module
+    project_alerts,
+    project_comments,
+    project_plans,
+    project_quality,
+    project_templates,
+    project_tests,
+)
+
+for _module in (
+    project_templates,
+    project_tests,
+    project_quality,
+    project_comments,
+    project_alerts,
+    project_plans,
+):
+    router.include_router(_module.router)

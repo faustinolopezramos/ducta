@@ -135,7 +135,7 @@ def apply_auto_tune(
                 dataset_name,
             )
             return tuned
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — logged: quality reporting is best-effort
         logger.warning("auto_tune failed for '{}': {}", dataset_name, e)
 
     return gate_cfg

@@ -273,7 +273,7 @@ class BaseExecutor:
                     "local generator from ml_context['node_seed'] "
                     "(e.g. numpy.random.default_rng(ml_context['node_seed']))."
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the executor records the failure and goes on
             logger.warning(f"Failed to apply random seed: {e}")
 
     def _log_pipeline_start(
@@ -349,7 +349,7 @@ class BaseExecutor:
                     outputs_by_type, outputs_by_node, summary_config
                 )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the executor records the failure and goes on
             logger.error(f"Failed to aggregate quality summary: {e}")
 
     def _global_summary_config(self) -> Optional[Dict[str, Any]]:
@@ -420,7 +420,7 @@ class BaseExecutor:
 
             logger.info("Global quality summary persisted successfully")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the executor records the failure and goes on
             logger.warning(f"Failed to persist global quality summary: {e}")
 
     def _run_preflight_sanity_checks(
@@ -446,7 +446,7 @@ class BaseExecutor:
 
             _gs = getattr(self.context, "global_config", {}) or {}
             _profiles = _load_profiles(_gs) if isinstance(_gs, dict) else {}
-        except Exception:
+        except Exception:  # noqa: BLE001 — falls back: the executor records the failure and goes on
             _profiles = {}
 
         runner = SanityPhaseRunner(fail_fast=True, profiles=_profiles)
@@ -501,7 +501,7 @@ class BaseExecutor:
                     mlops_integration.end_pipeline_run(mlops_run_id, status=RunStatus.FAILED) or {}
                 )
             self.last_mlops_run_id = mlops_run_id
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: the executor records the failure and goes on
             log_fn = logger.warning if success else logger.error
             msg = (
                 f"Failed to end MLOps run {mlops_run_id}"

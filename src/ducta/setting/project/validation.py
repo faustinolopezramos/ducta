@@ -25,7 +25,7 @@ each problem located as ``file:line``.
 from __future__ import annotations
 
 import difflib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -47,7 +47,9 @@ from ducta.setting.project.schema import (
     ChecksBlock,
     PipelineFile,
     ProjectFile,
+    StreamNode,
     TransformNode,
+    deduced_pipeline_type,
 )
 
 # ── validation ───────────────────────────────────────────────────────────────
@@ -62,6 +64,9 @@ class Project:
     project: ProjectFile
     catalog: Dict[str, CatalogEntry]
     pipelines: Dict[str, PipelineFile]
+    #: ``file:line`` of each key, by its path in the merged tree (for advice that
+    #: points at the line, like `wiring_problems`).
+    where: Dict[Tuple[str, ...], str] = field(default_factory=dict, repr=False, compare=False)
 
 
 def _locate(where: Dict[Tuple[str, ...], str], prefix: Tuple[str, ...], loc: Iterable[Any]) -> str:
@@ -141,7 +146,7 @@ def validate_project(root: Path, env: Optional[str] = None) -> Project:
     if problems:
         raise ProjectConfigError(problems)
     assert project is not None
-    return Project(root, env, project, catalog, pipelines)
+    return Project(root, env, project, catalog, pipelines, where)
 
 
 def _first_known(where: Dict[Tuple[str, ...], str], *paths: Tuple[str, ...]) -> str:
@@ -163,10 +168,16 @@ def _check_params(
     from ducta.check.core import COMMON_CHECK_PARAMS, QUALITY_CHECKS_REGISTRY
     from ducta.check.params import problems_in, schema_for
 
-    extensions = (project.settings.get("quality") or {}).get("extensions") or []
+    quality_settings = project.settings.get("quality") or {}
+    extensions = quality_settings.get("extensions") or []
+    profiles = quality_settings.get("profiles") or {}
+    profiles = profiles if isinstance(profiles, dict) else {}
+    # A profile defined only for an environment is not a typo when another loads.
+    elsewhere = _environment_profiles(project.environments) - set(profiles)
     found: List[str] = []
 
     def scan(block: ChecksBlock, base: Tuple[str, ...], label: str) -> None:
+        found.extend(_block_references(block, base, label, profiles, where, elsewhere))
         for cname, entry in block.checks.items():
             at = _first_known(where, (*base, "checks", cname), (*base, cname), base)
             name = entry.get("type") or cname
@@ -189,6 +200,13 @@ def _check_params(
             for key, value in entry.items():
                 if key.startswith("_"):
                     continue
+                if key == "severity" and str(value).lower() not in _SEVERITIES:
+                    # Read only when the check runs: `warn` failed the node mid-run.
+                    found.append(
+                        f"{here}: severity '{value}' is not one of {', '.join(_SEVERITIES)}"
+                        + _suggest(str(value).lower(), _SEVERITIES)
+                    )
+                    continue
                 if key not in known:
                     found.append(f"{here}: unknown parameter '{key}'{_suggest(key, known)}")
                 elif declared and key in declared:
@@ -206,6 +224,84 @@ def _check_params(
             for target, block in getattr(node, "input_checks", {}).items():
                 scan(block, (*base, "input_checks", target), f"{label}.input_checks.{target}")
     return found
+
+
+def _environment_profiles(environments: Any) -> set:
+    """Profile names any environment block defines (nested or as a dotted key)."""
+    names: set = set()
+    for block in (environments or {}).values():
+        if not isinstance(block, dict):
+            continue
+        nested = ((block.get("settings") or {}).get("quality") or {}).get("profiles")
+        if isinstance(nested, dict):
+            names.update(str(n) for n in nested)
+        for key in block:
+            parts = str(key).split(".")
+            if parts[:3] == ["settings", "quality", "profiles"] and len(parts) > 3:
+                names.add(parts[3])
+    return names
+
+
+#: The severities a check may be given (case does not matter).
+_SEVERITIES = ("error", "warning")
+
+
+def _block_check_names(block: ChecksBlock, profile: Any) -> set:
+    """Every name a gate may use for this block's checks: entry names and their `type`,
+    the block's own and its profile's."""
+    names: set = set()
+    entries: Dict[str, Any] = dict(block.checks)
+    if isinstance(profile, dict) and isinstance(profile.get("checks"), dict):
+        entries = {**profile["checks"], **entries}
+    for cname, entry in entries.items():
+        names.add(str(cname))
+        if isinstance(entry, dict) and entry.get("type"):
+            names.add(str(entry["type"]))
+    return names
+
+
+def _block_references(
+    block: ChecksBlock,
+    base: Tuple[str, ...],
+    label: str,
+    profiles: Dict[str, Any],
+    where: Dict[Tuple[str, ...], str],
+    elsewhere: Optional[set] = None,
+) -> List[str]:
+    """What a block names must exist: its profile and the checks its gate requires or
+    weighs. Each used to be read only at run time."""
+    problems: List[str] = []
+    at = where.get(base, base[0] if base else "?")
+    if (
+        block.profile is not None
+        and block.profile not in profiles
+        and block.profile not in (elsewhere or set())
+    ):
+        known = ", ".join(sorted(profiles)) or "none"
+        problems.append(
+            f"{where.get((*base, 'profile'), at)} {label}.profile: '{block.profile}' is not a "
+            f"profile (defined: {known}){_suggest(block.profile, profiles)} — define it in "
+            "quality/profiles.yaml or settings.quality.profiles"
+        )
+    gate = block.gate
+    if gate is not None:
+        names = _block_check_names(block, profiles.get(block.profile or ""))
+        listed = [("required_checks", n) for n in (gate.required_checks or [])]
+        listed += [("score_weights", n) for n in (gate.score_weights or {})]
+        for key, name in listed:
+            if name in names:
+                continue
+            hint = _suggest(name, names)
+            effect = (
+                "the gate would block every run (a required check that does not run fails)"
+                if key == "required_checks"
+                else "its weight would never count"
+            )
+            problems.append(
+                f"{where.get((*base, 'gate', key), at)} {label}.gate.{key}: '{name}' is not a "
+                f"check of this block{hint} — {effect}"
+            )
+    return problems
 
 
 def _suggest(name: str, options: Iterable[str]) -> str:
@@ -261,10 +357,37 @@ def _schema_keys() -> List[str]:
     return sorted(keys)
 
 
-def _node_inputs(node: Any) -> List[str]:
+def node_reads(node: Any) -> List[str]:
+    """The catalog datasets a node reads: a transform's ``inputs``, a stream's named input."""
     if isinstance(node, TransformNode):
         return list(node.inputs.values()) if isinstance(node.inputs, dict) else list(node.inputs)
+    if isinstance(node, StreamNode):
+        named = [node.stream.input_dataset] if node.stream.input_dataset else []
+        return named + list(node.stream.lookups.values())
     return []
+
+
+def node_writes(node: Any) -> List[str]:
+    """The catalog datasets a node writes: ``outputs``, or a stream's named output."""
+    out = list(node.outputs)
+    if isinstance(node, StreamNode) and node.stream.output_dataset:
+        out.append(node.stream.output_dataset)
+    return out
+
+
+#: The name the compiler and older callers import.
+_node_inputs = node_reads
+
+#: Catalog formats a stream can read, and the stream source each becomes.
+STREAM_SOURCE_FORMATS = {
+    "delta": "delta",
+    "parquet": "file_stream",
+    "json": "file_stream",
+    "csv": "file_stream",
+    "kafka": "kafka",
+}
+#: Catalog formats a stream can write.
+STREAM_SINK_FORMATS = ("delta", "parquet", "json", "csv", "kafka")
 
 
 #: Check parameters that name another catalog dataset the check reads.
@@ -298,6 +421,8 @@ def _cross_checks(
     problems: List[str] = []
     owner: Dict[str, str] = {}
     producers: Dict[str, str] = {}
+    #: Datasets a stream writes: read as they land, never waited for.
+    live: set = set()
     for pname, pipeline in pipelines.items():
         for nname, node in pipeline.nodes.items():
             at = where.get(("pipelines", pname, "nodes", nname), f"pipelines/{pname}")
@@ -308,7 +433,7 @@ def _cross_checks(
                     "identify nodes by name)"
                 )
             owner.setdefault(nname, pname)
-            for ds in _node_inputs(node):
+            for ds in node_reads(node):
                 if ds not in catalog:
                     problems.append(
                         f"{at} node '{nname}' reads '{ds}', which is not in the catalog"
@@ -320,7 +445,7 @@ def _cross_checks(
                         f"{at} node '{nname}': a quality check compares with '{ds}', which "
                         "is not in the catalog" + _suggest(ds, catalog)
                     )
-            for ds in node.outputs:
+            for ds in node_writes(node):
                 if ds not in catalog:
                     problems.append(
                         f"{at} node '{nname}' writes '{ds}', which is not in the catalog"
@@ -331,6 +456,10 @@ def _cross_checks(
                         f"{at} '{ds}' is written by both '{producers[ds]}' and '{nname}'"
                     )
                 producers.setdefault(ds, nname)
+                if isinstance(node, StreamNode):
+                    live.add(ds)
+            if isinstance(node, StreamNode):
+                problems += _stream_dataset_checks(at, nname, node, catalog)
             for dep in node.after:
                 if dep not in pipeline.nodes:
                     problems.append(
@@ -353,8 +482,119 @@ def _cross_checks(
                     f"'{pname}': depends_on '{dep}' is not a pipeline" + _suggest(dep, pipelines)
                 )
         problems += _retrain_checks(pname, pipeline, pipelines, where)
-    problems += _cycle_checks(pipelines, producers, where)
+        problems += _type_checks(pname, pipeline, where)
+    for pname, pipeline in pipelines.items():
+        problems += _hybrid_order_checks(pname, pipeline, producers, where)
+    problems += _cycle_checks(
+        pipelines, {ds: n for ds, n in producers.items() if ds not in live}, where
+    )
     problems += _path_checks(catalog, pipelines, where)
+    return problems
+
+
+def _stream_dataset_checks(
+    at: str, nname: str, node: StreamNode, catalog: Dict[str, CatalogEntry]
+) -> List[str]:
+    """A stream that names a catalog dataset must be able to read or write it as a stream."""
+    problems: List[str] = []
+    source = node.stream.input_dataset
+    entry = catalog.get(source) if source else None
+    if source and entry is not None:
+        fmt = (entry.format or "").lower()
+        if fmt not in STREAM_SOURCE_FORMATS:
+            problems.append(
+                f"{at} node '{nname}' streams from '{source}', a {fmt} dataset; a stream reads "
+                f"{', '.join(STREAM_SOURCE_FORMATS)} datasets"
+            )
+        elif STREAM_SOURCE_FORMATS[fmt] == "file_stream" and not entry.schema_def:
+            problems.append(
+                f"{at} node '{nname}' streams from '{source}', a {fmt} dataset with no "
+                f"schema; a file stream cannot infer one — give the dataset "
+                f'schema: "col TYPE, ..." in the catalog'
+            )
+    for name, lookup in node.stream.lookups.items():
+        entry = catalog.get(lookup)
+        if entry is not None and (entry.format or "").lower() == "kafka":
+            problems.append(
+                f"{at} node '{nname}': lookup '{name}' is '{lookup}', a kafka dataset — a "
+                "lookup is the static side of a join, read whole on each batch; stream "
+                "from kafka with `input:` instead"
+            )
+    sink = node.stream.output_dataset
+    entry = catalog.get(sink) if sink else None
+    if sink and entry is not None:
+        fmt = (entry.format or "").lower()
+        mode = entry.write.mode if entry.write else None
+        if fmt not in STREAM_SINK_FORMATS:
+            problems.append(
+                f"{at} node '{nname}' streams into '{sink}', a {fmt} dataset; a stream "
+                f"writes {', '.join(STREAM_SINK_FORMATS)} datasets"
+            )
+        elif mode not in (None, "append", "merge"):
+            problems.append(
+                f"{at} node '{nname}' streams into '{sink}', whose write.mode is '{mode}'; "
+                "a stream appends each batch or merges it (write.mode: append | merge)"
+            )
+        elif mode == "merge" and fmt != "delta":
+            problems.append(
+                f"{at} node '{nname}' streams into '{sink}' with write.mode merge, which "
+                f"needs format delta (it is {fmt})"
+            )
+    return problems
+
+
+def _type_checks(
+    pname: str, pipeline: PipelineFile, where: Dict[Tuple[str, ...], str]
+) -> List[str]:
+    """A declared ``type`` picks the executor: it must be one that runs these nodes."""
+    if "type" not in pipeline.model_fields_set or not pipeline.nodes:
+        return []
+    declared = pipeline.type
+    streams = [n for n, node in pipeline.nodes.items() if isinstance(node, StreamNode)]
+    others = [n for n in pipeline.nodes if n not in streams]
+    at = where.get(("pipelines", pname, "type")) or where.get(
+        ("pipelines", pname), f"pipelines/{pname}"
+    )
+    deduced = deduced_pipeline_type(pipeline.nodes.values())
+    hint = f"; remove 'type' (it is deduced: {deduced}) or set type: {deduced}"
+    if declared in ("batch", "ml") and streams:
+        return [
+            f"{at} pipeline '{pname}' is type {declared}, but stream node(s) "
+            f"{', '.join(repr(n) for n in streams)} need the streaming executor{hint}"
+        ]
+    if declared == "streaming" and others:
+        return [
+            f"{at} pipeline '{pname}' is type streaming, but node(s) "
+            f"{', '.join(repr(n) for n in others)} are not streams{hint}"
+        ]
+    return []
+
+
+def _hybrid_order_checks(
+    pname: str,
+    pipeline: PipelineFile,
+    producers: Dict[str, str],
+    where: Dict[Tuple[str, ...], str],
+) -> List[str]:
+    """In a hybrid pipeline every batch node ends before the streams start, so none can
+    read what a stream of the same pipeline writes."""
+    if pipeline.type != "hybrid":
+        return []
+    streams = {n for n, node in pipeline.nodes.items() if isinstance(node, StreamNode)}
+    problems = []
+    for nname, node in pipeline.nodes.items():
+        if nname in streams:
+            continue
+        for ds in node_reads(node):
+            writer = producers.get(ds)
+            if writer in streams:
+                at = where.get(("pipelines", pname, "nodes", nname), f"pipelines/{pname}")
+                problems.append(
+                    f"{at} node '{nname}' reads '{ds}'\n"
+                    f"  ← stream node '{writer}' of this hybrid pipeline writes it\n"
+                    "  ← in a hybrid pipeline the batch nodes finish before the streams "
+                    "start, so it would read nothing: read it from another pipeline"
+                )
     return problems
 
 
@@ -402,7 +642,7 @@ def _cycle_checks(
         for nname, node in pipeline.nodes.items()
     }
     graph: Dict[str, List[str]] = {}
-    for nname, (pname, node) in nodes.items():
+    for nname, (_pname, node) in nodes.items():
         needs = {d for d in node.after if d in nodes}
         # Reading what you also write (an upsert) is not waiting for yourself.
         needs |= {producers[ds] for ds in _node_inputs(node) if ds in producers} - {nname}
@@ -438,8 +678,8 @@ def _path_checks(
     touched = set()
     for pipeline in pipelines.values():
         for node in pipeline.nodes.values():
-            touched.update(_node_inputs(node))
-            touched.update(node.outputs)
+            touched.update(node_reads(node))
+            touched.update(node_writes(node))
     problems = []
     for name in sorted(touched & set(catalog)):
         entry = catalog[name]

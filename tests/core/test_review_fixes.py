@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from loguru import logger
 
+from ducta.core.errors import PipelineExecutionError
 from ducta.core.execution.runner import NodeExecutor
 from ducta.core.ledger import RunLedger, ledger_for
 from ducta.gate.exceptions import MissingDependencyError
@@ -102,7 +103,7 @@ class TestSkipsSurviveAFailingRun:
 
         node_executor._coordinator._execute_single_node = fake_exec
 
-        with pytest.raises(Exception):
+        with pytest.raises(PipelineExecutionError):
             node_executor.execute_nodes_parallel(
                 ["a", "b"], {"a": {}, "b": {}}, {"a": set(), "b": set()}, "d1", "d2", {}
             )

@@ -80,8 +80,12 @@ settings:
   mlops_enabled: true
   mlops_required: false        # true = abort the run if MLOps init fails
   default_model_version: "v1"
-  mlops: {backend_type: local, storage_path: ./mlops_data}
+  mlops_path: ./mlops_data     # experiments + registry; the backend is DUCTA_MLOPS_BACKEND
 ```
+
+`settings.mlops` takes only `enabled`, `promotion_policy` and `storage_path`; the
+`MLOpsConfig` fields above are `DUCTA_MLOPS_*` environment variables, and any other
+`settings.mlops` key is a configuration error.
 
 ```yaml
 # pipelines/train_model.yaml — an ML pipeline with a declarative split
@@ -168,5 +172,11 @@ train, test = split_dataframe(
 from ducta.mlrun import load_hyperparams_config
 
 hp = load_hyperparams_config("config/ml/hyperparams.yml", pipeline_key="train_model")
-print(hp.algorithm, hp.n_trials, hp.cv_folds)
+print(hp.algorithm, hp.n_trials, hp.cv_folds, hp.direction)
 ```
+
+The spec is strict: an unknown key, `n_trials` below 1, `cv_folds` below 2, a range with
+`min >= max` or a misspelt `objective.type` raise `HyperparamConfigError`. `direction` is
+`None` unless `objective.type` says it — `--search` and a ranked `--sweep` refuse to guess.
+`hp.advice()` lists what loads but misleads (a `test_*` objective, minimizing a `neg_*`
+score); `search_config_json_schema()` is the editor schema `ducta init` writes.

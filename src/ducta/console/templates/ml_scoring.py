@@ -278,7 +278,8 @@ def train(customers: Any, ml_context: Any = None) -> Any:
 
     from ducta.mlrun import persist_model, split_dataframe
 
-    params = {"n_estimators": 100, "max_depth": 6, **(ml_context.get("hyperparams") or {})}
+    # Declared once, in pipelines/train.yaml (`hyperparams`): no copy here.
+    params = dict(ml_context.get("hyperparams") or {})
     seed = ml_context.get("node_seed", 42)
     data = customers.toPandas() if hasattr(customers, "toPandas") else customers
 

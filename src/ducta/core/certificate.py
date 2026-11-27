@@ -24,7 +24,6 @@ import hashlib
 import hmac
 import json
 import os
-import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +32,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 from loguru import logger  # type: ignore
 
 from ducta.core.context_utils import get_context_value as _ctx_get
+from ducta.fsio import atomic_write_text
 from ducta.redaction import redact_text
 
 # 1.6: an ML node that scored with a registered model records it under ``ml.model``
@@ -538,14 +538,7 @@ def _write_sealed(sealed: Dict[str, Any], run_dir: Path, run_id: str) -> Path:
     run_dir.mkdir(parents=True, exist_ok=True)
     target = run_dir / "certificate.json"
     payload = json.dumps(sealed, indent=2, default=str)
-    fd, tmp = tempfile.mkstemp(dir=str(run_dir), suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(payload)
-        os.replace(tmp, target)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+    atomic_write_text(target, payload)
 
     if not _storage_configured():
         return target

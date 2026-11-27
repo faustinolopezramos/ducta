@@ -169,6 +169,14 @@ class QualityFacts:
     #: The output's ``metadata.pii`` columns: no range is proposed or run on them.
     pii: List[str] = field(default_factory=list)
     frame: Any = None
+    #: Where the ``quality`` block is written, and the keys above it in that file
+    #: (:func:`quality_home`); empty: the pipeline file, under ``nodes.<node>``.
+    quality_rel: str = ""
+    quality_keys: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.quality_rel:
+            self.quality_rel, self.quality_keys = self.pipeline_rel, ("nodes", self.node)
 
     def render(self) -> str:
         facts: Dict[str, Any] = {
@@ -221,6 +229,44 @@ def _column_facts(profile: Any, pii: Iterable[str] = ()) -> List[Dict[str, Any]]
     return out
 
 
+def quality_home(root: Path, pipeline: str, node: str) -> Tuple[str, Tuple[str, ...]]:
+    """Where *node*'s ``quality`` block is written: a file, and the keys above it there.
+
+    Where it already is: inline in the pipeline file, or the ``quality/pipelines/``
+    file that holds it. A node with no checks yet gets them in its pipeline's
+    quality file when the pipeline has one, else inline.
+    """
+    from ducta.setting.project.loader import read_project
+
+    root = Path(root).resolve()
+    path = find_pipeline_file(root, pipeline)
+    inline = (path.relative_to(root).as_posix(), ("nodes", node))
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    spec = ((data.get("nodes") or {}) if isinstance(data, dict) else {}).get(node)
+    if isinstance(spec, dict) and "quality" in spec:
+        return inline
+    try:
+        homes = read_project(root, expand=False).quality_homes
+    except Exception:  # noqa: BLE001 — the project's own validation reports why
+        return inline
+    home = homes.get((pipeline, node)) or next(
+        (h for (p, _), h in homes.items() if p == pipeline and h[1] == "pipeline"), None
+    )
+    if home is None:
+        return inline
+    where, kind = home
+    return where.relative_to(root).as_posix(), (() if kind == "node" else (node,))
+
+
+def _block_at(root: Path, rel: str, keys: Tuple[str, ...]) -> Optional[Dict[str, Any]]:
+    """The ``quality`` mapping under *keys* in *rel*, if there is one."""
+    data: Any = yaml.safe_load(read_text(root / rel) or "") or {}
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    block = data.get("quality") if isinstance(data, dict) else None
+    return block if isinstance(block, dict) else None
+
+
 def quality_facts(root: Path, pipeline: str, node: str, env: str = "dev") -> QualityFacts:
     """The node, its current checks, and its output measured in *env* (when it can be)."""
     root = Path(root).resolve()
@@ -234,12 +280,16 @@ def quality_facts(root: Path, pipeline: str, node: str, env: str = "dev") -> Qua
             f"No node '{node}' in pipeline '{pipeline}' (its nodes: {', '.join(nodes) or 'none'})"
         )
     spec = nodes[node] or {}
-    current = spec.get("quality") if isinstance(spec.get("quality"), dict) else None
+    home, keys = quality_home(root, pipeline, node)
+    _yaml_only(root, home)
+    current = _block_at(root, home, keys)
     outputs = list(spec.get("outputs") or [])
     dataset = (current or {}).get("dataset_name") or (outputs[0] if outputs else None)
     if not dataset:
         raise AIConfigError(f"Node '{node}' writes no dataset: there is nothing to check")
-    facts = QualityFacts(pipeline, rel, node, dataset, env, current)
+    facts = QualityFacts(
+        pipeline, rel, node, dataset, env, current, quality_rel=home, quality_keys=keys
+    )
     try:
         from ducta.check.profiling import infer_spec, profile_dataset
         from ducta.runs.dataset_preview import dataset_location, read_frame
@@ -374,12 +424,17 @@ def quality_assembler(root: Path, facts: QualityFacts) -> Callable[[ParsedAnswer
                 "The proposal is the node's current block: change something or say why not"
             )
             return out
-        text = read_text(root / facts.pipeline_rel) or ""
+        text = read_text(root / facts.quality_rel) or ""
 
         def put(doc: Any) -> None:
             new = mapping(block)
             new.fa.set_block_style()  # the block itself stays one key per line
-            doc["nodes"][facts.node]["quality"] = new
+            at = doc
+            for key in facts.quality_keys:
+                if not isinstance(at.get(key), dict):
+                    at[key] = mapping({})  # the node's first checks in this file
+                at = at[key]
+            at["quality"] = new
 
         new = edit_yaml(text, put)
         if new == text:
@@ -387,18 +442,18 @@ def quality_assembler(root: Path, facts: QualityFacts) -> Callable[[ParsedAnswer
                 "The proposal is the node's current block: change something or say why not"
             )
             return out
-        out.files[facts.pipeline_rel] = new
-        out.base[facts.pipeline_rel] = text_sha(text)
+        out.files[facts.quality_rel] = new
+        out.base[facts.quality_rel] = text_sha(text)
         return out
 
     return assemble
 
 
-def quality_scope(pipeline_rel: str, pipeline: Optional[str], node: Optional[str]) -> Scope:
-    """A quality proposal writes the pipeline's file only (the node's ``quality:`` block)."""
+def quality_scope(quality_rel: str, pipeline: Optional[str], node: Optional[str]) -> Scope:
+    """A quality proposal writes one file: where the node's ``quality:`` block lives."""
     return Scope(
         access=LISTED,
-        editable=frozenset({pipeline_rel}),
+        editable=frozenset({quality_rel}),
         draft_kind="quality",
         pipeline=pipeline,
         target=node,
@@ -433,11 +488,11 @@ def propose_quality(
         provider,
         system=system,
         first_message=message,
-        scope=quality_scope(facts.pipeline_rel, facts.pipeline, facts.node),
+        scope=quality_scope(facts.quality_rel, facts.pipeline, facts.node),
         request=note.strip() or f"Quality checks for {pipeline}.{node}",
         max_attempts=max_attempts,
         on_attempt=on_attempt,
-        seen={facts.pipeline_rel: text_sha(read_text(root / facts.pipeline_rel))},
+        seen={facts.quality_rel: text_sha(read_text(root / facts.quality_rel))},
         should_stop=should_stop,
         assembler=quality_assembler(root, facts),
         again=AGAIN_PROPOSAL,
@@ -752,7 +807,7 @@ def proposal_setup(
             checks="\n".join(f"- {name}: {shape}" for name, shape in QUALITY_CHECKS.items())
         )
         return (
-            quality_scope(facts.pipeline_rel, facts.pipeline, facts.node),
+            quality_scope(facts.quality_rel, facts.pipeline, facts.node),
             system,
             quality_assembler(root, facts),
             AGAIN_PROPOSAL,

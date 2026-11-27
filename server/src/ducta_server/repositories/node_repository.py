@@ -146,22 +146,22 @@ class NodeRepository:
         """Update a node where it lives, or create it in ``pipeline``'s file."""
         try:
             store = self._owner(name)
-        except NodeNotFoundError:
+        except NodeNotFoundError as exc:
             if not pipeline:
                 raise ValidationError(
                     f"A node lives in a pipeline: pass `pipeline` to create node '{name}'",
                     detail={"node": name},
-                )
+                ) from exc
             candidates = [s for s in self._stores() if pipeline in s.pipelines()]
             if not candidates:
                 raise PipelineNotFoundError(
                     f"Pipeline '{pipeline}' not found", detail={"pipeline": pipeline}
-                )
+                ) from exc
             if len(candidates) > 1:
                 raise ValidationError(
                     f"Pipeline '{pipeline}' exists in several projects; rename one of them",
                     detail={"pipeline": pipeline},
-                )
+                ) from exc
             store = candidates[0]
         return store.save_node(name, _denormalize_node_spec(spec), expected_sha, pipeline=pipeline)
 

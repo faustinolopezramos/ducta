@@ -84,7 +84,7 @@ class ManagedResource:
                 logger.debug(f"Successfully cleaned up {self.resource_type} resource")
                 return True
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: releasing resources is best-effort
                 logger.error(f"Error cleaning up {self.resource_type} resource: {e}")
                 return False
 
@@ -150,7 +150,7 @@ class ManagedResource:
         if hasattr(self.resource, "unpersist"):
             try:
                 self.resource.unpersist()
-            except Exception:
+            except Exception:  # noqa: BLE001 — ignored: releasing resources is best-effort
                 pass
 
     def _cleanup_gpu(self) -> None:
@@ -270,7 +270,7 @@ class ResourceManager:
                         f"Cleanup failed for {managed.resource_type} resource in "
                         f"context '{context_id}'; it may be leaked (no retry)."
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: releasing resources is best-effort
                 logger.error(f"Error during cleanup of {managed.resource_type}: {e}")
 
         logger.debug(f"Context '{context_id}' cleaned up")
@@ -294,7 +294,7 @@ class ResourceManager:
         for managed in reversed(global_resources):
             try:
                 managed.cleanup()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: releasing resources is best-effort
                 logger.error(f"Error during cleanup of global {managed.resource_type}: {e}")
 
         logger.info("All resources cleaned up")

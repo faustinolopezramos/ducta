@@ -37,7 +37,7 @@ def _serialize(model: Any, path: Path) -> str:
 
         joblib.dump(model, path)
         return "joblib"
-    except Exception:
+    except Exception:  # noqa: BLE001 — any serializer failure falls back to the next one
         import pickle
 
         with open(path, "wb") as handle:
@@ -172,7 +172,7 @@ def infer_schema(data: Any) -> Optional[Dict[str, str]]:
 
         # DataFrame: one entry per column.
         if columns is not None and dtypes is not None:
-            return {str(col): str(dtype) for col, dtype in zip(columns, dtypes)}
+            return {str(col): str(dtype) for col, dtype in zip(columns, dtypes, strict=False)}
 
         if dtypes is not None:
             return {str(getattr(data, "name", None) or "target"): str(dtypes)}

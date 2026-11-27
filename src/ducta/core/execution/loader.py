@@ -41,8 +41,12 @@ class FunctionLoader:
         context: Any,
         is_ml_layer: bool = False,
         settings: Optional[CoreSettings] = None,
+        log_errors: bool = True,
     ) -> None:
         self.context = context
+        #: False when the caller reports a load failure itself (the preflight does):
+        #: logging it here too printed every such error twice.
+        self.log_errors = log_errors
         self.settings = settings or CoreSettings.from_context(context)
         self.is_ml_layer = is_ml_layer
         self._function_cache: Dict[tuple, Callable] = {}
@@ -74,7 +78,7 @@ class FunctionLoader:
             paths.append(cwd)
             paths.append(cwd / "src")
             paths.append(cwd / "lib")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: bookkeeping is best-effort
             logger.debug("Could not access current working directory: {}", e)
 
         try:
@@ -84,7 +88,7 @@ class FunctionLoader:
                 parent = Path(first_path).parent
                 paths.append(parent)
                 paths.append(parent / "src")
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: bookkeeping is best-effort
             pass
 
         if hasattr(self.context, "_config_file_path"):
@@ -92,7 +96,7 @@ class FunctionLoader:
                 config_file = Path(self.context._config_file_path)
                 paths.append(config_file.parent)
                 paths.append(config_file.parent / "src")
-            except Exception:
+            except Exception:  # noqa: BLE001 — ignored: bookkeeping is best-effort
                 pass
 
         seen = set()
@@ -163,10 +167,12 @@ class FunctionLoader:
         except ModuleImportError as e:
             # Most of these are a name that does not exist (a typo in `run:`);
             # the message says which, the log line need not sound like an attack.
-            logger.error("Cannot load '{}' from module '{}': {}", function_name, module_path, e)
+            (logger.error if self.log_errors else logger.debug)(
+                "Cannot load '{}' from module '{}': {}", function_name, module_path, e
+            )
             raise ValueError(f"Cannot load node function: {e}") from e
         except Exception as e:
-            logger.error(
+            (logger.error if self.log_errors else logger.debug)(
                 "Unexpected error loading function '{}' from '{}': {}",
                 function_name,
                 module_path,

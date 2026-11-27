@@ -29,10 +29,10 @@ def safe_path(base: Path, untrusted: str) -> Path:
     resolved = (base / untrusted).resolve()
     try:
         resolved.relative_to(base.resolve())
-    except ValueError:
+    except ValueError as exc:
         raise ValueError(
             f"Path traversal detected: '{untrusted}' resolves outside workspace '{base}'"
-        )
+        ) from exc
     return resolved
 
 

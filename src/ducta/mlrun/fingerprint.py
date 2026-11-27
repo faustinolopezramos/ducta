@@ -353,7 +353,7 @@ class DataFingerprint:
                 stat = os.stat(filepath)
                 self.file_size_bytes = self._total_size_bytes(filepath)
                 self.file_mtime = str(stat.st_mtime)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: a fingerprint gap is recorded, the run goes on
             logger.debug(f"Failed to stat {filepath}: {e}")
 
     def _capture_schema(self, df: Any) -> None:
@@ -365,7 +365,7 @@ class DataFingerprint:
             schema_str = json.dumps(dict(sorted(columns.items())), sort_keys=True)
             self.schema_hash = hashlib.sha256(schema_str.encode()).hexdigest()
             self.columns = columns
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: a fingerprint gap is recorded, the run goes on
             logger.debug(f"Failed to capture schema: {e}")
 
     @staticmethod
@@ -379,7 +379,10 @@ class DataFingerprint:
         pairs = list(dtypes)
         if pairs and isinstance(pairs[0], tuple) and len(pairs[0]) == 2:
             return {str(name): str(dtype) for name, dtype in pairs}
-        return {str(col): str(dtype) for col, dtype in zip(getattr(df, "columns", []), pairs)}
+        return {
+            str(col): str(dtype)
+            for col, dtype in zip(getattr(df, "columns", []), pairs, strict=False)
+        }
 
     def _capture_sample(self, df: Any, sample_rows: int) -> None:
         try:
@@ -389,12 +392,12 @@ class DataFingerprint:
             if hasattr(sample_df, "to_json"):
                 try:
                     sample_str = sample_df.to_json()
-                except Exception:
+                except Exception:  # noqa: BLE001 — falls back: a fingerprint gap is recorded, the run goes on
                     sample_str = str(sample_df)
             else:
                 sample_str = str(sample_df)
             self.sample_hash = hashlib.sha256(sample_str.encode()).hexdigest()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: a fingerprint gap is recorded, the run goes on
             logger.debug(f"Failed to capture sample: {e}")
 
     @staticmethod

@@ -66,7 +66,7 @@ def _get_url() -> str:
             from ducta_server.config import get_settings
 
             url = get_settings().database_url
-        except Exception:
+        except Exception:  # noqa: BLE001 — ignored: the database store is best-effort beside the files
             pass
     return url
 

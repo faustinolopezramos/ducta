@@ -46,7 +46,7 @@ class ContextManager:
             if isinstance(obj, dict):
                 return obj.get(key, default)
             return getattr(obj, key, default)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: context cleanup is best-effort
             logger.debug("Error accessing key '{}' on {}: {}", key, type(obj).__name__, error)
             return default
 
@@ -71,7 +71,7 @@ class ContextManager:
             else:
                 setattr(self._context, key, value)
             return True
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: context cleanup is best-effort
             logger.debug("Could not set context key '{}': {}", key, error)
             return False
 
@@ -99,7 +99,7 @@ class ContextManager:
         try:
             if not isinstance(mode, str) and hasattr(mode, "value"):
                 mode = str(mode.value)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — logged: context cleanup is best-effort
             logger.debug("Could not normalize execution_mode value '{}': {}", mode, error)
 
         mode = str(mode).lower()

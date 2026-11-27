@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from ducta.mlrun.exceptions import StorageBackendError
 from ducta.mlrun.storage import LocalStorageBackend
 
 
@@ -53,5 +54,5 @@ class TestDefaultAndErrorModes:
 
         storage = _storage(tmp_path)
         storage.write_dataframe(pd.DataFrame({"x": [1]}), "data.parquet")
-        with pytest.raises(Exception):
+        with pytest.raises(StorageBackendError):
             storage.write_dataframe(pd.DataFrame({"x": [2]}), "data.parquet", mode="error")

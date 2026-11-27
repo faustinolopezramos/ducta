@@ -72,7 +72,7 @@ class GitSyncManager:
             logger.info("GitSyncManager: Initialized repo at {root}", root=self.workspace_root)
         except InvalidGitRepositoryError:
             logger.warning("Not a Git repository: {root}", root=self.workspace_root)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logged: bookkeeping is best-effort
             logger.error("Failed to initialize Git repo: {err}", err=e)
 
     def is_available(self) -> bool:
@@ -99,9 +99,9 @@ class GitSyncManager:
                     return self._stage_config_changes(repo)
                 return self._stage_specific_files(repo, paths, force)
             except GitCommandError as e:
-                raise GitSyncError(f"Git command failed: {e}")
+                raise GitSyncError(f"Git command failed: {e}") from e
             except Exception as e:
-                raise GitSyncError(f"Failed to stage changes: {e}")
+                raise GitSyncError(f"Failed to stage changes: {e}") from e
 
     def _stage_config_changes(self, repo: Repo) -> int:
         config_path = self.workspace_root / "config"
@@ -119,7 +119,7 @@ class GitSyncManager:
             try:
                 repo.index.add([str(path)])
                 staged += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: bookkeeping is best-effort
                 logger.warning("Failed to stage {p}: {err}", p=path, err=e)
         return staged
 
@@ -161,10 +161,10 @@ class GitSyncManager:
                 return True
             except GitCommandError as e:
                 logger.error("Git commit failed: {err}", err=e)
-                raise GitSyncError(f"Commit failed: {e}")
+                raise GitSyncError(f"Commit failed: {e}") from e
             except Exception as e:
                 logger.error("Failed to auto-commit: {err}", err=e)
-                raise GitSyncError(f"Auto-commit failed: {e}")
+                raise GitSyncError(f"Auto-commit failed: {e}") from e
 
     def status(self) -> Dict[str, Any]:
         if not self.is_available():
@@ -199,7 +199,7 @@ class GitSyncManager:
                     "head": repo.head.commit.hexsha[:7],
                     "available": True,
                 }
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — logged: bookkeeping is best-effort
                 logger.error("Failed to get Git status: {err}", err=e)
                 return {
                     "staged": [],
@@ -297,7 +297,7 @@ class GitSyncManager:
             except GitCommandError as e:
                 stderr = e.stderr if hasattr(e, "stderr") else str(e)
                 return False, f"{operation.capitalize()} failed: {stderr}"
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — falls back: bookkeeping is best-effort
                 return False, f"Unexpected error: {str(e)}"
 
     def pull_changes(self) -> Tuple[bool, str]:

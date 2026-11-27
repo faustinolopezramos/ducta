@@ -152,7 +152,7 @@ class PreflightValidator:
                     "detail": {"line": e.lineno, "offset": e.offset},
                 }
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — git metadata is optional
             self.errors.append(
                 {
                     "context": context,
