@@ -81,7 +81,9 @@ def _options(parser: argparse.ArgumentParser) -> List[str]:
         notes = []
         if action.choices and not isinstance(action.choices, dict):
             notes.append("one of " + ", ".join(f"`{c}`" for c in action.choices))
-        if action.required:
+        # A positional with nargs "*" or "?" can be left out; argparse before
+        # Python 3.13 still flags it required, so the page differed per Python.
+        if action.required and action.nargs not in ("*", "?"):
             notes.append("*(required)*")
         default = action.default
         if (

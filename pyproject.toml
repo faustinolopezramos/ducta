@@ -15,7 +15,7 @@ readme = "README.md"
 license = "Apache-2.0"
 homepage = "https://github.com/faustinolopezramos/ducta"
 repository = "https://github.com/faustinolopezramos/ducta"
-documentation = "https://github.com/faustinolopezramos/ducta/tree/main/docs"
+documentation = "https://ducta.readthedocs.io/en/stable/"
 keywords = [
     "data-pipeline",
     "etl",
@@ -82,7 +82,14 @@ pyspark = [
     { version = ">=3.5.0,<4.3.0", python = "<3.14", optional = true },
     { version = ">=4.2.0,<4.3.0", python = ">=3.14", optional = true },
 ]
-pyarrow = { version = ">=23.0.1,<27.0.0", optional = true }
+# pyarrow 26 needs NumPy 2 at import time but does not declare it, so pip cannot
+# avoid the pair: where NumPy 1.x is allowed (Python < 3.13, see `numpy` below;
+# also what databricks-connect 14 pins), `import pyarrow` failed with
+# "pyarrow requires NumPy 2.0 or newer". Lift this when NumPy 1.x is dropped there.
+pyarrow = [
+    { version = ">=23.0.1,<26.0.0", python = "<3.13", optional = true },
+    { version = ">=23.0.1,<27.0.0", python = ">=3.13", optional = true },
+]
 setuptools = { version = ">=68.0.0", python = ">=3.12", optional = true }
 
 "ruamel.yaml" = { version = ">=0.18,<0.20", optional = true }

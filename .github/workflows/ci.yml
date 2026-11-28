@@ -77,7 +77,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Set up JDK (Spark)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -204,6 +204,18 @@ jobs:
         run: |
           /tmp/cli/bin/pip install "$(ls dist/ducta_server-*.whl)" --find-links dist
           /tmp/cli/bin/python -c "from ducta.console.ui import server_installed; assert server_installed()"
+
+      # The checks above import modules; this one runs what a user runs: the README
+      # Quick Start on Spark, `certify verify`, the server's /health and web app, and
+      # an import of every extra. `[all]` on py3.11 once installed cleanly, passed
+      # `pip check` and still could not `import pyarrow` (NumPy 1 with pyarrow 26).
+      - name: Set up JDK (Spark)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Quick Start end to end, from the wheels
+        run: scripts/clean_install_check.sh python dist /tmp/clean-install
 
   # The image is what a deployment runs: build it and start Spark in it, so a base
   # image, Python or JDK that no longer fits is caught here and not at deploy time.

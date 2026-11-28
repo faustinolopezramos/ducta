@@ -94,7 +94,7 @@ Get running in three commands:
 
 .. code-block:: bash
 
-   # 1. Install (running pipelines needs the Spark extra and a JDK — 17 recommended)
+   # 1. Install (Python 3.11–3.14; running pipelines needs the Spark extra and a JDK 17 or 21)
    pip install "ducta[spark]"
 
    # 2. Scaffold a project (Medallion layout: bronze → silver → gold)
@@ -102,7 +102,7 @@ Get running in three commands:
    cd my_pipeline
 
    # 3. Run the example pipeline
-   ducta start --env base --pipeline etl
+   ducta start --env dev --pipeline etl
 
 ✨ **Done!** You just ran your first Ducta pipeline. Next, head to
 :doc:`getting_started` to make it your own.

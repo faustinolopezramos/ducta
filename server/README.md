@@ -28,5 +28,5 @@ On an address other than this machine's, the server refuses to start without
 authentication (`AUTH_ENABLED=true` and a `JWT_SECRET_KEY`): it runs pipelines,
 so reaching it is reaching code execution.
 
-Documentation: <https://github.com/faustinolopezramos/ducta/tree/main/docs>
+Documentation: <https://ducta.readthedocs.io/en/stable/>
 (see *Server & API* and *Deployment*). License: Apache-2.0.

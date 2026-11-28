@@ -38,7 +38,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -68,6 +68,30 @@ jobs:
           path: resolved.txt
       - name: Run tests
         run: pytest
+
+  # The published releases, installed the way the README says, on a clean runner:
+  # catches a dependency release that breaks what is already on PyPI, which the
+  # jobs above (built from this checkout) cannot see. Not on pull requests: a PR
+  # cannot change what PyPI serves.
+  published:
+    name: Published release (py${{ matrix.python-version }})
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install from PyPI and run the Quick Start
+        run: scripts/clean_install_check.sh python pypi /tmp/clean-install
 
   # Advisory: the releases Ducta does not accept yet. A red leg is a forecast of
   # work, not a broken build — read the failures before widening a range.
@@ -101,7 +125,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"

@@ -16,7 +16,7 @@ readme = "README.md"
 license = "Apache-2.0"
 homepage = "https://github.com/faustinolopezramos/ducta"
 repository = "https://github.com/faustinolopezramos/ducta"
-documentation = "https://github.com/faustinolopezramos/ducta/tree/main/docs"
+documentation = "https://ducta.readthedocs.io/en/stable/"
 keywords = ["data-pipeline", "etl", "spark", "web-ui", "rest-api", "ducta"]
 classifiers = [
     "Development Status :: 3 - Alpha",

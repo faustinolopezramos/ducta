@@ -44,6 +44,8 @@ palette and logo.
 - `ducta check` agrees with `ducta quality validate-config`; web UI fixes.
 - Server: retrying a sample run started a full run that wrote the real datasets; a retry now
   repeats the run's sample, nodes, dates, model version and hyperparameters.
+- `ducta[all]` on Python 3.11/3.12 could not `import pyarrow` (pyarrow 26 needs NumPy 2): capped below 26 there.
+- Docs live at <https://ducta.readthedocs.io>; README and packages link there. macOS `boost` needs `brew install libomp`.
 
 ## [0.3.1] - 2026-11-21
 

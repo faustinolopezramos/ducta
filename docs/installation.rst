@@ -100,7 +100,10 @@ Ducta follows a "pay-for-what-you-use" approach with its dependencies. You can i
      - MLflow, scikit-learn, NumPy, SciPy and Optuna: tracking, the model
        registry and hyperparameter search.
    * - ``ducta[boost]``
-     - XGBoost and LightGBM.
+     - XGBoost and LightGBM. On macOS both need the OpenMP runtime, which pip
+       cannot install: ``brew install libomp`` (without it ``import xgboost``
+       fails with ``Library not loaded: @rpath/libomp.dylib``). Also part of
+       ``all``.
    * - ``ducta[ai]``
      - The AI pipeline builder (``ducta ai``): httpx, the Anthropic SDK, keyring
        and ruamel.yaml (edits YAML keeping its comments).

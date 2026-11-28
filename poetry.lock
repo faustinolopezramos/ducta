@@ -7256,15 +7256,15 @@ type = ["pytest-mypy (>=1.0.1) ; platform_python_implementation != \"PyPy\""]
 
 [extras]
 ai = ["anthropic", "httpx", "keyring", "ruamel.yaml"]
-all = ["anthropic", "delta-spark", "httpx", "keyring", "lightgbm", "mlflow", "numpy", "numpy", "optuna", "prometheus-client", "pyarrow", "pyspark", "pyspark", "ruamel.yaml", "scikit-learn", "scipy", "setuptools", "xgboost"]
+all = ["anthropic", "delta-spark", "httpx", "keyring", "lightgbm", "mlflow", "numpy", "numpy", "optuna", "prometheus-client", "pyarrow", "pyarrow", "pyspark", "pyspark", "ruamel.yaml", "scikit-learn", "scipy", "setuptools", "xgboost"]
 boost = ["lightgbm", "xgboost"]
 databricks = ["databricks-connect"]
 delta = ["delta-spark"]
 mlops = ["mlflow", "numpy", "numpy", "optuna", "scikit-learn", "scipy"]
 monitoring = ["prometheus-client"]
-spark = ["pyarrow", "pyspark", "pyspark", "setuptools"]
+spark = ["pyarrow", "pyarrow", "pyspark", "pyspark", "setuptools"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "371a95ee232cce1185474b97f7123f159a805ad26959b1a70e168ce7af087e7d"
+content-hash = "070f307efc07af67caf761ff7dac4d20ba46cec4ddb71b633717e1d1596d7fee"

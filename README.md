@@ -15,6 +15,11 @@ and **auditable** data pipelines across local Spark and Databricks.
 [![Python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13%20|%203.14-blue)](https://www.python.org/)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/faustinolopezramos/ducta/blob/main/LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)](https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md)
+[![PyPI](https://img.shields.io/pypi/v/ducta)](https://pypi.org/project/ducta/)
+[![Docs](https://readthedocs.org/projects/ducta/badge/?version=stable)](https://ducta.readthedocs.io/en/stable/)
+[![CI](https://github.com/faustinolopezramos/ducta/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/faustinolopezramos/ducta/actions/workflows/ci.yml)
+
+**[Documentation](https://ducta.readthedocs.io/en/stable/)** · [Changelog](https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md) · [Security](https://github.com/faustinolopezramos/ducta/blob/main/SECURITY.md)
 
 </div>
 
@@ -228,7 +233,7 @@ ducta start --env dev --pipeline sales_daily \
 Ducta reads `raw_sales`, runs `clean_sales`, validates the output, writes
 `silver.sales.clean_sales`, and records a run certificate — all from that
 configuration. Ducta accepts more than most projects need: the
-[recommended path](https://github.com/faustinolopezramos/ducta/blob/main/docs/configuration.rst#the-recommended-path)
+[recommended path](https://ducta.readthedocs.io/en/stable/configuration.html#recommended-path)
 says what to use first and what to leave for later.
 
 ### YAML, TOML or JSON
@@ -244,7 +249,7 @@ ducta config convert --to json --out ../orders-json      # rewrite a project in 
 
 YAML keeps comments, TOML suits flat settings, JSON suits files written by tools;
 `ducta check` reports errors with file and line in all three. Examples in each:
-[File formats](https://github.com/faustinolopezramos/ducta/blob/main/docs/configuration.rst#file-formats).
+[File formats](https://ducta.readthedocs.io/en/stable/configuration.html#file-formats).
 
 ### Prefer a visual workspace?
 
@@ -263,7 +268,7 @@ ducta skill install        # Claude Code, Codex, Gemini CLI, GitHub Copilot…
 
 Ducta ships an [Agent Skill](https://agentskills.io) that teaches your assistant to set
 up, validate, run and debug Ducta projects with you. Details:
-[AI Assistants](https://github.com/faustinolopezramos/ducta/blob/main/docs/ai_assistants.rst).
+[AI Assistants](https://ducta.readthedocs.io/en/stable/ai_assistants.html).
 
 ---
 
@@ -283,7 +288,7 @@ flowchart LR
 
 ```jsonc
 {
-  "schema_version": "1.10",
+  "schema_version": "1.12",
   "run_id": "9f3c1a70b4d84e2ba61c07d5e8f21c3d",
   "pipeline": "sales_daily",
   "environment_name": "dev",
@@ -291,7 +296,7 @@ flowchart LR
   "started_at": "2026-01-01T09:00:00+00:00",
   "ended_at": "2026-01-01T09:01:12+00:00",
   "duration_seconds": 72.418,
-  "ducta_version": "0.3.0",
+  "ducta_version": "0.4.0",
   "config_fingerprint": "sha256:6c1f…",     // the config this ran with
   "environment": {                           // where it ran
     "python_version": "3.12.4", "os_info": "Linux 6.8.0",
@@ -359,7 +364,7 @@ ducta certify verify --run-id 9f3c1a70 --reproduce \
 The hash alone is no defence against someone who edits the file on purpose: they
 can recompute it. **Configure a key for any certificate you will rely on as
 evidence later.** Details, and the mistakes to avoid:
-[Run Certificates](https://github.com/faustinolopezramos/ducta/blob/main/docs/tutorials/certificates.rst).
+[Run Certificates](https://ducta.readthedocs.io/en/stable/tutorials/certificates.html).
 
 **Choose how much evidence a run must leave.** `evidence_level` in
 `global_config` is the project's policy, not Ducta's:
@@ -386,12 +391,12 @@ it ran correctly.** An honest comparison:
 
 | Instead of Ducta, use… | …when | Ducta's difference |
 |---|---|---|
-| **Airflow / Dagster / Prefect** | You need scheduling, backfills across many pipelines, a multi-team DAG estate. | Ducta has **no scheduler** and does not want one. It is the thing your Airflow task *calls* — see the [Airflow tutorial](https://github.com/faustinolopezramos/ducta/blob/main/docs/tutorials/airflow_integration.rst). It does retry nodes and send alerts (failures, quality gates, slow runs, missed SLAs, stream incidents) for the runs it executes. Dagster overlaps most (assets, checks); it is far more mature and far larger. |
+| **Airflow / Dagster / Prefect** | You need scheduling, backfills across many pipelines, a multi-team DAG estate. | Ducta has **no scheduler** and does not want one. It is the thing your Airflow task *calls* — see the [Airflow tutorial](https://ducta.readthedocs.io/en/stable/tutorials/airflow_integration.html). It does retry nodes and send alerts (failures, quality gates, slow runs, missed SLAs, stream incidents) for the runs it executes. Dagster overlaps most (assets, checks); it is far more mature and far larger. |
 | **dbt** | Your transformations are SQL inside a warehouse. | dbt is excellent and Ducta does not compete with it in-warehouse. Ducta is for Spark/Python work — non-SQL transforms, ML steps, streaming — where dbt does not reach. |
 | **Great Expectations / Soda / Pandera** | You want data quality as a standalone, deeply featured product with its own docs and catalog. | Ducta's checks are simpler and fewer, but they live *inside* execution: a gate can stop a run mid-DAG, and the results land in the run certificate automatically rather than in a separate report. |
 | **MLflow / Weights & Biases** | Experiment tracking is your primary need. | Ducta's `mlrun` is self-contained tracking + a model registry wired to pipeline runs, with an optional MLflow bridge. If you already run MLflow, use the bridge rather than switching. |
 | **Plain PySpark + a repo of scripts** | The pipeline is small, one person owns it, and nobody will ever ask what ran last Tuesday. | Ducta's cost is configuration; the return is dependency resolution, enforced quality, and an audit trail you get without writing it. Below a certain size that trade is not worth it. |
-| **Nothing yet — you are evaluating** | You need production stability today. | **Ducta is alpha (`0.3.0`).** APIs and configuration can change between releases. Read the [CHANGELOG](https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md) before depending on it. |
+| **Nothing yet — you are evaluating** | You need production stability today. | **Ducta is alpha** (the PyPI badge above shows the current release). APIs and configuration can change between releases. Read the [CHANGELOG](https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md) before depending on it. |
 
 **Where Ducta is genuinely different:** the run certificate. Most tools can
 tell you a job succeeded. Ducta gives you a portable, self-hashed and
@@ -406,7 +411,7 @@ a small dataset or of the run's window, a Delta table by its commit version, a
 sample above 10 GiB — and the certificate records the mode it actually used.
 `exact`, `exact_crypto` (SHA-256 per row, for when the evidence must survive an
 adversary), `sample` and `schema` are the other choices:
-[Fingerprint modes](https://github.com/faustinolopezramos/ducta/blob/main/docs/tutorials/certificates.rst).
+[Fingerprint modes](https://ducta.readthedocs.io/en/stable/tutorials/certificates.html).
 
 ---
 
@@ -498,7 +503,16 @@ and stays usable on a bare `pip install ducta` with no Spark present.
 Direction, not commitments — Ducta is alpha and priorities move. The
 [CHANGELOG](https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md) is the record of what actually shipped.
 
-**Shipped in `0.3.0`** (see the CHANGELOG)
+**Shipped in `0.4.0`** (see the CHANGELOG)
+
+- Intent-compiled pipelines: describe what a pipeline must do (`ducta intent new`),
+  `ducta compile` writes it, and the run certificate records the intent it came from.
+- Streams read and write catalog datasets by name, and join static tables through
+  `lookups`.
+- Stricter configuration: `settings` blocks, `hyperparams.yaml` and quality files
+  reject unknown keys and invalid values instead of ignoring them.
+
+**Shipped in `0.3.0`**
 
 - Streams with the guarantees of a batch run: per-batch MERGE into Delta,
   quarantine of the rows a rule rejects (or of a batch the quality gate blocks),
@@ -527,8 +541,8 @@ Direction, not commitments — Ducta is alpha and priorities move. The
 - Broader Databricks coverage: Unity Catalog paths exercised end to end.
 - Certificate ergonomics: verifying a whole directory of certificates in CI
   (comparing two runs is `ducta certify diff`).
-- Stream joins: several inputs per stream node (stream-stream with watermarks, or
-  stream-table).
+- Stream-stream joins: several streaming inputs per node, with watermarks
+  (stream-static joins shipped in `0.4.0` as `lookups`).
 
 **Exploring**
 

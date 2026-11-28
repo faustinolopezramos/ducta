@@ -10,7 +10,9 @@ build:
 
 sphinx:
   configuration: docs/conf.py
-  fail_on_warning: false
+  # As strict as CI's `sphinx-build -W`: a broken reference fails the build here
+  # instead of publishing a page with a dead link.
+  fail_on_warning: true
 
 formats:
   - pdf
