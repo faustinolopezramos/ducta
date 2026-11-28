@@ -1,29 +1,18 @@
 Installation
 ============
 
-Ducta is designed to be lightweight and modular. It comes in two packages, built from
-the same repository and released together at the same version:
+Ducta is designed to be lightweight and modular: the engine and its command line,
+with optional extras.
 
-.. list-table::
-   :widths: 22 38 40
-   :header-rows: 1
+.. code-block:: bash
 
-   * - You want…
-     - Install
-     - Then
-   * - The command line only
-     - ``pip install "ducta[spark]"``
-     - ``ducta start``, ``ducta check``, ``ducta config validate``…
-   * - The web app
-     - ``pip install ducta-server "ducta[spark]"``
-     - ``ducta-server`` (the web app and its API, on one port)
-   * - Both
-     - the same as the web app
-     - both; ``ducta ui`` starts the web app too
+   pip install "ducta[spark]"      # then: ducta start, ducta check, ducta config validate…
 
-``ducta-server`` depends on ``ducta`` and installs it; ``ducta`` never needs the
-server. The extras below (Spark, MLOps, AI…) are the engine's: add them to ``ducta``
-whichever way you install. See :doc:`server_api` for the web server.
+The web app, its API and the AI tools (drafting pipelines with a model, Architect,
+Sentinel) are a separate package since 0.4.0, **ducta-ai**, which uses Ducta as
+its engine: ``pip install ducta-ai`` (it installs ``ducta`` too), then
+``ducta-ai ui``. Ducta never needs it. The extras below (Spark, MLOps…) are the
+engine's: add them to ``ducta`` either way.
 
 Requirements
 ------------
@@ -104,9 +93,6 @@ Ducta follows a "pay-for-what-you-use" approach with its dependencies. You can i
        cannot install: ``brew install libomp`` (without it ``import xgboost``
        fails with ``Library not loaded: @rpath/libomp.dylib``). Also part of
        ``all``.
-   * - ``ducta[ai]``
-     - The AI pipeline builder (``ducta ai``): httpx, the Anthropic SDK, keyring
-       and ruamel.yaml (edits YAML keeping its comments).
    * - ``ducta[monitoring]``
      - Prometheus metrics.
    * - ``ducta[databricks]``
@@ -131,11 +117,8 @@ file per Python, to its `GitHub release
 
 .. code-block:: bash
 
-   pip install "ducta[all]==X.Y.Z" "ducta-server==X.Y.Z" \
+   pip install "ducta[all]==X.Y.Z" \
      -c https://github.com/faustinolopezramos/ducta/releases/download/vX.Y.Z/constraints-py3.13.txt
-
-Leave out ``"ducta-server==X.Y.Z"`` for the command line only. The constraints files
-pin the server's dependencies too.
 
 Put the version you install and your Python in the command. Releases published
 before Ducta supported Python 3.14 have no constraints files.

@@ -16,14 +16,14 @@ poetry run pytest
 
 # A single module's suite
 poetry run pytest tests/core
-poetry run pytest tests/check tests/mlrun tests/stream tests/console tests/server
+poetry run pytest tests/check tests/mlrun tests/stream tests/console tests/intent
 
 # With coverage (the CLI, run and sweep workers the tests start are measured too)
 poetry run pytest --cov
 ```
 
 Coverage follows Python subprocesses (`[tool.coverage.run] patch = ["subprocess"]`).
-The root `conftest.py` puts `src/` and `server/src/` on `PYTHONPATH`, so every
+The root `conftest.py` puts `src/` on `PYTHONPATH`, so every
 subprocess imports this checkout, never a Ducta installed in the interpreter.
 
 ## Writing tests
@@ -37,9 +37,8 @@ subprocess imports this checkout, never a Ducta installed in the interpreter.
   as a parameter needs `# noqa: F401` on its import.
 - `pytest.raises` names the exception the code raises, never `Exception`.
 
-`pyproject.toml` sets `pythonpath = ["src", "server/src", "."]`, so tests always
-run against the local working copy (the engine and the server package) regardless
-of any editable install.
+`pyproject.toml` sets `pythonpath = ["src", "."]`, so tests always run against the
+local working copy regardless of any editable install.
 
 ## Layout
 
@@ -54,17 +53,15 @@ of any editable install.
 | `tests/console/` | `ducta.console` | CLI parsers and commands, date parsing, exit codes |
 | `tests/runs/` | `ducta.runs` | run records, the run ledger, failure diagnosis, the run table |
 | `tests/project_store/` | `ducta.project_store` | reading and writing a project's files, draft validation, template extraction |
-| `tests/ai/` | `ducta.ai` | providers over a mock transport, the draft loop, the Architect and Sentinel agents |
+| `tests/intent/` | `ducta.intent` | intents: format, rendering, the proof without a model, the lock, the run guard |
 | `tests/skill/` | `ducta.skills` | the agent skill and its evals |
-| `tests/server/` | `ducta_server` (the `ducta-server` package) | routes and RBAC, auth (bcrypt + JWT), SSRF guards, execution manager, schedules, `/health` |
 | `tests/integration/` | engine end to end | pipeline runs, Delta merge, fingerprints, I/O round trips (need Spark) |
-| `tests/test_*.py` | the package as a whole | architecture (import rules), public API, server/engine split, packaging, runtime checks |
+| `tests/test_*.py` | the package as a whole | architecture (import rules), public API, working without ducta-ai, packaging, runtime checks |
 
 ## Environment notes
 
-- Required test deps: `poetry install --with server` (the dev group plus the web
-  server's dependencies, which `tests/server/` needs: FastAPI, SQLAlchemy, PyJWT,
-  bcrypt…). The engine's tests need only the dev group.
+- Required test deps: `poetry install` (the dev group). The AI layer and the web
+  server, and their tests, are in the separate ducta-ai repository.
 - Optional deps that gate some tests: `pyspark`, `delta-spark`, `polars`,
   `sqlglot`, `mlflow` (absent → the relevant paths are skipped or exercised via
   their pure-Python fallbacks).

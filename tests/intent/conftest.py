@@ -124,8 +124,8 @@ def make_project(root: Path, *, data: bool = True) -> Path:
 
 def write_code(root: Path, code: str) -> None:
     """The intent's files as `compile --stub` writes them, with *code* as the module."""
-    from ducta.ai.intent.render import render
-    from ducta.ai.intent.spec import load_intent
+    from ducta.intent.render import render
+    from ducta.intent.spec import load_intent
 
     intent, problems, _ = load_intent(root, "daily_store_sales")
     assert intent is not None, problems

@@ -14,8 +14,6 @@ run `ducta <command> --help`. Options marked *(required)* must be given.
 - [`ducta stream`](#ducta-stream)
 - [`ducta template`](#ducta-template)
 - [`ducta config`](#ducta-config)
-- [`ducta ui`](#ducta-ui)
-- [`ducta server`](#ducta-server)
 - [`ducta profile`](#ducta-profile)
 - [`ducta quality`](#ducta-quality)
 - [`ducta experiment`](#ducta-experiment)
@@ -25,6 +23,8 @@ run `ducta <command> --help`. Options marked *(required)* must be given.
 - [`ducta intent`](#ducta-intent)
 - [`ducta compile`](#ducta-compile)
 - [`ducta ai`](#ducta-ai)
+- [`ducta ui`](#ducta-ui)
+- [`ducta server`](#ducta-server)
 - [`ducta skill`](#ducta-skill)
 
 ## ducta list
@@ -237,36 +237,6 @@ Print (or write) the JSON Schema of the format-2 configuration files
 | Option | What it does |
 |---|---|
 | `--out` | Directory to write project/catalog/pipeline.json into |
-
-## ducta ui
-
-Start the web app and its API on one port. They are a separate package: pip install ducta-server (which also gives the `ducta-server` command).
-
-| Option | What it does |
-|---|---|
-| `--port` | Port to bind (default: 8000) — default `8000` |
-| `--host` | Address to bind (default: 127.0.0.1) — default `127.0.0.1` |
-| `--no-browser` | Do not open a browser on the app |
-| `--source` | Workspace path or Git URL to open |
-| `--db` | SQLite execution-history database (default: ~/.ducta/executions.db) |
-| `--allow-unauthenticated` | Serve on a non-local --host without authentication (AUTH_ENABLED). SECURITY: anyone who can reach the address can run pipelines. Refused by default. |
-
-## ducta server
-
-Start the local Ducta server: the web app and the API. A separate package: pip install ducta-server.
-
-### ducta server start
-
-Start the local Ducta server (the same as `ducta ui`). Needs the ducta-server package.
-
-| Option | What it does |
-|---|---|
-| `--port` | Port to bind (default: 8000) — default `8000` |
-| `--host` | Address to bind (default: 127.0.0.1) — default `127.0.0.1` |
-| `--no-browser` | Do not open a browser on the app |
-| `--source` | Workspace path or Git URL to open |
-| `--db` | SQLite execution-history database (default: ~/.ducta/executions.db) |
-| `--allow-unauthenticated` | Serve on a non-local --host without authentication (AUTH_ENABLED). SECURITY: anyone who can reach the address can run pipelines. Refused by default. |
 
 ## ducta profile
 
@@ -583,7 +553,7 @@ Show each intent's state: in sync, intent changed, code edited...
 
 ## ducta compile
 
-Asks the configured model (`ducta ai setup`) for the function an intent needs; Ducta writes the pipeline YAML itself and proves every attempt against the intent's examples, types and rules, without a model. The result is a draft you review and apply; applying writes intents/<name>.lock.json. With --verify no model is asked: the code on disk is proved again (after a hand edit).
+--stub writes the pipeline YAML and an empty function for an intent; you write the body. --verify proves the code on disk against the intent's examples, types and rules, without a model, and updates intents/<name>.lock.json. Having a model write the code is `ducta-ai compile <name>` (pip install ducta-ai).
 
 | Option | What it does |
 |---|---|
@@ -595,360 +565,20 @@ Asks the configured model (`ducta ai setup`) for the function an intent needs; D
 | `--start-date` | requires_dates intents: the window the sample is read with (default: the earliest start_date of the examples) |
 | `--end-date` | requires_dates intents: the window's end (default: the latest end_date of the examples) |
 | `--no-lock` | With --verify: report only, leave the lock as it is |
-| `--attempts` | Most attempts the model gets |
-| `--note` | A hint for the model — default `` |
-| `--yes` | Apply the draft without asking (CI) |
 | `--output-format` | Output format (default: rich) — one of `rich`, `json`; default `rich` |
 | `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
 
 ## ducta ai
 
-Choose a model (local: Ollama, LM Studio, any OpenAI-compatible server; remote: Anthropic, OpenAI) and draft pipelines with it. A draft is validated like an unsaved edit in the UI and written only when you accept it; nothing is run or committed. Settings live in ~/.ducta/ai.toml.
+`ducta ai` moved to ducta-ai: pip install ducta-ai, then `ducta-ai <command>`.
 
-### ducta ai setup
+## ducta ui
 
-Choose the provider and model
+`ducta ui` moved to ducta-ai: pip install ducta-ai, then `ducta-ai ui`.
 
-| Option | What it does |
-|---|---|
-| `--provider` | one of `ollama`, `lmstudio`, `openai`, `anthropic`, `openai_compatible`; *(required)* |
-| `--model` | Model name (default: the largest code model a local server serves) |
-| `--base-url` | Endpoint, e.g. http://localhost:8000/v1 |
-| `--api-key-env` | Name of the variable holding the key (never the key itself) |
-| `--effort` | Anthropic: reasoning effort — one of `low`, `medium`, `high`, `xhigh`, `max` |
+## ducta server
 
-### ducta ai login
-
-Keep an API key in the system keychain
-
-| Option | What it does |
-|---|---|
-| `--provider` | Default: the configured one — one of `ollama`, `lmstudio`, `openai`, `anthropic`, `openai_compatible` |
-
-### ducta ai logout
-
-Remove the API key from the keychain
-
-| Option | What it does |
-|---|---|
-| `--provider` | Default: the configured one — one of `ollama`, `lmstudio`, `openai`, `anthropic`, `openai_compatible` |
-
-### ducta ai doctor
-
-Show the configuration and check the model answers
-
-### ducta ai eval
-
-Runs fixed cases (intents, fixes, extensions, a review, an explanation) on fresh copies of Ducta's templates (medallion_basic, streaming_basic) in a temporary folder, and reports which pass Ducta's checks, attempts, tokens and time. Nothing of yours is read or changed; with a remote model the templates are sent to it.
-
-| Option | What it does |
-|---|---|
-| `--case` | Run only this case (repeatable; default: all) — one of `new-gold-daily`, `new-silver-filter`, `new-spanish`, `fix-wrong-dataset`, `fix-missing-function`, `fix-stream-setting`, `fix-quality-file`, `extend-stream-node`, `extend-add-node`, `revise-draft`, `architect-plan`, `intent-category-totals`, `intent-daily-unique`, `intent-run-window`, `intent-two-inputs`, `intent-latest-per-order`, `intent-share-of-total`, `intent-unknown-category`, `intent-empty-result`, `intent-stream-enrich`, `intent-ml-features`, `review-pipeline`, `explain-keyerror` |
-| `--repeat` | Run every case N times (1-10): it passes only when every run does — default `1` |
-| `--out` | Also write the report to this JSON file |
-| `--list` | List the kept reports (~/.ducta/ai/evals); no model is asked |
-| `--compare` | Compare two reports (ids or files), or one with the model's previous one; no model is asked |
-| `--yes` | Do not ask before sending the template to a remote model |
-| `--output-format` | Output format (json prints the report) — one of `rich`, `json`; default `rich` |
-
-### ducta ai new
-
-The model drafts intents/<name>.intent.yaml: what the dataset must be, with examples. It writes no code. Check the examples (they are the contract), apply the draft, then `ducta compile <name>`.
-
-| Option | What it does |
-|---|---|
-| `<request>` | What the dataset is, e.g. "paid amount per store, no cancelled orders" — *(required)* |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--attempts` | Times the model may fix validation problems (default 3) |
-| `--write` | Write the intent once it validates (it is not compiled) |
-| `--yes` | Do not ask before writing |
-| `--force` | Write even if it does not validate |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-### ducta ai fix
-
-Draft a fix for a pipeline: its validation problems, a run's error, or a note
-
-| Option | What it does |
-|---|---|
-| `<pipeline>` | Pipeline to fix — *(required)* |
-| `--note` | What is wrong, in your words (e.g. "amounts come in cents") |
-| `--error-file` | File holding the error or traceback a run failed with |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--attempts` | Times the model may fix validation problems (default 3) |
-| `--write` | Write the draft once it validates |
-| `--yes` | Do not ask before writing |
-| `--force` | Write even if it does not validate |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-### ducta ai extend
-
-The model reads the pipeline's file and the code its nodes run, and adds what you describe: new nodes, functions and datasets. Ducta checks — without a model — that every existing node, function and setting is unchanged; the draft is reviewed and applied like any other.
-
-| Option | What it does |
-|---|---|
-| `<pipeline>` | Pipeline to add nodes to — *(required)* |
-| `<request>` | What the new nodes should do — *(required)* |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--attempts` | Times the model may fix what is found (default 3) |
-| `--write` | Write the draft once it validates |
-| `--yes` | Do not ask before writing |
-| `--force` | Write even if it does not validate |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-### ducta ai quality
-
-Ducta measures the node's output in --env (column statistics only: the model never sees a row), the model proposes the node's `quality` block, and Ducta runs it on that data — a check that would fail goes back to the model.
-
-| Option | What it does |
-|---|---|
-| `<pipeline>` | Pipeline holding the node — *(required)* |
-| `<node>` | Node whose output to check — *(required)* |
-| `-e`, `--env` | Environment whose data is measured — default `dev` |
-| `--note` | What matters to you (e.g. "order_id is the key") |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--attempts` | Times the model may fix what is found (default 3) |
-| `--write` | Write the checks once it validates |
-| `--yes` | Do not ask before writing |
-| `--force` | Write even if it does not validate |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-### ducta ai document
-
-Adds a one-line description where there is none, and lists the columns that hold personal data (metadata.pii). Only what is missing is added; nothing else in the files changes.
-
-| Option | What it does |
-|---|---|
-| `-e`, `--env` | Environment whose data gives columns — default `dev` |
-| `--note` | Anything the model should know (e.g. "in Spanish") |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--attempts` | Times the model may fix what is found (default 3) |
-| `--write` | Write the descriptions once it validates |
-| `--yes` | Do not ask before writing |
-| `--force` | Write even if it does not validate |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-### ducta ai explain
-
-Ducta diagnoses the error (the kind of failure, the line of your code it was raised on); the model explains it in plain words. Nothing is changed. In the web app, a failed run's page explains it from the run itself.
-
-| Option | What it does |
-|---|---|
-| `--error-file` | File holding the error or traceback (- for stdin) — *(required)* |
-| `--note` | What you were doing, or what you already tried |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json for scripts) — one of `rich`, `json`; default `rich` |
-
-### ducta ai review
-
-Ducta checks first (a retried node that appends, runs near their timeout, I/O or collect() inside a function, credentials in the code, a pipeline with no owner or nothing checking its data…); the model adds what it sees in the code, the effective settings and the last runs. A finding of the model's that cites a node, line or setting that does not exist is dropped. Without NODE, the whole pipeline is reviewed and the model may suggest nodes to add (`ducta ai extend`). Nothing is changed.
-
-| Option | What it does |
-|---|---|
-| `<pipeline>` | Pipeline to review (or holding the node) — *(required)* |
-| `<node>` | Node to review (default: the whole pipeline) |
-| `-e`, `--env` | Environment whose settings and runs to use — default `dev` |
-| `--note` | What worries you (e.g. "it got slow last week") |
-| `--no-ai` | Only Ducta's own checks: no model is asked |
-| `--fail-on` | Exit 3 when a finding is this severe or more (for CI) — one of `high`, `medium`, `low` |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json for scripts) — one of `rich`, `json`; default `rich` |
-
-### ducta ai revise
-
-Ask for changes to a draft (a new draft)
-
-| Option | What it does |
-|---|---|
-| `<draft_id>` | Draft id (or a unique prefix) — *(required)* |
-| `--note` | What to change (e.g. "group by day") — *(required)* |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--attempts` | Times the model may fix validation problems (default 3) |
-| `--write` | Write the draft once it validates |
-| `--yes` | Do not ask before writing |
-| `--force` | Write even if it does not validate |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-### ducta ai drafts
-
-List the project's drafts
-
-| Option | What it does |
-|---|---|
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-
-### ducta ai apply
-
-Write a saved draft to the project
-
-| Option | What it does |
-|---|---|
-| `<draft_id>` | Draft id (or a unique prefix), from `ducta ai new` — *(required)* |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--yes` | Do not ask before writing |
-| `--force` | Write even if it does not validate |
-
-### ducta ai architect
-
-The model designs a blueprint (datasets, pipelines, contracts, logic in words); Ducta checks it without a model, writes the YAML itself and has the model write only the functions. `check` and `scaffold` need no model.
-
-#### ducta ai architect plan
-
-Design a blueprint for a request (a draft)
-
-| Option | What it does |
-|---|---|
-| `<request>` | What to build, e.g. "revenue per store and day" — *(required)* |
-| `--note` | Answers to the model's questions, or what matters to you |
-| `--attempts` | Times the model may fix what is found (default 3) |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai architect check
-
-Check a blueprint file without a model
-
-| Option | What it does |
-|---|---|
-| `<blueprint>` | The blueprint's YAML file — *(required)* |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json for scripts and assistants) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai architect scaffold
-
-Turn a blueprint file into a draft with stub functions, without a model
-
-| Option | What it does |
-|---|---|
-| `<blueprint>` | The blueprint's YAML file — *(required)* |
-| `--write` | Write the draft once it validates |
-| `--yes` | Do not ask before writing |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai architect build
-
-Build a blueprint into one draft (the model writes the code)
-
-| Option | What it does |
-|---|---|
-| `<blueprint>` | A blueprint draft id (from `plan`) or a blueprint file — *(required)* |
-| `--attempts` | Times the model may fix each module (default 3) |
-| `--write` | Write the draft once it validates |
-| `--yes` | Do not ask before writing |
-| `--force` | Write even if it does not validate |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json prints the draft) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai architect verify
-
-Validate built pipelines; run them in dev and snapshot their tests
-
-| Option | What it does |
-|---|---|
-| `<pipelines>` | Pipelines to verify (default: all) |
-| `-e`, `--env` | Where to run them (never a protected one) — default `dev` |
-| `--run` | Run them, in dependency order |
-| `--tests` | Write snapshot tests once they ran |
-| `--start-date` | For pipelines that require dates (YYYY-MM-DD) |
-| `--end-date` | For pipelines that require dates (YYYY-MM-DD) |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json for scripts) — one of `rich`, `json`; default `rich` |
-
-### ducta ai sentinel
-
-Rules decide: a failed run is diagnosed and a fixed table picks what to do. Re-runs happen only where sentinel: in ducta.yaml allows them, never in a protected environment; the rest is escalated, with an explanation and a fix draft from the model when one is configured. Only `watch` acts.
-
-#### ducta ai sentinel status
-
-Whether Sentinel watches this project, and where it may act
-
-| Option | What it does |
-|---|---|
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json for scripts) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai sentinel incidents
-
-The project's incidents, newest first
-
-| Option | What it does |
-|---|---|
-| `--status` | Which incidents (default: active) — one of `active`, `open`, `remediating`, `escalated`, `resolved`, `ignored`; default `active` |
-| `-e`, `--env` | Only this environment's |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json for scripts and assistants) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai sentinel show
-
-One incident, with its timeline
-
-| Option | What it does |
-|---|---|
-| `<incident_id>` | Incident id — *(required)* |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json for scripts) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai sentinel triage
-
-What Sentinel would do about a run, without a model and without acting
-
-| Option | What it does |
-|---|---|
-| `<run_id>` | The run's certificate id — *(required)* |
-| `-e`, `--env` | Its environment (default: searched) |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json for scripts and assistants) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai sentinel watch
-
-Run Sentinel: a pass every --interval seconds
-
-| Option | What it does |
-|---|---|
-| `-e`, `--env` | Environment to watch (repeatable; default: all) |
-| `--interval` | Seconds between passes — default `60.0` |
-| `--once` | One pass, then exit (for cron) |
-| `--rerun-timeout` | Seconds one re-run may take before it is stopped (default: 4 hours) — default `14400.0` |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-| `--output-format` | Output format (json prints each pass) — one of `rich`, `json`; default `rich` |
-
-#### ducta ai sentinel pause
-
-Stop Sentinel's re-runs on this project
-
-| Option | What it does |
-|---|---|
-| `--reason` | Why, for the audit log — default `` |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-
-#### ducta ai sentinel resume
-
-Let Sentinel act again
-
-| Option | What it does |
-|---|---|
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-
-#### ducta ai sentinel resolve
-
-Mark an incident resolved
-
-| Option | What it does |
-|---|---|
-| `<incident_id>` | Incident id — *(required)* |
-| `--note` | Why, for its timeline — default `` |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-
-#### ducta ai sentinel ignore
-
-Ignore an incident
-
-| Option | What it does |
-|---|---|
-| `<incident_id>` | Incident id — *(required)* |
-| `--note` | Why, for its timeline — default `` |
-| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
+`ducta server` moved to ducta-ai: pip install ducta-ai, then `ducta-ai server`.
 
 ## ducta skill
 
@@ -964,7 +594,6 @@ Copy the skill into this project (or your home) for one or more assistants
 | `--global` | Install in your home directory, for every project, instead of this project |
 | `--path` | Install into this skills folder instead |
 | `--force` | Replace an installed skill of another version |
-| `--agents` | Also install Ducta's agents (ducta-architect, ducta-sentinel) as Claude Code agent definitions in .claude/agents/ |
 | `--agents-md` | Also add a short Ducta section to the project's AGENTS.md, read by assistants without skill support |
 
 ### ducta skill export

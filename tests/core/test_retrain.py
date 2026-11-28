@@ -385,16 +385,3 @@ def test_the_scoring_runs_id_is_back_on_the_context_after_the_retrain(tmp_path):
     ex.executor.run_pipeline = run_pipeline  # type: ignore[method-assign]
     ex.retrain(SPEC, {"prediction_drift"})
     assert ex.executor.context._run_id == "s1"
-
-
-def test_the_api_records_the_retrain_on_the_execution():
-    from ducta_server.execution.runner import _link_certificate
-
-    attached: Dict[str, Any] = {}
-    manager = SimpleNamespace(
-        attach_certificate=lambda eid, rid: attached.update(certificate=rid),
-        attach_retrain=lambda eid, retrain: attached.update(retrain=retrain),
-    )
-    retrain = {"pipeline": "train", "checks": ["prediction_drift"], "run_id": "t1"}
-    _link_certificate(SimpleNamespace(_run_id="s1", _retrain=retrain), manager, "e1")
-    assert attached == {"certificate": "s1", "retrain": retrain}

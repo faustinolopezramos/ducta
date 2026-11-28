@@ -40,7 +40,7 @@ quality `rules`, and `examples` (rows in, exact rows out).
 3. Applying a proved draft writes `intents/<name>.lock.json`: hashes of the
    intent, of each generated file and of each input's catalog entry, plus the
    compiler (model, prompt version, attempts) and who edited the code last.
-4. `ducta start` checks the lock before running (`ducta.ai.intent.guard`): a
+4. `ducta start` checks the lock before running (`ducta.intent.guard`): a
    stale lock (intent changed, code edited without re-proof, source changed) is a
    warning in dev and refuses to run (exit 2) in a protected environment. A
    pipeline without an intent is unaffected.
@@ -61,11 +61,11 @@ Scope v1: batch only, one intent → one node → one dataset.
 
 ## Where the code lives
 
-Everything is in `src/ducta/ai/intent/` (`spec`, `render`, `compile`, `verify`,
-`lock`, `guard`). The parts that never call a model (`spec`, `lock`, `guard`)
-must not import a provider or httpx (`tests/ai/test_module_boundaries.py`). The
-core may import only `ducta.ai.intent.guard`, lazily, from
-`core/executors/facade.py` (`tests/test_architecture.py`, `ALLOWED_ENGINE_TO_AI`).
+The parts that never call a model — `spec`, `render`, `verify`, `lock`, `guard` —
+are in `src/ducta/intent/`, part of the engine: nothing there imports the AI layer
+or an HTTP client (`tests/test_architecture.py`). The core imports only
+`ducta.intent.guard`, lazily, from `core/executors/facade.py`. The parts that call
+a model — `compile` and `draft` — are in `src/ducta/ai/intent/`.
 
 ## Options considered
 
@@ -100,3 +100,6 @@ core may import only `ducta.ai.intent.guard`, lazily, from
   the 8/10 target rested on 2 intent cases). The 8/10 target is measured on all
   the intent cases, and a case whose prompt changed counts as unmeasured until it
   runs again (`ducta ai eval --compare` flags the change).
+- 2026-11-27: the model-free parts (`spec`, `render`, `verify`, `lock`, `guard`)
+  back to `src/ducta/intent`, so the run guard and the certificate's
+  `compiled_from` never depend on the AI layer, which moves to ducta_ai.

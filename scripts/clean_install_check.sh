@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # What a user sees on a clean machine: a brand-new venv for each way Ducta is
-# installed, the README Quick Start word for word, the server's health check and
-# its web app.
+# installed and the README Quick Start word for word. (The web app and its API are
+# ducta-ai's, checked in that repository.)
 #
 #   scripts/clean_install_check.sh <python> <dist-dir | pypi> <work-dir>
 #
-#   <dist-dir>  install the wheels built there (ducta-*.whl, ducta_server-*.whl)
+#   <dist-dir>  install the wheel built there (ducta-*.whl)
 #   pypi        install the published releases, as `pip install` does
 #
-# Needs a JDK on PATH (the Quick Start runs Spark) and curl. Exits 1 if any check
+# Needs a JDK on PATH (the Quick Start runs Spark). Exits 1 if any check
 # fails; each check's output is kept in <work-dir>/<check>.log.
 #
 # Why it exists: `pip install "ducta[all]"` on Python 3.11 once resolved NumPy 1.26
@@ -32,12 +32,12 @@ run() {
 }
 
 if [ "$SRC" = pypi ]; then
-  CLI_SPEC=("ducta[spark]"); SRV_SPEC=(ducta-server); ALL_SPEC=("ducta[all]" ducta-server); FL=()
+  CLI_SPEC=("ducta[spark]"); ALL_SPEC=("ducta[all]"); FL=()
 else
   SRC="$(cd "$SRC" && pwd)"
-  ENGINE=$(ls "$SRC"/ducta-[0-9]*.whl); SERVER=$(ls "$SRC"/ducta_server-*.whl)
-  CLI_SPEC=("$ENGINE[spark]"); SRV_SPEC=("$SERVER"); ALL_SPEC=("$ENGINE[all]" "$SERVER")
-  FL=(--find-links "$SRC")  # ducta-server resolves `ducta` from the wheel, not PyPI
+  ENGINE=$(ls "$SRC"/ducta-[0-9]*.whl)
+  CLI_SPEC=("$ENGINE[spark]"); ALL_SPEC=("$ENGINE[all]")
+  FL=(--find-links "$SRC")
 fi
 echo "== $("$PY" -V) — installing from $SRC"
 
@@ -56,29 +56,15 @@ if [ -n "$RUN_ID" ]; then
 else
   bad "cli-certify-verify (the run printed no run_id)"
 fi
-run cli-has-no-server "$V/python" -c \
-  "import importlib.util, sys; sys.exit(importlib.util.find_spec('ducta_server') is not None)"
+run cli-has-no-ducta-ai "$V/python" -c \
+  "import importlib.util, sys; sys.exit(any(importlib.util.find_spec(m) for m in ('ducta_ai', 'ducta_server', 'fastapi')))"
 
-# 2. The server alone (it pulls the engine in), started on the project above.
-"$PY" -m venv "$W/srv"; V="$W/srv/bin"
-run srv-install "$V/pip" install -q ${FL[@]+"${FL[@]}"} "${SRV_SPEC[@]}"
-run srv-version "$V/ducta-server" --version
-PORT=$((20000 + RANDOM % 20000))
-"$V/ducta-server" --port "$PORT" --no-browser >"$W/srv-run.log" 2>&1 &
-SRV_PID=$!
-for _ in $(seq 1 60); do
-  curl -fs "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break; sleep 1
-done
-run srv-health curl -fs "http://127.0.0.1:$PORT/health"
-run srv-webapp bash -c "curl -fs http://127.0.0.1:$PORT/ | grep -qi '<div id=\"root\"'"
-kill "$SRV_PID" 2>/dev/null; wait "$SRV_PID" 2>/dev/null
-
-# 3. Both, with every extra: import what each extra brings, run Spark with Arrow.
+# 2. Every extra: import what each extra brings, run Spark with Arrow.
 "$PY" -m venv "$W/all"; V="$W/all/bin"
 run all-install "$V/pip" install -q ${FL[@]+"${FL[@]}"} "${ALL_SPEC[@]}"
 run all-imports "$V/python" -c "
-import ducta, ducta_server, pyspark, pyarrow, numpy, pandas, mlflow, sklearn, scipy
-import delta, optuna, xgboost, lightgbm, anthropic, httpx, keyring, prometheus_client
+import ducta, pyspark, pyarrow, numpy, pandas, mlflow, sklearn, scipy
+import delta, optuna, xgboost, lightgbm, prometheus_client
 print('numpy', numpy.__version__, 'pyarrow', pyarrow.__version__, 'pyspark', pyspark.__version__)"
 grep -q "libomp" "$W/all-imports.log" 2>/dev/null &&
   echo "       hint: XGBoost/LightGBM need OpenMP on macOS — brew install libomp (docs/installation.rst)"

@@ -75,9 +75,8 @@ html_favicon = "img/ducta-favicon.svg"  # same mark as the web UI
 
 # ---------------------------------------------------------------------------
 # Brand palette: petrol + melon. NOT defined here: the colours are read from
-# the web UI's theme (server/ui/src/theme/ducta-theme.css), the single source
-# of truth for both, so the docs can never drift from the app. To change a
-# colour, change it there. Mapping onto Furo: docs/_palette.py.
+# docs/_theme/ducta-theme.css, a copy of the web app's theme (ducta-ai). To
+# change a colour, change it there and copy it here. Mapping: docs/_palette.py.
 # ---------------------------------------------------------------------------
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _palette import furo_palette, read_tokens  # noqa: E402

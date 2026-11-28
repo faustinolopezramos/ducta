@@ -16,26 +16,31 @@ palette and logo.
 
 ### Upgrade notes
 
+- The AI layer (`ducta ai`, Architect, Sentinel), the web app and its API (`ducta ui`,
+  `ducta server`, the `ducta-server` package) moved to a separate package, **ducta-ai**:
+  `pip install ducta-ai`, then `ducta-ai …`. The old commands only say so (exit 5).
+  The `ai` extra and `ducta.console.launch_ui` are gone; `ducta skill install --agents`
+  moved too.
+- Compiling an intent with a model is `ducta-ai compile`; `ducta compile` keeps
+  `--stub` and `--verify`. Intents live in `ducta.intent` (was `ducta.ai.intent`).
 - `type` is optional and deduced from the nodes; a declared `type` that cannot run its
   nodes is an error.
 - Stream nodes write with `stream: {output: <dataset>}`; `outputs:` is an error.
 - Stricter configuration: `settings` blocks, `hyperparams.yaml` and quality files reject
   unknown keys and invalid values; `--search` and a ranked `--sweep` need `objective.type`.
-- `ducta ai new` drafts an intent; `ducta.ai` reorganised (`apply`, `revise`, `store`),
-  credential detection moved to `ducta.redaction`.
+- Credential detection moved to `ducta.redaction`.
 
 ### Added
 
 - Intents: `ducta intent new | status`, `ducta compile [--stub | --verify]`,
-  `compiled_from` in certificates (schema 1.12), an Intents page; batch, streaming and ML.
+  `compiled_from` in certificates (schema 1.12); batch, streaming and ML.
+- `py.typed`: type checkers read Ducta's annotations.
 - Streams read and write catalog datasets; `lookups` for stream-static joins.
 - Quality checks in `quality/pipelines/<pipeline>[/<node>].yaml`.
 - `ducta config show --quality | --ml`; `ducta check` warns about wiring and undeclared columns.
 
 ### Changed
 
-- AI drafts are judged by `ducta check`; `ducta ai fix` also corrects stream transforms
-  and quality files.
 - New palette and logo; quieter logs (`-v` shows Spark).
 
 ### Fixed

@@ -1,7 +1,7 @@
 """Ducta's single palette: the UI theme feeds the docs and stays legible.
 
-``server/ui/src/theme/ducta-theme.css`` is the one source of colours; the docs
-read it through ``docs/_palette.py``. These tests pin that wiring and the
+``docs/_theme/ducta-theme.css`` (a copy of ducta-ai's web app theme) is the source
+of the docs' colours, read through ``docs/_palette.py``. These tests pin that wiring and the
 contrast floors the palette promises, so a colour change that breaks either
 fails here instead of in a reader's eyes.
 """
@@ -16,7 +16,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
-THEME = ROOT / "server/ui/src/theme"
+THEME = DOCS / "_theme"
 
 
 def _load(name: str):

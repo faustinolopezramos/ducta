@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from ducta.ai.intent.render import render
-from ducta.ai.intent.spec import load_intent
+from ducta.intent.render import render
+from ducta.intent.spec import load_intent
 
 from .conftest import make_project
 
@@ -124,7 +124,7 @@ def _stream_project(root: Path) -> Path:
 def _write(root: Path, name: str, code: str) -> None:
     intent, problems, _ = load_intent(root, name)
     assert intent is not None, problems
-    from ducta.ai.intent.render import with_registration
+    from ducta.intent.render import with_registration
 
     for rel, text in render(root, intent, module_source=with_registration(intent, code)).items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)

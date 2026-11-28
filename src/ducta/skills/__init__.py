@@ -22,8 +22,7 @@ as data — nothing here runs inside Ducta:
 
 * ``ducta/``: the skill in the open Agent Skills format (``SKILL.md``,
   ``references/``, ``scripts/``, ``assets/``).
-* ``agents/``: Ducta Architect and Ducta Sentinel as subagent definitions.
 
-``ducta skill install [--agents]`` copies them where an assistant looks for
-them. Ducta's own agents (the code) are :mod:`ducta.ai.agents`.
+``ducta skill install`` copies it where an assistant looks for it. Ducta's own
+agents (Architect, Sentinel) and their subagent definitions are in ducta-ai.
 """

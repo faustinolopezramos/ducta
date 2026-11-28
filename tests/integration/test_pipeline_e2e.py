@@ -119,22 +119,3 @@ class TestPipelineRun:
         verified = _run_cli(ducta_cli, "certify", "verify", "--run-id", run_id, cwd=scaffolded)
         assert verified.returncode == 0, verified.stderr
         assert "verified" in (verified.stdout + verified.stderr).lower()
-
-    def test_stdout_is_not_polluted_with_serialized_logs(self, executed):
-        """Regression guard: importing ducta_server used to hijack the CLI's logging.
-
-        `ducta_server.main` built its FastAPI app at import time, and `create_app`
-        calls `configure_logging`, which does `logger.remove()` and installs a
-        JSON sink on stdout. Because the executor imported an API helper on the
-        node path, every pipeline run dumped serialized loguru records over its
-        own Rich output.
-        """
-        json_lines = [
-            line
-            for line in executed.stdout.splitlines()
-            if line.startswith('{"text"') and '"record"' in line
-        ]
-        assert not json_lines, (
-            f"{len(json_lines)} serialized loguru records leaked onto stdout; "
-            f"first: {json_lines[0][:200]}"
-        )

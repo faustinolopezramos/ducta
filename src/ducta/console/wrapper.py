@@ -33,10 +33,7 @@ def _get_missing_dependency_message(module_name: str, feature: str) -> str:
     Returns:
         Formatted message to display to the user
     """
-    # The web server is a package of its own, not an extra of this one.
-    install_command = (
-        "pip install ducta-server" if feature == "server" else f'pip install "ducta[{feature}]"'
-    )
+    install_command = f'pip install "ducta[{feature}]"'
 
     return f"""
 ╔═══════════════════════════════════════════════════════════════════════╗
@@ -71,26 +68,12 @@ def _identify_feature_for_module(module_name: str) -> Optional[str]:
     module_to_feature = {
         "pyspark": "spark",
         "pyarrow": "spark",
-        # The web server's dependencies come with the ducta-server package.
-        "fastapi": "server",
-        "starlette": "server",
-        "uvicorn": "server",
-        "jwt": "server",
-        "bcrypt": "server",
-        "sqlalchemy": "server",
-        "alembic": "server",
-        "psycopg2": "server",
-        "ducta_server": "server",
         "mlflow": "mlops",
         "sklearn": "mlops",
         "optuna": "mlops",
         "databricks": "databricks",
         "delta": "delta",
         "prometheus_client": "monitoring",
-        "httpx": "ai",
-        "anthropic": "ai",
-        "keyring": "ai",
-        "ruamel": "ai",
     }
 
     return module_to_feature.get(module_name)

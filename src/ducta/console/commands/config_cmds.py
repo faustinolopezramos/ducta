@@ -281,20 +281,6 @@ def _print_validation_json(
     return ExitCode.EXECUTION_ERROR.value
 
 
-def _ai_fix_hint(failing: List[str]) -> None:
-    """One line naming ``ducta ai fix`` — only when a model is set up and the project allows it."""
-    if not failing:
-        return
-    try:
-        from ducta.ai.policy import ai_available
-    except ImportError:  # the AI extra is not installed
-        return
-    if not ai_available(Path.cwd()):
-        return
-    more = f" (also: {', '.join(failing[1:])})" if len(failing) > 1 else ""
-    logger.info("Draft a fix with AI: ducta ai fix {}{}", failing[0], more)
-
-
 def _handle_validate(parsed_args, config_manager: ConfigManager) -> int:
     """Preflight-validate one pipeline (or all) and report configuration errors."""
     as_json = getattr(parsed_args, "output_format", "rich") == "json"
@@ -335,7 +321,6 @@ def _handle_validate(parsed_args, config_manager: ConfigManager) -> int:
 
         if total_errors:
             logger.error("{} error(s): fix them before running", total_errors)
-            _ai_fix_hint([name for name in sorted(reports) if reports[name].errors])
             return ExitCode.VALIDATION_ERROR.value
         logger.success("The project is valid in {} ({} pipeline(s) checked)", env, len(reports))
         return ExitCode.SUCCESS.value

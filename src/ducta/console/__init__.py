@@ -101,11 +101,6 @@ from ducta.console.templates import (
 )
 
 # ---------------------------------------------------------------------------
-# UI
-# ---------------------------------------------------------------------------
-from ducta.console.ui import launch_ui
-
-# ---------------------------------------------------------------------------
 # UX subpackage
 # ---------------------------------------------------------------------------
 from ducta.console.ux import (
@@ -150,7 +145,6 @@ __all__ = [
     "TemplateGenerator",
     "TemplateType",
     "handle_template_command",
-    "launch_ui",
     "experiment_compare",
     "experiment_list",
     "experiment_runs",

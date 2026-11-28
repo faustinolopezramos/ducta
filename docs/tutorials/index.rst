@@ -10,7 +10,6 @@ Tutorials
    mlops
    certificates
    airflow_integration
-   fastapi_integration
 
 Overview
 --------
@@ -88,26 +87,12 @@ Topics covered:
 
 :doc:`airflow_integration`
 
-FastAPI Integration
-~~~~~~~~~~~~~~~~~~~
-
-Build REST APIs for pipeline execution.
-
-Topics covered:
-
-- API endpoints
-- Async execution
-- Status tracking
-- Authentication
-
-:doc:`fastapi_integration`
-
 Prerequisites
 -------------
 
 For all tutorials, you should have:
 
-- Ducta installed (``pip install ducta[all]``; for the web app, also ``pip install ducta-server``)
+- Ducta installed (``pip install ducta[all]``; for the web app, also ``pip install ducta-ai``)
 - Basic Python knowledge
 - Familiarity with data processing concepts
 

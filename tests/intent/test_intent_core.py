@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from ducta.ai.intent.guard import check_before_run
-from ducta.ai.intent.lock import (
+from ducta.intent.guard import check_before_run
+from ducta.intent.lock import (
     CODE_EDITED,
     IN_SYNC,
     INTENT_CHANGED,
@@ -22,7 +22,7 @@ from ducta.ai.intent.lock import (
     read_lock,
     write_lock,
 )
-from ducta.ai.intent.render import (
+from ducta.intent.render import (
     all_checks,
     compile_time_checks,
     derived_checks,
@@ -31,8 +31,8 @@ from ducta.ai.intent.render import (
     stub_module,
     with_header,
 )
-from ducta.ai.intent.spec import list_intents, load_intent, parse_intent, project_problems
-from ducta.ai.intent.verify import VerifyResult, match_rows, normalize
+from ducta.intent.spec import list_intents, load_intent, parse_intent, project_problems
+from ducta.intent.verify import VerifyResult, match_rows, normalize
 
 from .conftest import GOOD_CODE, INTENT, write_code
 
@@ -197,7 +197,7 @@ def test_a_changed_intent_says_which_part(project: Path):
     state = intent_state(project, "daily_store_sales")
     assert state.state == INTENT_CHANGED
     assert state.details == ["rules"]
-    assert state.next_step == "ducta compile daily_store_sales"
+    assert state.next_step == "ducta-ai compile daily_store_sales"
 
 
 def test_a_hand_edit_is_code_edited(project: Path):
@@ -247,7 +247,7 @@ def test_stale_code_is_refused_in_prod_and_warned_about_in_dev(project: Path):
     with pytest.raises(ConfigurationError) as raised:
         check_before_run(ctx, "daily_store_sales", "PROD")
     assert "compiled from an older intent" in raised.value.message
-    assert "fix:  ducta compile daily_store_sales" in raised.value.message
+    assert "fix:  ducta-ai compile daily_store_sales" in raised.value.message
     block = check_before_run(ctx, "daily_store_sales", "dev")
     assert block["state"] == INTENT_CHANGED
 
@@ -305,7 +305,7 @@ def test_an_intent_with_dates_needs_dates_on_every_example():
 
 
 def test_the_sample_window_is_the_one_given_or_the_examples_span():
-    from ducta.ai.intent.verify import sample_window
+    from ducta.intent.verify import sample_window
 
     data = _data(requires_dates=True)
     data["examples"][0].update(start_date="2026-11-18", end_date="2026-11-19")
@@ -318,7 +318,7 @@ def test_the_sample_window_is_the_one_given_or_the_examples_span():
 
 
 def test_a_proof_without_a_model_keeps_when_the_model_compiled(project: Path):
-    from ducta.ai.intent.lock import relock_after_verify
+    from ducta.intent.lock import relock_after_verify
 
     write_code(project, GOOD_CODE)
     _lock(project)
@@ -330,7 +330,7 @@ def test_a_proof_without_a_model_keeps_when_the_model_compiled(project: Path):
 
 
 def test_the_scratch_copy_links_folders_it_does_not_write(project: Path, tmp_path: Path):
-    from ducta.ai.intent.verify import scratch_copy
+    from ducta.intent.verify import scratch_copy
 
     (project / "lib").mkdir()
     (project / "lib" / "helpers.py").write_text("X = 1\n")
@@ -347,55 +347,8 @@ def test_the_scratch_copy_links_folders_it_does_not_write(project: Path, tmp_pat
 # ── an intent owns its files ────────────────────────────────────────────────
 
 
-def test_fix_extend_and_quality_send_an_intent_pipeline_back_to_its_intent(project: Path):
-    from ducta.ai.builder import fix_scope
-    from ducta.ai.errors import AIConfigError
-    from ducta.ai.extend import extend_scope
-    from ducta.ai.proposals import propose_quality
-
-    write_code(project, GOOD_CODE)
-    for call in (
-        lambda: fix_scope(project, "daily_store_sales"),
-        lambda: extend_scope(project, "daily_store_sales"),
-        lambda: propose_quality(project, "daily_store_sales", "daily_store_sales", None),
-    ):
-        with pytest.raises(AIConfigError, match="ducta compile daily_store_sales"):
-            call()
-    assert fix_scope(project, "etl").pipeline == "etl"  # other pipelines as before
-
-
-def test_no_other_draft_may_write_an_intent_file(project: Path):
-    from ducta.ai.apply import unwritable as _unwritable
-    from ducta.ai.drafts import Draft
-
-    write_code(project, GOOD_CODE)
-    draft = Draft(
-        id="20261120-000000-abcdef",
-        request="r",
-        provider="p",
-        model="m",
-        created_at="",
-        ok=True,
-        files={"pipelines/daily_store_sales.py": "x = 1\n"},
-        base={"pipelines/daily_store_sales.py": "sha"},
-        problems=[],
-        kind="new",
-    )
-    why = _unwritable(project, draft)
-    assert why and "compiled from intents/daily_store_sales.intent.yaml" in why[0]
-
-
-def test_docs_proposals_leave_intent_pipelines_out(project: Path):
-    from ducta.ai.proposals import docs_facts
-
-    write_code(project, GOOD_CODE)
-    facts = docs_facts(project, columns=False)
-    assert "daily_store_sales" not in facts.pipeline_files
-    assert "etl" in facts.pipeline_files
-
-
 def test_a_type_mismatch_names_the_cast_and_the_pyspark_class():
-    from ducta.ai.intent.verify import _pyspark_type
+    from ducta.intent.verify import _pyspark_type
 
     # A model's usual mistake: bigint is LongType, not IntegerType.
     assert _pyspark_type("bigint") == "pyspark.sql.types.LongType()"

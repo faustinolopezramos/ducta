@@ -58,7 +58,6 @@ exclude = [
     "src/ducta/setting/README.md",
     "src/ducta/check/README.md",
     "src/ducta/console/README.md",
-    "src/ducta/ai/README.md",
 ]
 
 [tool.poetry.urls]
@@ -92,6 +91,7 @@ pyarrow = [
 ]
 setuptools = { version = ">=68.0.0", python = ">=3.12", optional = true }
 
+# Comment-preserving YAML edits (project_store.store), used by ducta-ai's web app.
 "ruamel.yaml" = { version = ">=0.18,<0.20", optional = true }
 
 # --- MLOps (extra: mlops) ---
@@ -114,11 +114,6 @@ delta-spark = { version = ">=3.2.0,<5.0.0", optional = true }
 # --- Databricks Connect (extra: databricks — MUTUALLY EXCLUSIVE with `spark`) ---
 databricks-connect = { version = "^14.0.0", optional = true }
 
-# --- AI pipeline builder (extra: ai) — `ducta ai`. Local models (Ollama, LM Studio,
-httpx = { version = ">=0.24", optional = true }
-anthropic = { version = ">=1.13.0,<3.0.0", optional = true }
-keyring = { version = ">=25.0.0", optional = true }
-
 # --- Monitoring (extra: monitoring) ---
 prometheus-client = { version = ">=0.17.0,<1.0.0", optional = true }
 
@@ -127,7 +122,6 @@ spark = ["pyspark", "pyarrow", "setuptools"]
 mlops = ["mlflow", "scikit-learn", "numpy", "scipy", "optuna"]
 boost = ["xgboost", "lightgbm"]
 monitoring = ["prometheus-client"]
-ai = ["httpx", "anthropic", "keyring", "ruamel.yaml"]
 databricks = ["databricks-connect"]
 delta = ["delta-spark"]
 all = [
@@ -135,7 +129,6 @@ all = [
     "mlflow", "scikit-learn", "numpy", "scipy", "optuna",
     "xgboost", "lightgbm",
     "prometheus-client",
-    "httpx", "anthropic", "keyring",
 ]
 
 [tool.poetry.group.dev.dependencies]
@@ -147,24 +140,6 @@ types-toml = "^0.10"
 ruff = "^0.4.0"
 httpx = ">=0.24"
 pre-commit = "^3.7.0"
-
-[tool.poetry.group.server]
-optional = true
-
-[tool.poetry.group.server.dependencies]
-fastapi = ">=0.104.0,<1.0.0"
-msgpack = "^1.0.0"
-uvicorn = { version = ">=0.23.0,<1.0.0", extras = ["standard"] }
-PyJWT = "^2.8.0"
-bcrypt = ">=4.0.0,<6.0.0"
-sqlalchemy = { version = "^2.0.0", extras = ["asyncio"] }
-alembic = "^1.14.0"
-aiosqlite = ">=0.20.0,<1.0.0"
-asyncpg = ">=0.30.0,<1.0.0"
-psycopg2-binary = "^2.9.0"
-GitPython = "^3.1.0"
-redis = ">=5.0.0,<9.0.0"
-"ruamel.yaml" = ">=0.18,<0.20"
 
 [tool.poetry.group.docs]
 optional = true
@@ -188,7 +163,7 @@ ducta = "ducta.console.wrapper:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --import-mode=importlib --strict-markers"
-pythonpath = ["src", "server/src", "."]
+pythonpath = ["src", "."]
 filterwarnings = [
     "error::DeprecationWarning:ducta",
     "error::PendingDeprecationWarning:ducta",
@@ -200,7 +175,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["ducta", "ducta_server"]
+source = ["ducta"]
 branch = true
 # Measure the Python subprocesses too: the CLI the integration tests launch, the
 # server's isolated run (`execution/child.py`), node and sweep workers. Without this
@@ -253,7 +228,7 @@ ignore = [
 "tests/**" = ["F401", "F811"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["ducta", "ducta_server"]
+known-first-party = ["ducta"]
 
 [tool.ruff.format]
 quote-style = "double"

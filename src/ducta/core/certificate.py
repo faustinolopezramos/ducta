@@ -310,7 +310,7 @@ def _reproduction_of(context: Any) -> Optional[str]:
 
 
 def _compiled_from(context: Any) -> Optional[Dict[str, Any]]:
-    """The intent a pipeline was compiled from (set by ``ducta.ai.intent.guard``), else None."""
+    """The intent a pipeline was compiled from (set by ``ducta.intent.guard``), else None."""
     value = getattr(context, "compiled_from", None)
     return dict(value) if isinstance(value, dict) and value else None
 

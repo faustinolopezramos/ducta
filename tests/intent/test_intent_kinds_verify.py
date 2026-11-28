@@ -18,7 +18,7 @@ from tests.intent.intent_kinds_support import (
 
 @pytest.mark.spark
 def test_a_stream_is_proved_through_a_real_micro_batch(stream_project):
-    from ducta.ai.intent.verify import run_verify
+    from ducta.intent.verify import run_verify
 
     _write(stream_project, "events_clean", GOOD_STREAM)
     result = run_verify(stream_project, "events_clean")
@@ -32,7 +32,7 @@ def test_a_stream_is_proved_through_a_real_micro_batch(stream_project):
 
 @pytest.mark.spark
 def test_what_a_streaming_query_refuses_fails_the_example(stream_project):
-    from ducta.ai.intent.verify import run_verify
+    from ducta.intent.verify import run_verify
 
     _write(stream_project, "events_clean", AGGREGATING_STREAM)
     result = run_verify(stream_project, "events_clean")
@@ -43,7 +43,7 @@ def test_what_a_streaming_query_refuses_fails_the_example(stream_project):
 
 @pytest.mark.spark
 def test_ml_features_are_proved_like_a_batch_node(stream_project):
-    from ducta.ai.intent.verify import run_verify
+    from ducta.intent.verify import run_verify
 
     _write(stream_project, "store_features", GOOD_FEATURES)
     result = run_verify(stream_project, "store_features")

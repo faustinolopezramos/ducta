@@ -512,8 +512,8 @@ def print_run_failure(
         rerun += f" -n {node}"
     nxt.append(("re-run", rerun))
     error_file = _write_error_file(info["cause_exc"], error, project)
-    if error_file:
-        nxt.append(("explain", f"ducta ai explain --error-file {display_path(error_file)}"))
+    if error_file and _ducta_ai_installed():
+        nxt.append(("explain", f"ducta-ai explain --error-file {display_path(error_file)}"))
     if log_file:
         nxt.append(("log", display_path(log_file)))
     run_id = getattr(result, "run_id", None)
@@ -523,10 +523,20 @@ def print_run_failure(
     _print_rows(nxt)
 
 
+def _ducta_ai_installed() -> bool:
+    """Whether ``ducta-ai explain`` is there to suggest (a separate package)."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec("ducta_ai") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def _write_error_file(
     cause: BaseException, error: BaseException, project: Optional[Path]
 ) -> Optional[Path]:
-    """The full error, for `ducta ai explain` and for reading: logs/last-error.txt."""
+    """The full error, for `ducta-ai explain` and for reading: logs/last-error.txt."""
     if project is None:
         return None
     try:

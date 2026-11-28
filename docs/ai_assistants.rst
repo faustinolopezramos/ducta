@@ -9,7 +9,7 @@ them, diagnosing a failed run.
 The skill uses the open `Agent Skills <https://agentskills.io>`_ format (a folder
 with a ``SKILL.md``), so the same files work in Claude Code, Codex, Gemini CLI,
 GitHub Copilot and the other assistants that read it. It is different from
-:doc:`ai`, which drafts pipelines from inside Ducta with a model you configure.
+the separate ducta-ai package, which drafts pipelines with a model you configure.
 
 Install it
 ----------
@@ -118,7 +118,7 @@ What it contains
    ├── SKILL.md                 # when to use it, first steps, golden rules, workflows
    ├── references/              # installation, project format, pipelines, catalog,
    │                            # ingestion, execution, quality, mlops, streaming,
-   │                            # server & UI, databricks, ai builder, best practices,
+   │                            # databricks, best practices,
    │                            # troubleshooting, and the full CLI (generated)
    ├── scripts/check_env.py     # Python, Ducta, extras, Java — as JSON, read-only
    └── assets/examples/sales/   # a small valid project to copy patterns from

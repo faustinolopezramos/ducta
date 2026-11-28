@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ducta.ai.intent.guard import refuse_stale_chain
+from ducta.intent.guard import refuse_stale_chain
 from tests.intent.intent_refresh_support import _change_rule
 
 from .conftest import GOOD_CODE, write_code

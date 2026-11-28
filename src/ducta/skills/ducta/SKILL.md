@@ -87,11 +87,9 @@ edit over long explanations.
 | data quality checks, contracts, gates, profiles | [quality](references/quality.md) |
 | ML pipelines, split, hyperparameters, registry, serving | [mlops](references/mlops.md) |
 | Structured Streaming pipelines | [streaming](references/streaming.md) |
-| the web UI, the API server, auth and permissions | [server-and-ui](references/server-and-ui.md) |
 | run on Databricks / Unity Catalog | [databricks](references/databricks.md) |
-| say what a dataset must be and compile it (`ducta intent`, `ducta compile`) | [intents](references/intents.md) |
-| draft, fix, extend (add nodes) or review pipelines with `ducta ai` | [ai-builder](references/ai-builder.md) |
-| design several pipelines, or handle failed/late runs (Architect, Sentinel) | [agents](references/agents.md) |
+| say what a dataset must be and prove its code (`ducta intent`, `ducta compile`) | [intents](references/intents.md) |
+| drafting with a model, the web UI and API server, Architect and Sentinel | not in Ducta: the separate `ducta-ai` package (`pip install ducta-ai`) |
 | conventions, testing, production readiness | [best-practices](references/best-practices.md) |
 | an error message or something that does not work | [troubleshooting](references/troubleshooting.md) |
 | the exact options of any command | [cli](references/cli.md) |
@@ -106,8 +104,8 @@ profile, environments) to copy patterns from.
 1. Run `scripts/check_env.py`. If `ducta.command` is null, Ducta is not installed in
    the active environment.
 2. Recommend a virtual environment, then `pip install "ducta[spark]"` for local Spark
-   pipelines; add extras by need (`mlops`, `ai`, `delta`, `databricks`). The web app
-   is a separate package: `pip install ducta-server` (it installs Ducta with it).
+   pipelines; add extras by need (`mlops`, `delta`, `databricks`). The web app and the
+   AI tools are a separate package: `pip install ducta-ai` (it installs Ducta with it).
    See [installation](references/installation.md).
 3. Check again with `scripts/check_env.py` and `ducta --version`.
 
@@ -124,7 +122,7 @@ profile, environments) to copy patterns from.
 ### Add a pipeline or a node
 
 For one new dataset with a clear contract, offer an intent first: `ducta intent new
-NAME` (or `ducta ai new "…"` with a model) states what it must be, and
+NAME` (or `ducta-ai new "…"` with a model, from ducta-ai) states what it must be, and
 `ducta compile --verify NAME` proves the function you write against its examples —
 see [intents](references/intents.md). Otherwise:
 
@@ -168,8 +166,8 @@ see [intents](references/intents.md). Otherwise:
    missing extra, import errors, dates, locks, quality gates).
 3. `ducta certify list --env dev` and `ducta certify show --run-id ID` show what ran,
    on which data and with which quality outcome.
-4. With an AI model configured, `ducta ai fix PIPELINE --error-file run.log` drafts a
-   fix for review.
+4. With ducta-ai installed and a model configured, `ducta-ai fix PIPELINE --error-file
+   run.log` drafts a fix for review.
 
 ### Data quality
 

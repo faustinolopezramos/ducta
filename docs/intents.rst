@@ -3,7 +3,7 @@ Intents
 
 An **intent** says what one dataset must be: its inputs, its columns, the rules
 it obeys and examples of rows in and the exact rows out. A model writes the code
-for it **once** (``ducta compile``). Ducta then **proves** that code against the
+for it **once** (``ducta-ai compile``). Ducta then **proves** that code against the
 intent, with no model, and records the proof in a lock and in every run's
 certificate. Runs never call a model: they run ordinary, reviewable code.
 
@@ -42,10 +42,10 @@ Or let a model draft it from a description, then check its examples:
 
 .. code-block:: bash
 
-   ducta ai new "net sales per store and day; a return counts on its sale day"
+   ducta-ai new "net sales per store and day; a return counts on its sale day"
 
-It writes only the intent (and the catalog entry of a new output), never code;
-see :doc:`ai`.
+It writes only the intent (and the catalog entry of a new output), never code.
+Drafting with a model is the separate ducta-ai package (``pip install ducta-ai``).
 
 .. code-block:: yaml
 
@@ -189,11 +189,12 @@ refused with this explanation.
 Compile it with a model
 -----------------------
 
-Choose a model once (``ducta ai setup``, see :doc:`ai`), then:
+Compiling with a model is part of ducta-ai (``pip install ducta-ai``). Choose a
+model once (``ducta-ai setup``), then:
 
 .. code-block:: bash
 
-   ducta compile daily_store_sales -e dev
+   ducta-ai compile daily_store_sales -e dev
 
 .. code-block:: text
 
@@ -226,12 +227,12 @@ nothing is written (exit 3). ``-e`` is the environment the sample of real data
 is read from (``--sample-rows``, 5000 by default); when the inputs cannot be
 read there, the rules are reported as not checked on real data and the lock
 says so. A draft that is not proved can still be revised
-(``ducta ai revise <draft> --note "…"``) or applied with ``--force`` to finish by
+(``ducta-ai revise <draft> --note "…"``) or applied with ``--force`` to finish by
 hand; forced code gets no lock until ``ducta compile --verify`` proves it.
 
 For an intent with ``requires_dates: true`` the sample is read and computed with
-a run window: ``--start-date``/``--end-date`` (on ``compile`` and
-``compile --verify``), or by default the one the examples span (the earliest
+a run window: ``--start-date``/``--end-date`` (on ``ducta-ai compile`` and
+``ducta compile --verify``), or by default the one the examples span (the earliest
 ``start_date`` to the latest ``end_date``). The lock keeps the window used.
 
 The proof runs in a copy of the project: the configuration and the folders the
@@ -265,9 +266,9 @@ Keep code and intent in step
 
    INTENT             STATE             SINCE LOCK                  DO
    daily_store_sales  ● in sync         —                           —
-   customer_ltv       ● intent changed  want, examples              ducta compile customer_ltv
+   customer_ltv       ● intent changed  want, examples              ducta-ai compile customer_ltv
    returns_by_reason  ● code edited     pipelines/returns_by_…      ducta compile --verify returns_by_reason
-   stock_snapshot     ● source changed  raw_stock: catalog entry…   ducta compile stock_snapshot
+   stock_snapshot     ● source changed  raw_stock: catalog entry…   ducta-ai compile stock_snapshot
 
 ``ducta start`` makes the same check before the first node, in milliseconds and
 with no model. In a **protected environment** (``prod`` by default, see
@@ -279,7 +280,7 @@ answers its intent (exit 2); elsewhere it warns and runs:
    ✗ customer_ltv was compiled from an older intent.
      since the lock: want, examples
      prod is protected, so Ducta will not run code that no longer matches its intent.
-     fix:  ducta compile customer_ltv
+     fix:  ducta-ai compile customer_ltv
 
 When the pipeline runs as part of a chain (``ducta start`` with its upstream
 pipelines), a protected environment refuses before the chain's **first** step,
@@ -332,8 +333,8 @@ An intent owns its files
 ------------------------
 
 ``pipelines/<name>.yaml`` and the intent's module are changed through the intent.
-``ducta ai fix``, ``ducta ai extend``, quality proposals and Sentinel's fix
-drafts refuse an intent's pipeline and point at ``ducta compile <name>`` (a new
+``ducta-ai fix``, ``ducta-ai extend``, quality proposals and Sentinel's fix
+drafts refuse an intent's pipeline and point at ``ducta-ai compile <name>`` (a new
 check is a rule in the intent); documentation proposals leave its file out; and
 no other draft may write those files. Editing the code by hand stays allowed:
 prove it with ``ducta compile --verify <name>``.

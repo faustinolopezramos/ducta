@@ -194,37 +194,6 @@ class TestWorkerSeesWhatTheParentRunChanged:
             path.write_text(text)
         return tmp_path
 
-    def test_a_sample_run_worker_writes_to_the_scratch_and_reads_the_sample(
-        self, tmp_path, monkeypatch
-    ):
-        from ducta.core.node_worker import build_node_payload
-        from ducta.core.worker_bootstrap import bootstrap_worker_context, capture_run_overrides
-        from ducta.setting.project.context import load_project_context
-        from ducta_server.execution.runner import redirect_to_scratch
-
-        root = self._project(tmp_path)
-        monkeypatch.chdir(root)
-        _, parent = load_project_context(root, "dev")
-        scratch = redirect_to_scratch(parent, "dev", 25)
-
-        payload = build_node_payload(
-            "totals",
-            env="dev",
-            ml_info={},
-            base_path=str(root),
-            output_path=str(parent.output_path),
-            overrides=capture_run_overrides(parent),
-        )
-        payload = pickle.loads(pickle.dumps(payload))  # it crosses a process boundary
-        _, worker = bootstrap_worker_context(payload)
-
-        written = worker.output_config["gold.sales.totals"]["filepath"]
-        assert written == parent.output_config["gold.sales.totals"]["filepath"]
-        assert str(scratch) in written
-        assert worker.sample_rows == 25
-        assert worker.global_config["run_certificate_dir"] == str(scratch / ".ducta" / "runs")
-        assert worker.global_config["chain"]["state_dir"].startswith(str(scratch))
-
     def test_without_overrides_the_worker_is_what_the_project_says(self, tmp_path, monkeypatch):
         from ducta.core.node_worker import build_node_payload
         from ducta.core.worker_bootstrap import bootstrap_worker_context

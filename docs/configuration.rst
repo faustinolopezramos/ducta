@@ -98,7 +98,7 @@ nodes it is free-form except for the keys Ducta recognises and type-checks: ``ow
 freshness), ``criticality`` (``low``/``medium``/``high``), ``docs`` (a URL),
 ``pii`` and ``tags`` (lists of text). The web app shows them, and the API server
 masks the ``pii`` columns of a dataset's rows for roles without ``data.read.pii``
-(see :doc:`server_api`).
+(the web app and its API are the separate ducta-ai package).
 
 ducta.yaml
 ----------
@@ -240,7 +240,7 @@ ducta.yaml
    * - ``sentinel``
      - Ducta Sentinel: incidents for failed, late and slow runs, and the safe
        re-runs it may make (off by default; never in a protected environment —
-       listing one is an error). See :doc:`ai`.
+       listing one is an error). Sentinel runs in ducta-ai; Ducta only validates the block.
    * - ``description``, ``metadata``
      - Documentation for people; the project's ``metadata`` is free-form.
 
@@ -267,7 +267,7 @@ environment variable, never written in the file:
 - ``sla_miss`` — the pipeline is late for its ``metadata.sla``, checked every
   ``SLA_CHECK_MINUTES`` or by ``POST .../alerts/check``;
 - ``sentinel`` — Ducta Sentinel escalated an incident to a person, or saw it
-  recover (see :doc:`ai`).
+  recover (Sentinel runs in ducta-ai).
 - ``stream_failed`` / ``stream_stalled`` — a stream node's query failed (after its
   automatic restarts, ``streaming_restart_max_attempts``) or stalled. Sent while the
   stream runs, once until the node recovers;
@@ -281,7 +281,7 @@ Channels: ``slack`` and ``teams`` (``webhook_env``), ``webhook`` (``url_env``),
 server's ``DUCTA_PUBLIC_URL`` set (``https://ducta.company.com``), each alert links to
 the run's page.
 
-Alerts are sent by the server (``ducta-server`` / ``ducta ui``) for the
+Alerts are sent by the web server of ducta-ai (``ducta-ai ui``) for the
 runs it executes; ``ducta start`` on the command line sends none.
 ``POST .../alerts/test`` sends a test message through one rule.
 

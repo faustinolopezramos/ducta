@@ -157,7 +157,7 @@ While it runs, `stream run` prints a small table (node, state, rows/s, batch) ev
 failed and is started again from its checkpoint (`streaming_restart_max_attempts`, default
 3, backoff `streaming_restart_backoff_seconds` 10 s doubling; 0 attempts = off).
 `ducta stream status` / `stop` only see streams of their own process. A stream that
-must outlive a terminal is started from the server (`ducta ui`, or
+must outlive a terminal is started from the web server of ducta-ai (`ducta-ai ui`, or
 `POST .../pipelines/{name}/execute`): `GET /api/executions/{id}/streaming` shows it,
 `POST /api/executions/{id}/cancel` stops it.
 

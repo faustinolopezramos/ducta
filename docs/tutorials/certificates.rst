@@ -243,7 +243,7 @@ do — a key in a config file is usually committed to version control, and a
 short, human-chosen value is brute-forceable from the certificate's public
 ``key_id``. Prefer the environment variable.
 
-On the API server (``ducta-server`` with ``RUN_ISOLATION=process``, the default
+On the API server of ducta-ai (``RUN_ISOLATION=process``, the default
 once authentication is on), set the key in the server's environment. The run's
 own process never gets it: the run writes its certificate unsigned and the
 server signs it when that process ends, after checking that it is the

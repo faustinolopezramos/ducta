@@ -44,9 +44,9 @@ Core CLI Commands
        (``--output-format json`` for scripts).
    * - ``ducta model promote|gc``
      - Moves a registered model version to a stage, or removes old versions.
-   * - ``ducta server start``
-     - Launches the API and the web app (the same command as ``ducta ui`` and
-       ``ducta-server``). Needs ``pip install ducta-server``.
+   * - ``ducta ai|ui|server``
+     - Moved to the separate ducta-ai package (``pip install ducta-ai``, then
+       ``ducta-ai …``): these commands only say so, with exit code 5.
    * - ``ducta --version``
      - Displays the installed version.
 

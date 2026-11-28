@@ -541,8 +541,8 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
         ConfigurationError in a protected environment; elsewhere it warns. The
         certificate's ``compiled_from`` block is set either way.
         """
-        from ducta.ai.intent.guard import COMPILED_FROM_ATTR, check_before_run
         from ducta.core.errors import ConfigurationError
+        from ducta.intent.guard import COMPILED_FROM_ATTR, check_before_run
 
         try:
             set_context_value(self.context, COMPILED_FROM_ATTR, None)
@@ -557,7 +557,7 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
         from ducta.core.errors import ConfigurationError
 
         try:
-            from ducta.ai.intent.guard import refuse_stale_chain
+            from ducta.intent.guard import refuse_stale_chain
 
             refuse_stale_chain(self.context, chain, self.settings.env)
         except ConfigurationError:

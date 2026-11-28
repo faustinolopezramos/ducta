@@ -116,14 +116,6 @@ def validate_config_arguments(args: argparse.Namespace) -> None:
         )
 
 
-def validate_ui_arguments(args: argparse.Namespace) -> None:
-    port = getattr(args, "port", 8000)
-    validate_positive_number(port, max_val=65535, field_name="port")
-
-
-validate_server_arguments = validate_ui_arguments
-
-
 def validate_quality_arguments(args: argparse.Namespace) -> None:
     quality_cmd = getattr(args, "quality_command", None)
     if not quality_cmd:
@@ -162,8 +154,8 @@ def validate_init_arguments(args: argparse.Namespace) -> None:
 
 
 #: Subcommands that keep no log file: ``template`` runs before its project
-#: exists; ``ai`` and ``skill`` record what they do elsewhere (drafts, audit).
-_PROJECTLESS_SUBCOMMANDS = frozenset({"template", "ai", "skill"})
+#: exists; ``skill`` records nothing; ``ai``/``ui``/``server`` only say they moved.
+_PROJECTLESS_SUBCOMMANDS = frozenset({"template", "skill", "ai", "ui", "server"})
 
 
 def _is_projectless(parsed_args: argparse.Namespace) -> bool:
@@ -195,18 +187,12 @@ def _log_file_for(parsed_args: argparse.Namespace) -> Optional[str]:
     return str(root / "logs" / "ducta.log") if root is not None else None
 
 
-#: A server's terminal is a log stream: it keeps every line, as it happens.
-_CLASSIC_SUBCOMMANDS = frozenset({"ui", "server"})
-
-
 def _wants_compact(parsed_args: argparse.Namespace) -> bool:
     """The compact view only when asked for: ``DUCTA_CONSOLE=compact``.
 
     The classic log — every line as it happens — is the default (see ``ux.view``).
     """
     if os.environ.get("DUCTA_CONSOLE", "").strip().lower() != "compact":
-        return False
-    if parsed_args.subcommand in _CLASSIC_SUBCOMMANDS:
         return False
     if getattr(parsed_args, "verbose", False):
         return False
@@ -391,8 +377,8 @@ class UnifiedCLI:
             # Shortcuts: their parser sets `config_command`, so they are the config commands.
             "list": (None, lambda a: handle_config(a)),
             "check": (None, lambda a: handle_config(a)),
-            "ui": (validate_ui_arguments, self._handle_ui_command),
-            "server": (validate_server_arguments, self._handle_server_command),
+            "ui": (None, self._handle_moved_command),
+            "server": (None, self._handle_moved_command),
             "quality": (validate_quality_arguments, lambda a: QualityCommands.handle(a)),
             "experiment": (validate_experiment_arguments, self._handle_experiment_command),
             "model": (validate_model_arguments, self._handle_model_command),
@@ -401,7 +387,7 @@ class UnifiedCLI:
             "profile": (validate_profile_arguments, self._handle_profile_command),
             "intent": (None, self._handle_intent_command),
             "compile": (None, self._handle_compile_command),
-            "ai": (None, self._handle_ai_command),
+            "ai": (None, self._handle_moved_command),
             "skill": (None, self._handle_skill_command),
         }
 
@@ -572,32 +558,17 @@ class UnifiedCLI:
             logger.error("Unexpected error in streaming logic: {}", e)
             return ExitCode.GENERAL_ERROR.value
 
-    def _handle_ui_command(self, parsed_args: argparse.Namespace) -> int:
-        try:
-            from ducta.console.ui import launch_ui
-
-            return int(
-                launch_ui(
-                    host=getattr(parsed_args, "host", "127.0.0.1"),
-                    port=getattr(parsed_args, "port", 8000),
-                    open_browser=not getattr(parsed_args, "no_browser", False),
-                    source=getattr(parsed_args, "source", None),
-                    db_path=getattr(parsed_args, "db_path", None),
-                    allow_unauthenticated=getattr(parsed_args, "allow_unauthenticated", False),
-                )
-            )
-        except ImportError as e:
-            logger.error("The web UI could not start, a dependency is missing: {}", e)
-            return ExitCode.DEPENDENCY_ERROR.value
-        except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
-            logger.error("Error launching UI: {}", e)
-            return ExitCode.GENERAL_ERROR.value
-
-    def _handle_server_command(self, parsed_args: argparse.Namespace) -> int:
-        if getattr(parsed_args, "server_command", None) != "start":
-            logger.error("Unknown server command: {}", getattr(parsed_args, "server_command", None))
-            return ExitCode.GENERAL_ERROR.value
-        return self._handle_ui_command(parsed_args)
+    def _handle_moved_command(self, parsed_args: argparse.Namespace) -> int:
+        """``ducta ai``, ``ducta ui`` and ``ducta server`` moved to ducta-ai in 0.4.0."""
+        name = parsed_args.subcommand
+        rest = " ".join(getattr(parsed_args, "moved_args", None) or [])
+        command = f"ducta-ai {rest}" if name == "ai" else f"ducta-ai {name} {rest}"
+        logger.error(
+            "`ducta {}` moved to ducta-ai, a separate package: pip install ducta-ai, then {}",
+            name,
+            command.strip(),
+        )
+        return ExitCode.DEPENDENCY_ERROR.value
 
     def _handle_template_command(self, parsed_args: argparse.Namespace) -> int:
         return template.handle_template_command(parsed_args)
@@ -621,11 +592,6 @@ class UnifiedCLI:
         from ducta.console.commands.intent_cmds import handle_compile
 
         return handle_compile(parsed_args)
-
-    def _handle_ai_command(self, parsed_args: argparse.Namespace) -> int:
-        from ducta.console.commands.ai_cmds import handle_ai
-
-        return handle_ai(parsed_args)
 
     def _handle_skill_command(self, parsed_args: argparse.Namespace) -> int:
         from ducta.console.commands.skill_cmds import handle_skill

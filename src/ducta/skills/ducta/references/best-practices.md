@@ -76,4 +76,4 @@ pytest
 - `evidence_level: required` or `signed` in prod.
 - No credentials in the repository; `.env` ignored; `strict_module_import` left on.
 - The scheduler alerts on non-zero exit codes and retries on 7 (locked).
-- The web server, if exposed, follows the checklist in [server-and-ui](server-and-ui.md).
+- The web server (ducta-ai), if exposed, follows the deployment checklist in ducta-ai's docs.

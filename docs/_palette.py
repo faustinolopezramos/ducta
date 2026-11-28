@@ -1,7 +1,8 @@
-"""Ducta's palette for the docs, read from the web UI's theme file.
+"""Ducta's palette for the docs, read from the theme file.
 
-``server/ui/src/theme/ducta-theme.css`` is the single source of truth for
-Ducta's colours. This module reads its two blocks (``:root`` for light,
+``docs/_theme/ducta-theme.css`` holds Ducta's colours: a copy of the web app's
+theme (ducta-ai's ``ui/src/theme/ducta-theme.css``) since the web app moved to
+ducta-ai in 0.4.0; copy it again when the brand changes there. This module reads its two blocks (``:root`` for light,
 ``[data-theme="dark"]`` for dark) and maps them onto Furo's CSS variables, so
 the documentation can never drift from the UI: change a colour there and the
 next docs build picks it up.
@@ -15,7 +16,7 @@ from __future__ import annotations
 import pathlib
 import re
 
-THEME_CSS = pathlib.Path(__file__).resolve().parent.parent / "server/ui/src/theme/ducta-theme.css"
+THEME_CSS = pathlib.Path(__file__).resolve().parent / "_theme" / "ducta-theme.css"
 
 _DECL = re.compile(r"(--[\w-]+)\s*:\s*([^;]+);")
 _LITERAL = re.compile(r"^(#[0-9A-Fa-f]{3,8}|rgba?\([^)]*\))$")

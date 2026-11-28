@@ -32,7 +32,6 @@ else is an extra — install only what the project needs:
 | `delta` | delta-spark | `format: delta`, merge writes, time travel |
 | `mlops` | mlflow, scikit-learn, numpy, scipy, optuna | ML pipelines, `ducta experiment`, `ducta model` |
 | `boost` | xgboost, lightgbm | gradient-boosting models, native model formats |
-| `ai` | httpx, anthropic, keyring, ruamel.yaml | `ducta ai` |
 | `databricks` | databricks-connect | `mode: databricks` |
 | `monitoring` | prometheus-client | metrics export |
 | `all` | every extra above except `databricks` | |
@@ -41,9 +40,10 @@ else is an extra — install only what the project needs:
 pip install "ducta[spark,delta,mlops]"
 ```
 
-The web app and its API are not an extra but a package of their own, at the same
-version: `pip install ducta-server` (installs `ducta` too). Then `ducta-server` or
-`ducta ui` starts it. `check_env.py` reports it as `server` (its version, or null).
+The web app, its API and the AI tools (drafting with a model, Architect, Sentinel) are
+not an extra but a separate package: `pip install ducta-ai` (installs `ducta` too). Then
+`ducta-ai ui` starts the web app. `check_env.py` reports it as `ducta_ai` (its version,
+or null).
 
 A missing extra shows up as `No module named '<package>'` and exit code **1**
 from `ducta start`, with the `pip install` to run.

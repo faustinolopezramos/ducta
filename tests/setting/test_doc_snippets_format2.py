@@ -103,7 +103,7 @@ def test_snippet_validates(where, kind, block):
         for search in data.values():
             HyperparamConfig.from_dict(search)
     elif kind.startswith("intents/"):
-        from ducta.ai.intent.spec import parse_intent
+        from ducta.intent.spec import parse_intent
 
         name = kind.split("/", 1)[1].split(".", 1)[0]
         intent, problems = parse_intent(name, data)

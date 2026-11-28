@@ -17,21 +17,20 @@ under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
-``ducta intent new|status`` and ``ducta compile [--verify]`` (ADR-0002).
+``ducta intent new|status`` and ``ducta compile --stub|--verify`` (ADR-0002); compiling
+with a model is ``ducta-ai compile``.
 """
 
 from __future__ import annotations
 
 import json
-import sys
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from loguru import logger  # type: ignore
 
-from ducta.ai.intent.verify import RESULT_MARK, VerifyResult
 from ducta.console.core import ExitCode
+from ducta.intent.verify import RESULT_MARK, VerifyResult
 
 _STATE_STYLE = {
     "in_sync": ("green", "in sync"),
@@ -74,7 +73,7 @@ def handle_intent(parsed_args) -> int:
 
 
 def _new(parsed_args) -> int:
-    from ducta.ai.intent.spec import NEW_TEMPLATE, intent_path, valid_name
+    from ducta.intent.spec import NEW_TEMPLATE, intent_path, valid_name
 
     root = _root(parsed_args)
     if root is None:
@@ -121,7 +120,7 @@ def _new(parsed_args) -> int:
         )
     console.print(
         "  Fill in want, columns and examples, then: "
-        f"[bold]ducta compile {name}[/] (a model writes the code) or write "
+        f"[bold]ducta-ai compile {name}[/] (a model writes the code) or write "
         f"the function yourself and run [bold]ducta compile --verify {name}[/]."
     )
     return ExitCode.SUCCESS.value
@@ -142,8 +141,8 @@ def _not_in_catalog(root: Path, sources: list, produces: Optional[str]) -> list:
 
 
 def _status(parsed_args) -> int:
-    from ducta.ai.intent.lock import intent_state
-    from ducta.ai.intent.spec import intent_type_of, list_intents
+    from ducta.intent.lock import intent_state
+    from ducta.intent.spec import intent_type_of, list_intents
 
     root = _root(parsed_args)
     if root is None:
@@ -180,8 +179,8 @@ def _status(parsed_args) -> int:
 
 def _observed_schemas(root: Path, names: list, env: str) -> Dict[str, Dict[str, str]]:
     """The real schema of every input of the compiled intents (``--deep``; starts Spark)."""
-    from ducta.ai.intent.lock import read_lock
     from ducta.gate.input import InputLoader
+    from ducta.intent.lock import read_lock
     from ducta.setting.project.context import load_project_context
 
     try:
@@ -224,13 +223,22 @@ def handle_compile(parsed_args) -> int:
         return _verify(parsed_args)
     if getattr(parsed_args, "stub", False):
         return _stub(parsed_args)
-    return _compile(parsed_args)
+    name = getattr(parsed_args, "name", "<name>")
+    logger.error(
+        "Compiling an intent with a model moved to ducta-ai (pip install ducta-ai): "
+        "ducta-ai compile {}. Without a model: ducta compile --stub {} writes the files, "
+        "you write the function, then ducta compile --verify {}.",
+        name,
+        name,
+        name,
+    )
+    return ExitCode.DEPENDENCY_ERROR.value
 
 
 def _stub(parsed_args) -> int:
     """The files an intent compiles into, without a model: the YAML, and a function to fill."""
-    from ducta.ai.intent.render import code_folder, is_stub, module_rel, render
-    from ducta.ai.intent.spec import load_intent, project_problems
+    from ducta.intent.render import code_folder, is_stub, module_rel, render
+    from ducta.intent.spec import load_intent, project_problems
 
     root = _root(parsed_args)
     if root is None:
@@ -265,8 +273,8 @@ def _stub(parsed_args) -> int:
 
 
 def _verify(parsed_args) -> int:
-    from ducta.ai.intent.spec import load_intent
-    from ducta.ai.intent.verify import verify_project
+    from ducta.intent.spec import load_intent
+    from ducta.intent.verify import verify_project
 
     root = _root(parsed_args)
     if root is None:
@@ -285,7 +293,7 @@ def _verify(parsed_args) -> int:
     if not as_json:
         console.print(f"[bold]Verifying[/] {name} against its intent  [dim]· no model[/]")
     if not getattr(parsed_args, "no_lock", False):
-        from ducta.ai.intent.render import refresh_pipeline
+        from ducta.intent.render import refresh_pipeline
 
         rewritten = refresh_pipeline(root, intent)
         if rewritten and not as_json:
@@ -315,7 +323,7 @@ def _verify(parsed_args) -> int:
 
 
 def _lock_after_verify(root: Path, intent: Any, text: str, result: VerifyResult) -> str:
-    from ducta.ai.intent.lock import relock_after_verify
+    from ducta.intent.lock import relock_after_verify
 
     lock, previous, changed = relock_after_verify(
         root,
@@ -401,146 +409,3 @@ def print_result(console: Any, result: VerifyResult) -> None:
 
 def _row(row: Dict[str, Any]) -> str:
     return " · ".join(f"{k} {v}" for k, v in row.items())
-
-
-def _compile(parsed_args) -> int:
-    from ducta.ai.config import load_config
-    from ducta.ai.drafts import save_draft
-    from ducta.ai.errors import AIError
-    from ducta.ai.intent.compile import compile_intent
-    from ducta.ai.providers import make_provider
-
-    root = _root(parsed_args)
-    if root is None:
-        return ExitCode.CONFIGURATION_ERROR.value
-    name = parsed_args.name
-    as_json = getattr(parsed_args, "output_format", "rich") == "json"
-    console = _console()
-    try:
-        config = load_config()
-        config.require_model()
-        provider = make_provider(config)
-        if not as_json:
-            where = "locally" if config.is_local else f"at {config.endpoint} (the intent is sent)"
-            console.print(
-                f"[bold]Compiling[/] intents/{name}.intent.yaml  "
-                f"[dim]· {config.provider}/{config.model} {where}[/]"
-            )
-
-        def report(attempt: Any) -> None:
-            if as_json:
-                return
-            status = (
-                "[green]proved[/]"
-                if not attempt.errors and not attempt.rejected
-                else f"[yellow]{attempt.errors + len(attempt.rejected)} problem(s)[/]"
-            )
-            console.print(f"\n  attempt {attempt.number}  {status}")
-            for message in attempt.messages[:4]:
-                console.print(f"    [dim]{message[:300]}[/]")
-
-        with console.status("Waiting for the model…") if not as_json else nullcontext():
-            draft = compile_intent(
-                root,
-                name,
-                provider,
-                note=getattr(parsed_args, "note", "") or "",
-                env=parsed_args.env,
-                sample_rows=max(1, int(parsed_args.sample_rows)),
-                start_date=getattr(parsed_args, "start_date", None),
-                end_date=getattr(parsed_args, "end_date", None),
-                max_attempts=getattr(parsed_args, "attempts", None),
-                on_attempt=report,
-            )
-    except AIError as e:
-        logger.error(e.message)
-        return int(e.exit_code)
-    save_draft(root, draft)
-    if as_json:
-        print(json.dumps({**draft.to_dict(), "diff": draft.diff(root)}, indent=2, default=str))
-        return ExitCode.SUCCESS.value if draft.ok else ExitCode.VALIDATION_ERROR.value
-    if draft.verification:
-        console.print("")
-        print_result(console, VerifyResult.from_dict(draft.verification))
-    console.print(f"\n  [bold]Draft {draft.id}[/] · {len(draft.files)} file(s)")
-    for rel in draft.files:
-        verb = "~" if draft.base.get(rel) else "+"
-        console.print(f"    [green]{verb}[/] {rel}")
-    if not draft.ok:
-        console.print(
-            "\n[red]✗[/] Not proved. Ask for a change with "
-            f'[bold]ducta ai revise {draft.id} --note "…"[/], try more [bold]--attempts[/], '
-            "or apply it with [bold]ducta ai apply "
-            f"{draft.id} --force[/], fix it by hand and run [bold]ducta compile --verify {name}[/]."
-        )
-        return ExitCode.VALIDATION_ERROR.value
-    return _review(console, root, draft, parsed_args)
-
-
-def _review(console: Any, root: Path, draft: Any, parsed_args) -> int:
-    """``[d]iff [a]pply [r]evise [q]uit`` — or apply straight away with --yes."""
-    from ducta.ai.apply import apply_draft
-
-    if parsed_args.yes:
-        return _apply(console, root, draft, apply_draft)
-    if not sys.stdin.isatty():
-        console.print(
-            f"\nNothing written: not a terminal. Apply it with [bold]ducta ai apply {draft.id} "
-            "--yes[/], or pass --yes."
-        )
-        return ExitCode.VALIDATION_ERROR.value
-    while True:
-        choice = input("\n  [d]iff  [a]pply  [r]evise with a note  [q]uit  › ").strip().lower()
-        if choice in ("d", "diff"):
-            from rich.syntax import Syntax
-
-            console.print(Syntax(draft.diff(root) or "(no changes)", "diff", word_wrap=True))
-        elif choice in ("a", "apply"):
-            return _apply(console, root, draft, apply_draft)
-        elif choice in ("r", "revise"):
-            note = input("  What should change? ").strip()
-            if note:
-                return _revise(console, root, draft, note, parsed_args)
-        elif choice in ("q", "quit", ""):
-            console.print(
-                f"Nothing written. Draft {draft.id} is kept: [bold]ducta ai apply {draft.id}[/]."
-            )
-            return ExitCode.SUCCESS.value
-
-
-def _apply(console: Any, root: Path, draft: Any, apply_draft: Any) -> int:
-    from ducta.ai.errors import AIError
-
-    try:
-        apply_draft(root, draft)
-    except AIError as e:
-        logger.error(e.message)
-        return int(e.exit_code)
-    name = draft.target
-    console.print(f"\n[green]✓[/] Applied. Lock written: intents/{name}.lock.json")
-    console.print(f"  run it:  [bold]ducta start -e {draft.env or 'dev'} -p {name}[/]")
-    return ExitCode.SUCCESS.value
-
-
-def _revise(console: Any, root: Path, draft: Any, note: str, parsed_args) -> int:
-    from ducta.ai.config import load_config
-    from ducta.ai.drafts import save_draft
-    from ducta.ai.errors import AIError
-    from ducta.ai.providers import make_provider
-    from ducta.ai.revise import revise
-
-    try:
-        provider = make_provider(load_config())
-        with console.status("Waiting for the model…"):
-            revised = revise(root, draft, note, provider)
-    except AIError as e:
-        logger.error(e.message)
-        return int(e.exit_code)
-    save_draft(root, revised)
-    if revised.verification:
-        print_result(console, VerifyResult.from_dict(revised.verification))
-    if not revised.ok:
-        console.print(f"\n[red]✗[/] Revision {revised.id} is not proved.")
-        return ExitCode.VALIDATION_ERROR.value
-    console.print(f"\n  [bold]Draft {revised.id}[/] (revises {draft.id})")
-    return _review(console, root, revised, parsed_args)

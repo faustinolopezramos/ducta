@@ -78,8 +78,8 @@ certificate fails), `signed` (HMAC; needs `DUCTA_CERTIFICATE_KEY` in the environ
 ## Scheduling
 
 Ducta has no scheduler of its own in the CLI: call `ducta start` from cron, Airflow,
-Prefect, a CI job — or use schedules in the web server (see
-[server-and-ui](server-and-ui.md)). Process windows, not everything:
+Prefect, a CI job — or use schedules in the web server of ducta-ai. Process windows,
+not everything:
 
 ```bash
 ducta start --env prod --pipeline daily \

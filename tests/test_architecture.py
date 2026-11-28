@@ -27,9 +27,19 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "ducta"
 #: The engine: it runs pipelines and must work without the CLI or the server.
 #: ``project_store`` and ``runs`` read and edit what the engine runs and leaves
 #: behind; the CLI, the AI layer and the server share them.
-ENGINE = ("setting", "gate", "check", "mlrun", "stream", "core", "project_store", "runs")
+ENGINE = (
+    "setting",
+    "gate",
+    "check",
+    "mlrun",
+    "stream",
+    "core",
+    "project_store",
+    "runs",
+    "intent",
+)
 #: What is built on top of the engine.
-INTERFACES = ("console", "api", "ai")
+INTERFACES = ("console",)
 
 
 def _is_type_checking(node: ast.If) -> bool:
@@ -97,11 +107,12 @@ def test_no_two_packages_import_each_other_at_module_level():
 #: ``TYPE_CHECKING``). They load fine, but each pair is two packages that cannot be
 #: understood or changed apart. Measured 2026-11-26; the list may only shrink.
 KNOWN_MUTUAL_PAIRS = {
-    ("ai", "console"),
-    ("ai", "core"),
     ("check", "core"),
     ("check", "setting"),
     ("core", "gate"),
+    # The run guard (core -> intent, lazily) and the guard's errors (intent -> core).
+    # It was ("ai", "core") until 2026-11-27, when intents left the AI layer.
+    ("core", "intent"),
     ("core", "mlrun"),
     ("core", "setting"),
     ("core", "stream"),
@@ -122,45 +133,21 @@ def test_no_new_pair_of_packages_imports_each_other_even_lazily():
     assert gone == [], f"{gone} no longer import each other: remove them from KNOWN_MUTUAL_PAIRS"
 
 
-#: The one place the engine may reach into the AI layer, and only lazily: the
-#: intent agent's run guard (ADR-0002). It lives with the agent by the maintainer's
-#: choice (2026-11-20) and loads no model client; every run checks the lock with it.
-ALLOWED_ENGINE_TO_AI = {("core/executors/facade.py", "ducta.ai.intent.guard")}
-
-
-def _engine_imports_of_ai() -> Iterator[Tuple[str, str, bool]]:
-    for path in SRC.rglob("*.py"):
-        parts = path.relative_to(SRC).parts
-        if len(parts) < 2 or parts[0] not in ENGINE:
-            continue
-        for module, top in _imports(path):
-            if module.split(".")[:2] == ["ducta", "ai"]:
-                yield str(path.relative_to(SRC)), module, top
-
-
-def test_the_engine_reaches_the_ai_layer_only_through_the_intent_guard():
-    sites = list(_engine_imports_of_ai())
-    assert {(f, m) for f, m, _ in sites} <= ALLOWED_ENGINE_TO_AI, sites
-    assert not [s for s in sites if s[2]], "only a lazy import (inside a function) is allowed"
-
-
-def test_the_intent_guard_loads_no_model_client():
-    # What `ducta start` imports before every run: no provider, no HTTP client.
-    forbidden = ("ducta.ai.providers", "ducta.ai.loop", "ducta.ai.intent.compile", "httpx")
-    for name in ("__init__.py", "guard.py", "lock.py", "spec.py"):
-        for module, top in _imports(SRC / "ai" / "intent" / name):
-            if top:
-                assert not module.startswith(forbidden), f"{name} imports {module}"
+def test_intents_load_no_model_client():
+    # `ducta start` imports the intent guard before every run: nothing in
+    # ducta.intent may reach the AI layer or an HTTP client, even lazily.
+    forbidden = ("ducta.ai", "httpx", "anthropic")
+    for path in (SRC / "intent").glob("*.py"):
+        for module, _ in _imports(path):
+            assert not module.startswith(forbidden), f"{path.name} imports {module}"
 
 
 def test_the_engine_never_imports_the_cli_the_server_or_the_ai_layer():
-    allowed = {f for f, _ in ALLOWED_ENGINE_TO_AI}
     offending = sorted(
         f"{file} -> ducta.{target}"
         for (package, target), sites in EDGES.items()
         if package in ENGINE and target in INTERFACES
         for file, _ in sites
-        if not (target == "ai" and file in allowed)
     )
     assert offending == [], "the engine reports through ducta.reporting:\n" + "\n".join(offending)
 
@@ -170,9 +157,6 @@ def test_the_shared_low_level_modules_depend_on_nothing_in_ducta(module):
     # Every package may import them, so they may import none: no cycle can start here.
     imported = [name for name, _ in _imports(SRC / module)]
     assert not [m for m in imported if m.startswith("ducta")]
-
-
-SERVER = Path(__file__).resolve().parents[1] / "server" / "src" / "ducta_server"
 
 
 def _all_imports(root: Path) -> Iterator[Tuple[str, str]]:
@@ -187,32 +171,17 @@ def _all_imports(root: Path) -> Iterator[Tuple[str, str]]:
                 yield str(path.relative_to(root.parent)), node.module or ""
 
 
-def test_ducta_never_imports_the_server():
-    # `ducta ui` finds the server by name at run time (console/ui.py), never by import:
-    # it is a separate distribution (ducta-server) that depends on this one.
+def test_ducta_never_imports_ducta_ai():
+    # The AI layer and the web server are the separate ducta-ai package, which
+    # depends on this one (0.4.0); `ducta ai|ui|server` only say where they went.
     offending = sorted(
         f"{file} -> {module}"
         for file, module in _all_imports(SRC)
-        if module.split(".")[0] in ("ducta_server",) or module.startswith("ducta.api")
+        if module.split(".")[0] in ("ducta_ai", "ducta_server")
+        or module.startswith(("ducta.api", "ducta.ai"))
     )
-    assert offending == [], "the server is a separate package:\n" + "\n".join(offending)
+    assert offending == [], "ducta-ai is a separate package:\n" + "\n".join(offending)
 
 
-def test_the_server_lives_outside_the_engine_tree():
-    assert not (SRC / "api").exists() and not (SRC / "ui").exists()
-    assert (SERVER / "main.py").is_file()
-
-
-def test_the_server_uses_no_private_name_of_the_engine():
-    # What the server imports from `ducta` is the engine's contract with it: a
-    # private name there breaks the server on an engine refactor no engine test sees.
-    offending = []
-    for path in SERVER.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("ducta."):
-                offending += [
-                    f"{path.relative_to(SERVER.parent)}: {node.module}.{a.name}"
-                    for a in node.names
-                    if a.name.startswith("_") and not a.name.startswith("__")
-                ]
-    assert offending == [], "\n".join(offending)
+def test_no_interface_beyond_the_cli_lives_in_the_engine_tree():
+    assert not [d for d in ("api", "ui", "ai") if (SRC / d).exists()]

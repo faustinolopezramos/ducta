@@ -2,8 +2,8 @@
    Ducta — capa de marca sobre Furo
 
    Furo aporta el layout. La paleta (petróleo + melón) NO vive aquí ni en
-   conf.py: docs/_palette.py la lee de server/ui/src/theme/ducta-theme.css,
-   la fuente única de la UI y de la doc. Claro y oscuro.
+   conf.py: docs/_palette.py la lee de docs/_theme/ducta-theme.css, copia del
+   tema de la app web (ducta-ai). Claro y oscuro.
 
    Tokens propios (los define conf.py a partir de ese CSS):
      --ducta-accent        petróleo: acción (enlaces, foco, firmas de API)

@@ -165,8 +165,15 @@ def _raise_in(path: Path, exc: Exception):
 
 
 class TestFailureBlock:
-    def test_names_the_users_line_the_hint_and_what_to_run(self, compact, capsys, tmp_path):
+    @pytest.mark.parametrize("ducta_ai", [True, False])
+    def test_names_the_users_line_the_hint_and_what_to_run(
+        self, compact, capsys, tmp_path, monkeypatch, ducta_ai
+    ):
+        from ducta.console.ux import view as view_module
         from ducta.core.errors import PipelineExecutionError
+
+        # `ducta-ai explain` is suggested only when that package is installed.
+        monkeypatch.setattr(view_module, "_ducta_ai_installed", lambda: ducta_ai)
 
         (tmp_path / "pipelines").mkdir()
         user_file = tmp_path / "pipelines" / "etl.py"
@@ -199,7 +206,8 @@ class TestFailureBlock:
         assert "pipelines/etl.py:2" in err
         assert "not run  load" in err
         assert "ducta start -e dev -p etl -n transform" in err
-        assert "ducta ai explain --error-file logs/last-error.txt" in err
+        explain = "ducta-ai explain --error-file logs/last-error.txt"
+        assert (explain in err) is ducta_ai
         assert (tmp_path / "logs" / "last-error.txt").is_file()
 
     def test_the_run_result_travels_with_the_exception(self):
@@ -229,10 +237,9 @@ class TestModeSelection:
             ["-v", "start", "-p", "etl"],
             ["start", "-p", "etl", "--verbose"],
             ["start", "-p", "etl", "--log-level", "DEBUG"],
-            ["ui"],
         ],
     )
-    def test_every_line_when_asked_or_for_a_server(self, argv, monkeypatch):
+    def test_every_line_when_asked(self, argv, monkeypatch):
         monkeypatch.setenv("DUCTA_CONSOLE", "compact")
         assert not _wants_compact(self._args(argv))
 

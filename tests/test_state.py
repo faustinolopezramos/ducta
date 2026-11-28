@@ -34,17 +34,6 @@ def test_the_folders_are_where_they_have_always_been(tmp_path, monkeypatch):
     assert state.user_dir("executions.db") == tmp_path / ".ducta" / "executions.db"
 
 
-def test_ducta_home_moves_every_per_user_folder(tmp_path, monkeypatch):
-    monkeypatch.setenv("DUCTA_HOME", str(tmp_path / "home"))
-
-    from ducta.ai.config import config_path
-    from ducta_server.config import Settings
-
-    assert state.user_dir("ai", "evals") == tmp_path / "home" / "ai" / "evals"
-    assert config_path() == tmp_path / "home" / "ai.toml"
-    assert Settings().runs_dir == str(tmp_path / "home" / "runs")
-
-
 def test_the_engine_and_the_settings_use_them():
     from ducta.core.settings import CoreSettings
     from ducta.setting.schemas import ChainReuseConfig, GlobalConfigSchema

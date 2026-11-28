@@ -8,7 +8,7 @@
 |---|---|
 | **Purpose** | Human/CI entry point: run pipelines, scaffold projects, inspect configs and quality |
 | **Layer** | Interface (CLI) |
-| **Depends on** | `core`, `setting`, `check`, `mlrun`, `stream`, `ai` (`ducta ai …`), `runs` (run records and diagnosis), `skills`; `ducta ui` hands over to the separate `ducta-server` package, never imports it |
+| **Depends on** | `core`, `setting`, `check`, `mlrun`, `stream`, `intent`, `runs` (run records and diagnosis), `skills`; `ducta ai`, `ducta ui` and `ducta server` only say they moved to the separate ducta-ai package |
 | **Used by** | End users & CI (the `ducta` command); `api` and `ai` reuse its presentation and templates |
 | **Key entry points** | `ducta` console script → `UnifiedCLI`, subcommands (`start`, `stream`, `template`, `quality`, …) |
 | **Install** | Bundled with the core engine (`pip install ducta`) |
@@ -126,15 +126,11 @@ ducta quality run --input data/sales.parquet --format parquet --config checks.ya
 ducta experiment list --storage-path ./mlops_data
 ducta model promote sales_model 3 production --env prod
 
-# AI (see docs/ai.rst)
-ducta ai new "clean the orders and count them by day"
-ducta ai review etl
-ducta ai eval --repeat 3            # how well the configured model drafts (kept, compared)
-ducta ai eval --list
-
-# Run certificate + local UI (the UI needs: pip install ducta-server)
+# Run certificate
 ducta certify verify --run-id <run_id>
-ducta ui --port 8000
+
+# Drafting with a model and the web app moved to ducta-ai (pip install ducta-ai):
+# ducta-ai new "…", ducta-ai ui
 ```
 
 ---

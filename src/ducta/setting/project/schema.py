@@ -207,7 +207,7 @@ class SentinelPropose(_Strict):
 
 
 class SentinelPolicy(_Strict):
-    """What Ducta Sentinel may do on its own. Read by the server and `ducta ai sentinel watch`;
+    """What Ducta Sentinel may do on its own. Read by ducta-ai (its server and `ducta-ai sentinel watch`);
     the engine ignores it. It never acts in a protected environment."""
 
     enabled: bool = Field(default=False, description="Watch this project's runs")

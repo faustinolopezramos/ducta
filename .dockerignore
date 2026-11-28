@@ -25,21 +25,8 @@ tests/
 docs/
 scripts/
 
-# UI toolchain — the frontend IS built in the ui-build stage from source, but
-# these are rebuilt/generated inside the image, so keep them out of the context.
-server/ui/node_modules/
-server/ui/dist/
-server/src/ducta_server/ui_dist/
-server/ui/.storybook-static/
-server/ui/storybook-static/
-# design-sync working state (not needed to build the app)
-server/ui/.ds-sync/
-server/ui/.design-sync/
-server/ui/ds-bundle/
-
-# Docker / compose files themselves
+# Docker files themselves
 Dockerfile
-docker-compose.yml
 .dockerignore
 
 # Env files

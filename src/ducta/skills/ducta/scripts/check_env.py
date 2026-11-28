@@ -34,7 +34,6 @@ EXTRAS: Dict[str, List[str]] = {
     "spark": ["pyspark", "pyarrow"],
     "mlops": ["mlflow", "sklearn", "optuna"],
     "boost": ["xgboost", "lightgbm"],
-    "ai": ["httpx", "anthropic", "keyring", "ruamel.yaml"],
     "delta": ["delta"],
     "databricks": ["databricks.connect"],
     "monitoring": ["prometheus_client"],
@@ -50,9 +49,9 @@ try:
 except Exception:
     out["ducta"] = None
 try:
-    out["ducta_server"] = version("ducta-server")
+    out["ducta_ai"] = version("ducta-ai")
 except Exception:
-    out["ducta_server"] = None
+    out["ducta_ai"] = None
 mods = {}
 for name in sys.argv[1:]:
     try:
@@ -236,8 +235,8 @@ def check(project: Path) -> Dict[str, Any]:
             "skill_expects": expected,
         },
         "extras": extras,
-        # `ducta ui` needs it; None when only the CLI is installed.
-        "server": probe.get("ducta_server"),
+        # ducta-ai (the AI tools and the web app: `ducta-ai ui`); None when not installed.
+        "ducta_ai": probe.get("ducta_ai"),
         "java": java,
         "spark_home": os.environ.get("SPARK_HOME"),
         "pyspark": probe.get("pyspark"),

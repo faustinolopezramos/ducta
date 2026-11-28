@@ -19,7 +19,7 @@ from tests.intent.intent_kinds_support import (
 
 @pytest.mark.spark
 def test_a_transform_that_returns_a_table_fails_its_example(stream_project_here):
-    from ducta.ai.intent.verify import verify_project
+    from ducta.intent.verify import verify_project
 
     _write(stream_project_here, "events_clean", STATIC_RESULT)
     result = verify_project(stream_project_here, "events_clean")
@@ -30,7 +30,7 @@ def test_a_transform_that_returns_a_table_fails_its_example(stream_project_here)
 
 @pytest.mark.spark
 def test_a_missing_lookup_fails_its_example_in_one_line(stream_project_here):
-    from ducta.ai.intent.verify import verify_project
+    from ducta.intent.verify import verify_project
 
     _write(stream_project_here, "events_clean", MISSING_LOOKUP)
     result = verify_project(stream_project_here, "events_clean")
@@ -42,7 +42,7 @@ def test_a_missing_lookup_fails_its_example_in_one_line(stream_project_here):
 def test_a_micro_batch_that_does_not_finish_is_not_compared(stream_project_here, monkeypatch):
     from pyspark.sql.streaming.query import StreamingQuery
 
-    from ducta.ai.intent import verify
+    from ducta.intent import verify
 
     monkeypatch.setattr(StreamingQuery, "awaitTermination", lambda self, timeout=None: False)
     _write(stream_project_here, "events_clean", GOOD_STREAM)
@@ -55,7 +55,7 @@ def test_a_micro_batch_that_does_not_finish_is_not_compared(stream_project_here,
 
 @pytest.mark.spark
 def test_a_good_stream_is_proved_in_this_process(stream_project_here):
-    from ducta.ai.intent.verify import verify_project
+    from ducta.intent.verify import verify_project
 
     _write(stream_project_here, "events_clean", GOOD_STREAM)
     result = verify_project(stream_project_here, "events_clean")

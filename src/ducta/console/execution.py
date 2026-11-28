@@ -234,7 +234,7 @@ def _load_streaming_context(config: Optional[Union[str, Path]], env: str = "base
 #: never see one started elsewhere. Say where to look instead of only "not found".
 _OTHER_PROCESS_HINT = (
     "A stream started with `ducta stream run` runs in that terminal: stop it there "
-    "with Ctrl+C. A stream started from the server (`ducta ui`): see it with "
+    "with Ctrl+C. A stream started from the web app (`ducta-ai ui`): see it with "
     "GET /api/executions/<id>/streaming and stop it with POST /api/executions/<id>/cancel, "
     "or from the web app."
 )

@@ -11,7 +11,7 @@ given, then apply the fix. If nothing matches: `ducta <command> --help`,
 - [Data and Spark](#data-and-spark)
 - [Quality](#quality)
 - [Ingestion](#ingestion)
-- [ML, streaming, server, AI](#ml-streaming-server-ai)
+- [ML, streaming, Databricks](#ml-streaming-databricks)
 
 ## Installation and environment
 
@@ -85,8 +85,8 @@ Always start with `ducta config validate --env ENV --output-format json`.
 See [ingestion](ingestion.md#troubleshooting): credentials as `<SOURCE>_USER` /
 `<SOURCE>_PASSWORD`, driver download into `lib/jdbc/`, `ducta init ingestion test`.
 
-## ML, streaming, server, AI
+## ML, streaming, Databricks
 
 See the "Common problems" table at the end of [mlops](mlops.md),
-[streaming](streaming.md), [server-and-ui](server-and-ui.md),
-[databricks](databricks.md) and [ai-builder](ai-builder.md).
+[streaming](streaming.md) and [databricks](databricks.md). The web app and the AI
+tools are in ducta-ai, with their own troubleshooting.

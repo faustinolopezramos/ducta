@@ -110,15 +110,6 @@ class TestUnknownNode:
         assert rc == ExitCode.SUCCESS.value
 
 
-class TestAiFindsTheProjectUpward:
-    def test_from_a_subfolder(self, project):
-        from ducta.console.commands.ai_cmds import _project_root
-
-        with _cwd(project / "pipelines"):
-            found = _project_root(SimpleNamespace(base_path=None))
-        assert found.resolve() == project.resolve()
-
-
 class TestUiDetection:
     @pytest.mark.parametrize("fmt", ["toml", "json"])
     def test_detects_every_project_format(self, tmp_path, fmt):
@@ -192,31 +183,11 @@ class TestSweepExitCode:
         assert rc == ExitCode.EXECUTION_ERROR.value
 
 
-class TestAiApplyWithoutATerminal:
-    def test_nothing_written_is_not_a_success(self, monkeypatch, tmp_path):
-        from ducta.console.commands import ai_cmds
-
-        monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: False))
-        draft = SimpleNamespace(ok=True, files={"pipelines/x.yaml": "..."})
-        written = []
-        monkeypatch.setattr("ducta.ai.apply.apply_draft", lambda *a, **k: written.append(1))
-        console = SimpleNamespace(print=lambda *a, **k: None)
-        rc = ai_cmds.AICommands._write(
-            console, tmp_path, draft, SimpleNamespace(yes=False, force=False)
-        )
-        assert rc == ExitCode.VALIDATION_ERROR.value
-        assert written == []
-
-
 class TestWrapperExtras:
     @pytest.mark.parametrize(
         "module, extra",
         [
             ("databricks", "databricks"),
-            ("httpx", "ai"),
-            ("ruamel", "ai"),
-            ("fastapi", "server"),
-            ("ducta_server", "server"),
             ("pyspark", "spark"),
         ],
     )
@@ -225,8 +196,13 @@ class TestWrapperExtras:
 
         assert _identify_feature_for_module(module) == extra
 
-    def test_the_web_server_is_its_own_package(self):
-        from ducta.console.wrapper import _get_missing_dependency_message
+    def test_the_web_server_and_the_ai_layer_are_not_extras(self):
+        # They moved to the ducta-ai package (0.4.0): no extra of ducta brings them.
+        from ducta.console.wrapper import (
+            _get_missing_dependency_message,
+            _identify_feature_for_module,
+        )
 
-        assert "pip install ducta-server" in _get_missing_dependency_message("fastapi", "server")
+        assert _identify_feature_for_module("fastapi") is None
+        assert _identify_feature_for_module("httpx") is None
         assert 'pip install "ducta[spark]"' in _get_missing_dependency_message("pyspark", "spark")

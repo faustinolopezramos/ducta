@@ -150,7 +150,7 @@ def test_the_checker_catches_a_wrong_flag_and_a_wrong_subcommand():
     assert [
         p
         for c in CLI_DOCS.commands(
-            "```bash\nducta start -p etl 2>&1 | ducta ai explain --error-file -\n```"
+            "```bash\nducta start -p etl 2>&1 | ducta quality run --input - --config q.yaml\n```"
         )
         for p in CLI_DOCS.check(c)
     ] == []
@@ -341,35 +341,6 @@ def test_the_eval_cases_are_well_formed():
 
 
 # ── Ducta's agents as subagents ─────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("path", skill_cmds.agent_sources(), ids=lambda p: p.stem)
-def test_agent_definitions_are_valid_subagents(path):
-    text = path.read_text(encoding="utf-8")
-    assert text.startswith("---\n")
-    meta = yaml.safe_load(text.split("---\n")[1])
-    assert meta["name"] == path.stem and len(meta["description"]) > 80
-    assert meta["model"] == "inherit"
-    assert skill_cmds.agent_version(path)
-    tools = {t.strip() for t in meta["tools"].split(",")}
-    if path.stem == "ducta-sentinel":
-        assert not tools & {"Edit", "Write"}  # Sentinel never writes project files
-    problems = [p for command in CLI_DOCS.commands(text) for p in CLI_DOCS.check(command)]
-    assert not problems, "\n".join(problems)
-
-
-def test_install_agents_puts_them_where_claude_code_reads_them(project):
-    assert _run("install", "--target", "claude", "--agents") == 0
-    folder = project / ".claude" / "agents"
-    assert sorted(p.name for p in folder.glob("*.md")) == [
-        "ducta-architect.md",
-        "ducta-sentinel.md",
-    ]
-    assert _run("install", "--target", "claude", "--agents") == 0  # already there: fine
-    mine = folder / "ducta-architect.md"
-    mine.write_text("my own agent\n")
-    assert _run("install", "--target", "claude", "--agents") != 0
-    assert mine.read_text() == "my own agent\n"  # never replaced
 
 
 def test_a_failed_copy_leaves_the_installed_skill_in_place(project, monkeypatch):

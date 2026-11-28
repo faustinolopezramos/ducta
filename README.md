@@ -101,15 +101,14 @@ validate configuration or check certificates without paying for a JVM.
 
 ```bash
 pip install "ducta[mlops]"        # + experiment tracking & model registry
-pip install "ducta[ai]"           # + drafting, fixing and reviewing pipelines with a model
 pip install "ducta[delta]"        # + Delta Lake (time travel, MERGE, streaming upserts)
 pip install "ducta[all]"          # everything above
 ```
 
-**The web app is a package of its own.** `pip install ducta-server` adds the web app
-and its REST API (and installs `ducta` with it, at the same version). Install only
-`ducta` to work from the command line, only `ducta-server` to work from the browser,
-or both.
+**The web app and the AI tools are a separate product.** Since 0.4.0 the web app,
+its REST API and drafting pipelines with a model (Architect, Sentinel) are
+**ducta-ai**, which uses Ducta as its engine: `pip install ducta-ai` (it installs
+`ducta` too). Ducta never needs it.
 
 **`databricks` is a separate, mutually exclusive extra.** Use
 `pip install "ducta[databricks]"` *instead of* `[spark]`, never alongside it:
@@ -253,12 +252,8 @@ YAML keeps comments, TOML suits flat settings, JSON suits files written by tools
 
 ### Prefer a visual workspace?
 
-```bash
-pip install ducta-server           # the web app (same version as ducta)
-ducta-server --port 8000           # web app & API docs at http://localhost:8000
-```
-
-Browse pipelines, edit configuration, launch runs, and watch logs stream live.
+The web app is part of ducta-ai (`pip install ducta-ai`, then `ducta-ai ui`): browse
+pipelines, edit configuration, launch runs, and watch logs stream live.
 
 ### Working with an AI coding assistant?
 
@@ -423,8 +418,6 @@ Ducta is a layered set of modules; each has its own README with a deeper tour.
 flowchart TD
     subgraph Interfaces
         CLI["<b>console</b><br/>the ducta CLI"]
-        API["<b>ducta-server</b><br/>FastAPI REST + WebSocket<br/>(separate package)"]
-        UI["<b>web app</b><br/>React, served by ducta-server"]
     end
 
     subgraph Engine
@@ -438,15 +431,9 @@ flowchart TD
         GATE["<b>gate</b><br/>I/O: Spark · JDBC"]
     end
 
-    AI["<b>ai</b><br/>draft · fix · review · Architect · Sentinel"]
-
     SET["<b>setting</b><br/>YAML/TOML/JSON → typed Context"]
 
-    UI --> API
     CLI --> CORE
-    API --> CORE
-    CLI & API --> AI
-    AI --> SET
     CORE --> CHECK & STREAM & MLRUN & GATE
     CHECK & STREAM & MLRUN & GATE --> SET
     CORE --> SET
@@ -461,10 +448,9 @@ flowchart TD
 | [`stream`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/stream/README.md) | Declarative Spark Structured Streaming: readers, sinks, checkpoints, query supervision; per-batch merge, quarantine and quality checks, a run journal and live alerts. | Streaming |
 | [`core`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/core/README.md) | Turns a `Context` into running work — dependency graph, parallel nodes, gates, run certificate. | Execution engine |
 | [`console`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/console/README.md) | The `ducta` executable: run, scaffold, inspect, verify. | CLI |
-| [`ducta_server`](https://github.com/faustinolopezramos/ducta/blob/main/server/src/ducta_server/README.md) | REST + WebSocket over the engine; serves the bundled web app. A separate package, `ducta-server`. | Service |
-| [`ai`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/ai/README.md) | A local or remote model drafts, fixes, reviews and explains pipelines (`ducta ai`); every draft is validated, and nothing is written until a person accepts it. Also ships the agent skill (`ducta skill`). | Authoring assistance |
-| `runs` | What a finished run leaves behind and how to read it: run records, certificates, the run table, failure diagnosis (what failed, where, what changed), alerts. Shared by the CLI, `ducta ai` and the server. | Run evidence |
-| `project_store` | Reads and writes a project's `ducta.yaml`, `catalog.yaml` and `pipelines/` in place (comments kept), validates every edit, and checks drafts. Shared by `ducta ai` and the server. | Project files |
+| `intent` | Intents: the format, the files Ducta writes, the proof without a model, the lock, and the run guard that refuses stale compiled code. | Intents |
+| `runs` | What a finished run leaves behind and how to read it: run records, certificates, the run table, failure diagnosis (what failed, where, what changed), alerts. Shared by the CLI and ducta-ai. | Run evidence |
+| `project_store` | Reads and writes a project's `ducta.yaml`, `catalog.yaml` and `pipelines/` in place (comments kept), validates every edit, and checks drafts. Shared by the CLI and ducta-ai. | Project files |
 | `skills` | The agent skill (`ducta skill install`): Ducta's reference for Claude Code and other agents. | Agent skill |
 
 ### The public API
@@ -506,7 +492,9 @@ Direction, not commitments — Ducta is alpha and priorities move. The
 **Shipped in `0.4.0`** (see the CHANGELOG)
 
 - Intent-compiled pipelines: describe what a pipeline must do (`ducta intent new`),
-  `ducta compile` writes it, and the run certificate records the intent it came from.
+  a model writes it once (`ducta-ai compile`), `ducta compile --verify` proves it
+  without a model, and the run certificate records the intent it came from.
+- The web app, its API and the AI tools moved to a separate package, ducta-ai.
 - Streams read and write catalog datasets by name, and join static tables through
   `lookups`.
 - Stricter configuration: `settings` blocks, `hyperparams.yaml` and quality files
@@ -525,8 +513,6 @@ Direction, not commitments — Ducta is alpha and priorities move. The
 
 **Next**
 
-- Showing a stream node's quarantine and gate verdicts in the web app (it shows the
-  plan and the live counters today, not the verdicts).
 - **`pip install ducta && ducta demo`** — a zero-configuration first run with no
   Spark and no scaffolding, printing each stage as it happens and ending at a
   certificate path. The blocker is narrow and known: `pandas` is already a core

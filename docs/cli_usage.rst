@@ -435,22 +435,20 @@ run that uses it. ``setup`` asks before saving a connection that failed.
 
 ``kind: ingest`` nodes read from these connections — see :doc:`configuration`.
 
-``ducta ui`` and ``ducta server`` — web app and API
----------------------------------------------------
+``ducta ai``, ``ducta ui`` and ``ducta server`` — moved to ducta-ai
+---------------------------------------------------------------------
+
+Drafting with a model, the agents (Architect, Sentinel), the web app and its API
+moved in 0.4.0 to a separate package that uses Ducta as its engine:
 
 .. code-block:: bash
 
-   ducta ui [--port 8000] [--host 127.0.0.1] [--source PATH_OR_GIT_URL] [--no-browser]
-   ducta server start [--port 8000] [--host 127.0.0.1] [--source PATH_OR_GIT_URL]
+   pip install ducta-ai
+   ducta-ai setup --provider ollama     # was: ducta ai setup …
+   ducta-ai ui                          # was: ducta ui / ducta server start
 
-Both serve the web app and its REST API, which are a separate package:
-``pip install ducta-server`` (it also gives the ``ducta-server`` command, with the
-same options). Without it, both say how to install it and exit with code 5.
-``--db PATH`` moves the execution
-history (default ``~/.ducta/executions.db``). A non-local ``--host`` (``0.0.0.0``) is
-refused without authentication: set ``AUTH_ENABLED=true``, or pass
-``--allow-unauthenticated`` to accept that anyone who reaches the address can run
-pipelines. See :doc:`server_api`.
+``ducta ai``, ``ducta ui`` and ``ducta server`` still exist, only to say the
+command to run instead, and exit with code 5.
 
 ``ducta skill`` — the skill for AI assistants
 ---------------------------------------------

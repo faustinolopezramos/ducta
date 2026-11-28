@@ -1,7 +1,6 @@
 """One version and one documentation home, everywhere a user reads them.
 
-`test_server_split.py` checks that both pyprojects and the web app agree on the
-version. This file covers the places people read before they install: the
+This file covers the places people read before they install: the
 CHANGELOG, the README (which is also the PyPI page) and the documentation links
 in the package metadata. A release that forgets one of them is what makes a
 project look abandoned — 0.4.0 was prepared with a README still saying 0.3.0.
@@ -9,7 +8,6 @@ project look abandoned — 0.4.0 was prepared with a README still saying 0.3.0.
 
 from __future__ import annotations
 
-import json
 import re
 import tomllib
 from pathlib import Path
@@ -59,17 +57,11 @@ def test_the_readme_does_not_hard_code_another_release_as_current():
 
 
 def test_every_package_points_at_one_documentation_home():
-    for pyproject in (REPO / "pyproject.toml", REPO / "server" / "pyproject.toml"):
-        meta = tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["poetry"]
-        assert meta["documentation"] == DOCS_HOME, pyproject
-    for readme in (REPO / "README.md", REPO / "server" / "README.md"):
+    meta = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["poetry"]
+    assert meta["documentation"] == DOCS_HOME
+    for readme in (REPO / "README.md",):
         text = readme.read_text(encoding="utf-8")
         assert DOCS_HOME in text, readme
         # The .rst sources on GitHub render without the theme, cross-references or
         # the version banner: readers must land on the built docs.
         assert "/blob/main/docs/" not in text and "/tree/main/docs" not in text, readme
-
-
-def test_the_web_app_lock_carries_the_same_version():
-    lock = json.loads((REPO / "server" / "ui" / "package-lock.json").read_text(encoding="utf-8"))
-    assert lock["version"] == lock["packages"][""]["version"] == _version()

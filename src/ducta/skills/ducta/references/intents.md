@@ -42,8 +42,8 @@ examples:
 | Goal | Command |
 |---|---|
 | create an intent to fill in | `ducta intent new <name> --from <ds> [<ds>…] --produces <ds>` |
-| compile with the configured model (draft → review → apply → lock) | `ducta compile <name> -e dev` (`--yes` in CI) |
-| let a model draft the intent (no code) | `ducta ai new "<description>"`, check every example row, `ducta ai apply <draft>` |
+| compile with a model (draft → review → apply → lock) | `ducta-ai compile <name> -e dev` (`--yes` in CI; needs `pip install ducta-ai`) |
+| let a model draft the intent (no code) | `ducta-ai new "<description>"`, check every example row, `ducta-ai apply <draft>` |
 | write the function yourself | `ducta compile <name> --stub`, then `ducta compile --verify <name>` |
 | prove code again after an edit (no model) | `ducta compile --verify <name>` |
 | only the intent's checks changed (rules, min/max, not_null, grain) | `ducta compile --verify <name>`: rewrites the pipeline YAML from the intent, keeps the function |
@@ -54,8 +54,8 @@ examples:
 A `requires_dates: true` intent needs `start_date`/`end_date` on every example; the real
 sample is computed on `--start-date/--end-date` (default: the span of the examples).
 
-An intent owns `pipelines/<name>.yaml` and its module: `ducta ai fix`, `ducta ai extend`
-and quality proposals refuse them and point at `ducta compile <name>` — add a rule or an
+An intent owns `pipelines/<name>.yaml` and its module: `ducta-ai fix`, `ducta-ai extend`
+and quality proposals refuse them and point at `ducta-ai compile <name>` — add a rule or an
 example to the intent instead.
 
 ## Streaming, ML and hybrid

@@ -37,20 +37,15 @@ os.environ.setdefault(
     "COVERAGE_RCFILE", str(Path(__file__).resolve().parent.parent / "pyproject.toml")
 )
 
-# Every Python subprocess a test starts (the CLI, run and sweep workers, the server's
-# isolated run) must import this checkout, not a Ducta installed in the interpreter.
+# Every Python subprocess a test starts (the CLI, run and sweep workers) must import
+# this checkout, not a Ducta installed in the interpreter.
 # PYTHONPATH is on sys.path before site-packages from the first line of the child, so
 # coverage's subprocess hook, which resolves `ducta` when the child starts, measures
 # these files too; a `sys.path.insert` inside the child comes too late for that.
-_TREES = [str(Path(__file__).resolve().parent.parent / t) for t in ("src", "server/src")]
+_TREES = [str(Path(__file__).resolve().parent.parent / "src")]
 os.environ["PYTHONPATH"] = os.pathsep.join(
     _TREES + [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
 )
-
-# Starlette's TestClient sends ``Host: testserver``; the API refuses names it does not
-# answer to (DNS rebinding guard), so the suite declares that one. Set at import, before
-# any test module builds the app. An operator-supplied value wins.
-os.environ.setdefault("ALLOWED_HOSTS", "testserver")
 
 # Spark launches its Python workers with whatever `python3` is first on PATH —
 # on macOS the system 3.9 — and every Python-side operation then dies with

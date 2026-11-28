@@ -28,7 +28,6 @@ READERS: Dict[str, Tuple[List[str], List[str]]] = {
             "src/ducta/core/mlops_auto_config.py",
             "src/ducta/mlrun/model_registry.py",
             "src/ducta/console/mlops_commands.py",
-            "server/src/ducta_server/routes/mlops.py",
         ],
         [r'mlops(?:_section|_cfg)?\.get\("(\w+)"', r'mlops\.get\("(\w+)"\)'],
     ),
