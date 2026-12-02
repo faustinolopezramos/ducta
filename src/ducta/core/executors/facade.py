@@ -132,7 +132,6 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
 
         clear_cache()
         self._run_preflight(pipeline_name)
-        self._check_intent(pipeline_name)
 
         pipeline = self.batch_executor.get_pipeline_config(pipeline_name)
         pipeline_type = pipeline.get("type", PipelineType.BATCH.value)
@@ -533,37 +532,6 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
                 e,
             )
             return None, f"certificate emission failed: {e}"
-
-    def _check_intent(self, pipeline_name: str) -> None:
-        """A pipeline compiled from an intent: refuse stale code where it matters.
-
-        No model runs here: the lock is compared with the project. Raises a
-        ConfigurationError in a protected environment; elsewhere it warns. The
-        certificate's ``compiled_from`` block is set either way.
-        """
-        from ducta.core.errors import ConfigurationError
-        from ducta.intent.guard import COMPILED_FROM_ATTR, check_before_run
-
-        try:
-            set_context_value(self.context, COMPILED_FROM_ATTR, None)
-            check_before_run(self.context, pipeline_name, self.settings.env)
-        except ConfigurationError:
-            raise
-        except Exception as e:  # noqa: BLE001 — a bug here must not block a pipeline
-            logger.warning("Intent check skipped for pipeline '{}': {}", pipeline_name, e)
-
-    def _check_chain_intents(self, chain: List[str]) -> None:
-        """Refuse a protected chain with a stale compiled intent before any step writes."""
-        from ducta.core.errors import ConfigurationError
-
-        try:
-            from ducta.intent.guard import refuse_stale_chain
-
-            refuse_stale_chain(self.context, chain, self.settings.env)
-        except ConfigurationError:
-            raise
-        except Exception as e:  # noqa: BLE001 — each step is still checked when it runs
-            logger.warning("Intent check of the chain skipped: {}", e)
 
     def _run_preflight(self, pipeline_name: str) -> None:
         """Validate the pipeline's configuration before executing it."""

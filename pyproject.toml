@@ -70,10 +70,7 @@ python = ">=3.11,<3.15"
 loguru = "^0.7.0"
 PyYAML = "^6.0"
 pandas = "^2.0.0"
-python-dotenv = "^1.0.0"
-typing-extensions = "^4.3.0"
 pydantic = "^2.0.0"
-pydantic-settings = "^2.7.0"  # NoDecode (comma-separated list env vars)
 rich = ">=13.0.0,<16.0.0"
 tomli-w = "^1.0.0"
 sqlglot = ">=23.0.0,<31.0.0"
@@ -91,8 +88,9 @@ pyarrow = [
 ]
 setuptools = { version = ">=68.0.0", python = ">=3.12", optional = true }
 
-# Comment-preserving YAML edits (project_store.store), used by ducta-ai's web app.
-"ruamel.yaml" = { version = ">=0.18,<0.20", optional = true }
+# --- Pandas engine (extras: local, excel) — `engine: pandas` runs with no JVM; Parquet
+# needs pyarrow (above), Excel needs calamine (reads saved values, never runs macros).
+python-calamine = { version = ">=0.3,<1", optional = true }
 
 # --- MLOps (extra: mlops) ---
 mlflow = { version = "^3.15.0", optional = true }
@@ -111,24 +109,43 @@ lightgbm = { version = "^4.0.0", optional = true }
 # --- Delta Lake (extra: delta) — the Python API for write_mode: merge. The
 delta-spark = { version = ">=3.2.0,<5.0.0", optional = true }
 
+# --- Ed25519 certificate signatures (extra: signing) — sign with a private key, verify
+# with a public one (ducta.core.signing).
+cryptography = { version = ">=42.0.0", optional = true }
+
+# --- Declarative steps on pandas (extra: steps) — a node's `steps:` compiled to SQL and
+# run on an in-memory DuckDB when the node's inputs are pandas frames.
+duckdb = { version = ">=1.1.0,<3.0.0", optional = true }
+
+# --- Database ingestion on the pandas engine (extra: ingest) — `kind: ingest` without
+# Spark. MySQL and SQL Server drivers are extras of their own.
+sqlalchemy = { version = "^2.0.0", optional = true }
+pymysql = { version = ">=1.1.0", optional = true }
+pymssql = { version = ">=2.3.0", optional = true }
+databricks-sqlalchemy = { version = ">=2.0.0", optional = true }
+
 # --- Databricks Connect (extra: databricks — MUTUALLY EXCLUSIVE with `spark`) ---
 databricks-connect = { version = "^14.0.0", optional = true }
 
-# --- Monitoring (extra: monitoring) ---
-prometheus-client = { version = ">=0.17.0,<1.0.0", optional = true }
-
 [tool.poetry.extras]
 spark = ["pyspark", "pyarrow", "setuptools"]
+local = ["pyarrow"]
+excel = ["python-calamine"]
+steps = ["duckdb"]
+signing = ["cryptography"]
+ingest = ["sqlalchemy"]
+mysql = ["sqlalchemy", "pymysql"]
+sqlserver = ["sqlalchemy", "pymssql"]
+databricks-sql = ["sqlalchemy", "databricks-sqlalchemy"]
 mlops = ["mlflow", "scikit-learn", "numpy", "scipy", "optuna"]
 boost = ["xgboost", "lightgbm"]
-monitoring = ["prometheus-client"]
 databricks = ["databricks-connect"]
 delta = ["delta-spark"]
 all = [
-    "pyspark", "pyarrow", "setuptools", "delta-spark", "ruamel.yaml",
+    "pyspark", "pyarrow", "setuptools", "delta-spark",
     "mlflow", "scikit-learn", "numpy", "scipy", "optuna",
     "xgboost", "lightgbm",
-    "prometheus-client",
+    "python-calamine", "duckdb", "sqlalchemy",
 ]
 
 [tool.poetry.group.dev.dependencies]
@@ -172,6 +189,7 @@ filterwarnings = [
 markers = [
     "spark: tests that require a real PySpark session (skipped when pyspark is absent)",
     "network: tests that intentionally perform real network I/O (e.g. JDBC driver downloads)",
+    "postgres: tests against a real PostgreSQL server (DUCTA_TEST_PG_HOST; skipped when unset)",
 ]
 
 [tool.coverage.run]

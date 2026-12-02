@@ -253,7 +253,6 @@ class FreshnessCheck(BaseQualityCheck):
             "holidays",
             "max_age_business_days",
             "max_age_hours",
-            "timestamp_column",
             "weekends_included",
         }
     )
@@ -272,11 +271,7 @@ class FreshnessCheck(BaseQualityCheck):
         if not getattr(config, "enabled", True):
             return self._create_result(True, "Check disabled")
 
-        column = (
-            config.column
-            if hasattr(config, "column")
-            else getattr(config, "timestamp_column", None)
-        )
+        column = getattr(config, "column", None)
         if not column:
             return self._create_result(False, "Freshness check requires 'column' parameter", {})
 

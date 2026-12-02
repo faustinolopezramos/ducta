@@ -15,7 +15,14 @@ from pathlib import Path
 import pytest
 
 SCRIPT = (
-    Path(__file__).parents[2] / "src" / "ducta" / "skills" / "ducta" / "scripts" / "check_env.py"
+    Path(__file__).parents[2]
+    / "src"
+    / "ducta"
+    / "console"
+    / "skills"
+    / "ducta"
+    / "scripts"
+    / "check_env.py"
 )
 
 

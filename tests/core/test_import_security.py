@@ -106,8 +106,7 @@ class TestGetFunctionFromModule:
 
     def test_cache_reuses_module(self):
         self.imp.import_module("json")
-        info = self.imp.get_cache_info()
-        assert info["cached_modules"] >= 1
+        assert "json" in self.imp._module_cache
 
 
 class TestPrefixesAndTrailingNewline:

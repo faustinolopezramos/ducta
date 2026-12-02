@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[1]
 DUCTA_AI_ONLY = (
     "fastapi", "starlette", "uvicorn", "sqlalchemy", "alembic", "aiosqlite",
     "asyncpg", "psycopg2", "jwt", "bcrypt", "msgpack", "redis", "git",
-    "httpx", "anthropic", "keyring", "ducta_ai", "ducta_server",
+    "httpx", "anthropic", "keyring", "ducta_ai",
 )  # fmt: skip
 
 
@@ -45,44 +45,6 @@ def _run_without_ducta_ai(code: str) -> subprocess.CompletedProcess:
     )
 
 
-def test_the_shared_services_import_without_ducta_ai():
-    result = _run_without_ducta_ai(
-        """
-        import importlib, pkgutil
-        import ducta.intent, ducta.project_store, ducta.runs
-        for package in (ducta.intent, ducta.project_store, ducta.runs):
-            for m in pkgutil.iter_modules(package.__path__, package.__name__ + "."):
-                importlib.import_module(m.name)
-        importlib.import_module("ducta.console.cli")
-        print("ok")
-        """
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ok"
-
-
-def test_a_project_is_read_and_its_runs_found_without_ducta_ai(tmp_path):
-    root = tmp_path / "shop"
-    assert UnifiedCLI().run(["init", "project", "--name", "shop", "--path", str(root)]) == 0
-    result = _run_without_ducta_ai(
-        f"""
-        from pathlib import Path
-        from ducta.project_store.store import V2ProjectStore
-        from ducta.runs.certificates import certificates
-        from ducta.runs.context import load_project_context
-
-        root = Path({str(root)!r})
-        store = V2ProjectStore.detect(root)
-        assert store is not None and store.project().pipelines
-        assert load_project_context(root, "dev") is not None
-        assert list(certificates(root, None)) == []
-        print("ok")
-        """
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ok"
-
-
 @pytest.mark.parametrize(
     "argv, says",
     [
@@ -100,20 +62,6 @@ def test_the_moved_commands_say_where_they_went(argv, says, monkeypatch):
     assert "pip install ducta-ai" in messages[-1] and says in messages[-1]
 
 
-def test_compiling_with_a_model_says_where_it_went(monkeypatch, tmp_path):
-    from ducta.console.commands import intent_cmds
-
-    (tmp_path / "ducta.yaml").write_text("version: 2\nproject: p\n")
-    monkeypatch.chdir(tmp_path)
-    messages = []
-    monkeypatch.setattr(
-        intent_cmds.logger, "error", lambda msg, *a: messages.append(msg.format(*a))
-    )
-    assert UnifiedCLI().run(["compile", "daily"]) == ExitCode.DEPENDENCY_ERROR.value
-    assert "ducta-ai compile daily" in messages[-1]
-    assert "ducta compile --stub daily" in messages[-1]
-
-
 def _poetry(path: Path) -> dict:
     import tomllib
 
@@ -123,8 +71,13 @@ def _poetry(path: Path) -> dict:
 def test_ducta_has_no_server_or_ai_extra_and_no_such_dependency():
     root = _poetry(REPO / "pyproject.toml")
     assert not {"ai", "api", "database"} & set(root["extras"])
-    deps = set(root["dependencies"])
-    assert not {"fastapi", "uvicorn", "sqlalchemy", "httpx", "anthropic", "keyring"} & deps
+    deps = root["dependencies"]
+    assert not {"fastapi", "uvicorn", "httpx", "anthropic", "keyring"} & set(deps)
+    # SQLAlchemy reads source databases for `kind: ingest` on pandas: optional, in the
+    # ingestion extras only — never a server's database layer.
+    assert isinstance(deps.get("sqlalchemy"), dict) and deps["sqlalchemy"].get("optional")
+    carriers = {e for e, pkgs in root["extras"].items() if "sqlalchemy" in pkgs}
+    assert carriers <= {"ingest", "mysql", "sqlserver", "databricks-sql", "all"}, carriers
     assert "server" not in root.get("group", {})
 
 

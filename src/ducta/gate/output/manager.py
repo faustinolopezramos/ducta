@@ -84,6 +84,7 @@ class DataOutputManager(BaseIO):
         self.path_manager = _PathManager(context, self.config_validator)
         self.uc_manager = UnityCatalogManager(context)
         self.writer_factory = WriterFactory(context)
+        self._engine_factories: Dict[str, WriterFactory] = {}
         self.data_validator = DataValidator()
 
     def is_output_materialized(self, out_key: str, env: Optional[str] = None) -> bool:
@@ -216,8 +217,10 @@ class DataOutputManager(BaseIO):
                         "(mode: databricks); this session has none"
                     )
                 continue
-            if not self.writer_factory.supports(format_name):
-                problems[out_key] = f"Unsupported format: '{format_name}'"
+            factory = self._writer_factory(cfg)
+            if not factory.supports(format_name):
+                on = "" if factory.engine == "spark" else f" on the {factory.engine} engine"
+                problems[out_key] = f"Unsupported format: '{format_name}'{on}"
                 continue
             try:
                 path = self.path_manager.resolve_output_path(cfg, out_key, env)
@@ -241,15 +244,24 @@ class DataOutputManager(BaseIO):
         model_version: Optional[str] = None,
     ) -> None:
         """Main entry point for saving output data."""
-        if not self.df_manager.is_spark_dataframe(dataframe):
+        output_keys = self._get_output_keys(node)
+        if self._all_pandas(output_keys):
+            # Every output is written by the pandas engine: no Spark session, ever.
+            if self.df_manager.is_spark_dataframe(dataframe):
+                dataframe = dataframe.toPandas()
+        elif not self.df_manager.is_spark_dataframe(dataframe):
             dataframe = self.df_manager.convert_to_spark(dataframe)
 
         self.data_validator.validate_dataframe(dataframe, allow_empty=True)
 
-        output_keys = self._get_output_keys(node)
         fail_on_error = self._ctx_get("global_config", {}).get("fail_on_error", True)
 
-        if hasattr(dataframe, "isEmpty") and dataframe.isEmpty():
+        empty = (
+            dataframe.isEmpty()
+            if hasattr(dataframe, "isEmpty")
+            else hasattr(dataframe, "__len__") and len(dataframe) == 0
+        )
+        if empty:
             output_keys = self._output_keys_for_empty_result(
                 output_keys, env, str(node.get("name") or "?"), fail_on_error
             )
@@ -445,10 +457,12 @@ class DataOutputManager(BaseIO):
             self._prepare_local_directory(path)
 
         format_name = config.get("format", "").lower()
+        factory = self._writer_factory(config)
         try:
-            writer = self.writer_factory.get_writer(format_name)
+            writer = factory.get_writer(format_name)
         except FormatNotSupportedError as error:
-            raise ConfigurationError(f"Unsupported format: '{format_name}'") from error
+            on = "" if factory.engine == "spark" else f" on the {factory.engine} engine"
+            raise ConfigurationError(f"Unsupported format: '{format_name}'{on}") from error
 
         start = time.time()
         writer.write(dataframe, path, config)
@@ -459,6 +473,27 @@ class DataOutputManager(BaseIO):
         handoff.offer(self.context, path, dataframe, config.get("write_mode"))
 
         self._record_output_fingerprint(out_key, path, dataframe, format_name)
+
+    def _writer_factory(self, config: Dict[str, Any]) -> WriterFactory:
+        """The factory of this output's engine (``engine``, else ``settings.engine``)."""
+        from ducta.gate.factories import engine_for
+
+        engine = engine_for(config, self.context_manager)
+        if engine == "spark":
+            return self.writer_factory
+        if engine not in self._engine_factories:
+            self._engine_factories[engine] = WriterFactory(self.context, engine=engine)
+        return self._engine_factories[engine]
+
+    def _all_pandas(self, output_keys: List[str]) -> bool:
+        """Whether the pandas engine writes every one of *output_keys*."""
+        from ducta.gate.factories import engine_for
+
+        output_config = self._ctx_get("output_config", {}) or {}
+        return bool(output_keys) and all(
+            engine_for(output_config.get(key) or {}, self.context_manager) == "pandas"
+            for key in output_keys
+        )
 
     def _record_output_fingerprint(
         self, out_key: str, target: str, dataframe: Any, format_name: str

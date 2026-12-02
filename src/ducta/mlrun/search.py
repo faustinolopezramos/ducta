@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from itertools import product
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple, cast
 
 from loguru import logger
 
@@ -196,7 +196,8 @@ class OptunaSearch(SearchStrategy):
         self._config = config
         self._optuna = optuna
         self._study = optuna.create_study(
-            direction=self.direction,
+            # Validated to one of the two already; optuna 5 types it as that Literal.
+            direction=cast(Literal["minimize", "maximize"], self.direction),
             study_name=study_name,
             storage=config.storage,
             load_if_exists=bool(config.storage and study_name),

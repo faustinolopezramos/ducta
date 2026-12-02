@@ -57,7 +57,7 @@ jobs:
           import glob, sys, zipfile
           engine = glob.glob("dist/ducta-[0-9]*.whl")[0]
           leaked = [n for n in zipfile.ZipFile(engine).namelist()
-                    if n.startswith(("ducta/api/", "ducta/ui/", "ducta/ai/", "ducta_server/", "ducta_ai/"))]
+                    if n.startswith(("ducta/api/", "ducta/ui/", "ducta/ai/", "ducta_ai/"))]
           if leaked:
               sys.exit(f"{engine} ships server or AI files — refusing to publish: {leaked[:5]}")
           print(f"{engine}: engine and CLI")

@@ -61,20 +61,6 @@ class QualityReportSerializer:
             )
         return spark.createDataFrame(records)
 
-    @staticmethod
-    def to_parquet_metadata(report: QualityReport) -> Dict[str, str]:
-        return {
-            "run_id": report.run_id or "unknown",
-            "dataset_name": report.dataset_name,
-            "passed": str(report.passed),
-            "score": str(report.score) if report.score is not None else "N/A",
-            "errors_count": str(report.errors_count),
-            "warnings_count": str(report.warnings_count),
-            "checks_count": str(report.checks_count),
-            "created_at": report.created_at,
-            "elapsed_seconds": str(report.elapsed_seconds),
-        }
-
 
 class GateResultSerializer:
     @staticmethod

@@ -398,6 +398,23 @@ def _check_node_function(
     """Import the node function and verify its signature matches the call convention."""
     if _is_streaming_node(node_config) or _is_ingestion_node(node_config):
         return
+    if node_config.get("stages") is not None:
+        # Declarative steps: no user function. Each step must be a known operation; the
+        # columns they name are checked when the data is known (at run time and by
+        # `ducta.core.stages.validate_stages`).
+        from ducta.core.stages.compile import operation
+        from ducta.core.stages.errors import StageError
+
+        steps = node_config["stages"]
+        if not isinstance(steps, list):
+            report.error(f"Node '{node_name}': 'steps' is a list of operations.")
+            return
+        for i, step in enumerate(steps):
+            try:
+                operation(step, i)
+            except StageError as e:
+                report.error(f"Node '{node_name}': {e.message}")
+        return
 
     node_with_name = {**node_config, "name": node_name}
     try:
@@ -480,6 +497,7 @@ def _check_io_keys(
 
 _EXTRA_NODE_KEYS = frozenset(
     {
+        "stages",  # declarative steps (ducta.core.stages), run by ducta.core.stages.runtime
         "name",  # stamped on by the config loader
         "type",  # dispatch: batch | streaming | ingestion
         "streaming",  # stream.query_manager (inline connector config)

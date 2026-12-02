@@ -17,7 +17,13 @@ under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
-Declarative JDBC ingestion nodes (``type: ingestion``).
+Declarative ingestion nodes (``kind: ingest``): a table or a query of a configured
+database source, read into the node's output.
+
+* On **Spark** (the default) the read is Spark's JDBC reader.
+* On the **pandas** engine (``settings.engine: pandas``) the same source, statement and
+  checks are read without a JVM, through the read-only SQLAlchemy connector of
+  :mod:`ducta.gate.gateway.database` (PostgreSQL, MySQL/MariaDB, SQL Server; ``ducta[ingest]``).
 """
 
 from __future__ import annotations
@@ -52,6 +58,42 @@ class IngestionExecutor:
         self.settings = settings or CoreSettings.from_context(context)
         self.output_writer = output_writer
         self._quality_executor = quality_executor
+
+    #: JDBC source types the pandas engine reads, as :mod:`ducta.gate.gateway.database` names them.
+    PANDAS_KINDS = {"postgresql": "postgresql", "mysql": "mysql", "mariadb": "mysql",
+                    "sqlserver": "sqlserver"}  # fmt: skip
+
+    def _engine(self) -> str:
+        """The run's engine (``settings.engine``; Spark when unset)."""
+        from ducta.gate.context_manager import ContextManager
+
+        engine = ContextManager(self.context).get_nested("global_config.engine", None)
+        return str(engine or "spark").lower()
+
+    def _read_with_pandas(self, node_name: str, jdbc: Any, statement: str) -> Any:
+        """*statement* (already checked) read into a pandas DataFrame, read-only, through
+        the source's own host, port, database and credentials."""
+        from ducta.gate.gateway.database import Connector, DatabaseSpec, check_spec
+
+        kind = self.PANDAS_KINDS.get(jdbc.source_type)
+        if kind is None:
+            raise ValueError(
+                f"Ingestion node '{node_name}': a {jdbc.source_type} source is read with Spark "
+                f"only; set settings.engine: spark (pandas reads {', '.join(sorted(self.PANDAS_KINDS))})."
+            )
+        spec = DatabaseSpec(
+            kind=kind,
+            host=jdbc.host,
+            port=jdbc.port,
+            database=jdbc.database,
+            username=jdbc.username,
+            password=jdbc.password,
+        )
+        connector = Connector(check_spec(spec, Path.cwd()))
+        try:
+            return connector.read_query(statement)
+        finally:
+            connector.close()
 
     def _resolve_sources_path(self, node_config: Dict[str, Any]) -> Path:
         """Resolve the sources file path."""
@@ -225,8 +267,9 @@ class IngestionExecutor:
                 "checked before they run."
             )
 
-        spark = getattr(self.context, "spark", None)
-        if spark is None:
+        on_pandas = self._engine() == "pandas"
+        spark = None if on_pandas else getattr(self.context, "spark", None)
+        if spark is None and not on_pandas:
             raise RuntimeError(
                 f"Ingestion node '{node_name}': no SparkSession available in the Ducta context."
             )
@@ -299,13 +342,17 @@ class IngestionExecutor:
         if window:
             logger.info("Ingestion node '{}': window {}", node_name, window)
 
-        try:
-            result_df = spark.read.format("jdbc").options(**opts).load()
-        except Exception as error:
-            hint = conn.connector.tls_hint(error)
-            if hint:
-                logger.error("Ingestion node '{}': {}", node_name, hint)
-            raise
+        if on_pandas:
+            statement = opts.get("query") or f"SELECT * FROM {opts['dbtable']}"
+            result_df = self._read_with_pandas(node_name, conn.connector, statement)
+        else:
+            try:
+                result_df = spark.read.format("jdbc").options(**opts).load()  # type: ignore[union-attr]
+            except Exception as error:
+                hint = conn.connector.tls_hint(error)
+                if hint:
+                    logger.error("Ingestion node '{}': {}", node_name, hint)
+                raise
 
         # Sanity checks (e.g. empty_dataset) on the freshly read data.
         sanity_report = self._quality_executor.run_sanity_checks(

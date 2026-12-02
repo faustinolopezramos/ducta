@@ -52,7 +52,7 @@ class _Strict(BaseModel):
 # ── ducta.yaml ───────────────────────────────────────────────────────────────
 
 
-#: ``metadata`` keys the UI reads (ADR 0001). Checked when present; others pass as-is.
+#: ``metadata`` keys the UI reads. Checked when present; others pass as-is.
 _SLA = re.compile(
     r"^(?:(?:hourly|daily|weekly|monthly)(?: \d{1,2}:\d{2})?|\d+[smhd])$", re.IGNORECASE
 )
@@ -85,69 +85,6 @@ def check_metadata(value: Dict[str, Any]) -> Dict[str, Any]:
     return value
 
 
-#: What an alert rule can be about.
-ALERT_EVENTS = ("failure", "quality_gate", "sla_miss", "slow", "sentinel")
-
-
-class AlertChannel(_Strict):
-    """Where an alert goes. Secrets are named by environment variable, never written here."""
-
-    type: Literal["slack", "teams", "webhook", "email"]
-    webhook_env: Optional[str] = Field(
-        default=None, description="slack/teams: the variable holding the incoming-webhook URL"
-    )
-    url_env: Optional[str] = Field(
-        default=None, description="webhook: the variable holding the URL"
-    )
-    to: List[str] = Field(default_factory=list, description="email: recipients")
-
-    @model_validator(mode="after")
-    def _has_a_destination(self) -> "AlertChannel":
-        need = {"slack": "webhook_env", "teams": "webhook_env", "webhook": "url_env"}.get(self.type)
-        if need and not getattr(self, need):
-            raise ValueError(f"a {self.type} channel needs '{need}' (an environment variable name)")
-        if self.type == "email" and not self.to:
-            raise ValueError("an email channel needs 'to'")
-        from ducta.server_secrets import is_server_secret
-
-        for key in ("webhook_env", "url_env"):
-            name = getattr(self, key)
-            if name and is_server_secret(name):
-                raise ValueError(
-                    f"{key}: {name} is one of the server's own secrets, not a webhook URL; "
-                    "name the variable that holds the URL"
-                )
-        return self
-
-
-class AlertRule(_Strict):
-    # Not `on:` — YAML 1.1 reads that key as the boolean true.
-    # No `stale`: it was accepted and never sent. A pipeline late for its
-    # `metadata.sla` is `sla_miss`.
-    when: List[
-        Literal[
-            "failure",
-            "quality_gate",
-            "sla_miss",
-            "slow",
-            "sentinel",
-            "stream_failed",
-            "stream_stalled",
-            "stream_quarantine",
-        ]
-    ] = Field(
-        ...,
-        min_length=1,
-        description="failure | quality_gate | sla_miss | slow | sentinel (incidents it "
-        "escalates or resolves) | stream_failed | stream_stalled | stream_quarantine "
-        "(sent while a stream runs)",
-    )
-    pipelines: List[str] = Field(
-        default_factory=lambda: ["*"], description="Pipeline name globs this rule covers"
-    )
-    channels: List[AlertChannel] = Field(..., min_length=1)
-
-
 class GovernanceWarnings(_Strict):
     missing_owner: bool = Field(
         default=True,
@@ -166,84 +103,14 @@ class GovernanceWarnings(_Strict):
 
 
 class Governance(_Strict):
-    """Who may do what where, and what the project expects of itself (ADR 0001 §6)."""
+    """Who may do what where, and what the project expects of itself."""
 
     protected_environments: List[str] = Field(
         default_factory=lambda: ["prod", "production"],
-        description="Running here takes the 'pipeline.execute.protected' permission (operator, admin)",
+        description="Environments the platform protects (who may run there is its decision); "
+        "Ducta refuses unsafe actions there",
     )
     warnings: GovernanceWarnings = Field(default_factory=GovernanceWarnings)
-
-
-class SentinelRetry(_Strict):
-    max_attempts: int = Field(
-        default=2, ge=0, le=5, description="Re-runs of a failed run per incident (0: never)"
-    )
-    backoff_seconds: List[int] = Field(
-        default_factory=lambda: [60, 300],
-        description="Wait before each re-run; the last value repeats",
-    )
-
-
-class SentinelWait(_Strict):
-    max_wait_minutes: int = Field(
-        default=60,
-        ge=0,
-        le=1440,
-        description="How long a run that lacked its upstream's data waits for it to succeed",
-    )
-
-
-class SentinelPropose(_Strict):
-    explain: bool = Field(default=True, description="Explain a failure with the AI model")
-    fix_draft: bool = Field(
-        default=True, description="Draft a fix (never applied) for a code or config failure"
-    )
-    remote: bool = Field(
-        default=False,
-        description="Also propose on its own with a remote model (it receives the failing "
-        "pipeline's code and error). Off: only a local model proposes unasked",
-    )
-
-
-class SentinelPolicy(_Strict):
-    """What Ducta Sentinel may do on its own. Read by ducta-ai (its server and `ducta-ai sentinel watch`);
-    the engine ignores it. It never acts in a protected environment."""
-
-    enabled: bool = Field(default=False, description="Watch this project's runs")
-    environments: List[str] = Field(
-        default_factory=lambda: ["dev"],
-        description="Where Sentinel may act (re-run). Never a protected environment",
-    )
-    pipelines: List[str] = Field(
-        default_factory=lambda: ["*"], description="Pipeline name globs it may act on"
-    )
-    retry_infra: SentinelRetry = Field(default_factory=SentinelRetry)
-    wait_for_upstream: SentinelWait = Field(default_factory=SentinelWait)
-    rerun_stale: bool = Field(
-        default=False, description="Re-run nodes whose code changed since their last success"
-    )
-    catch_up: bool = Field(default=False, description="Run a pipeline late for its SLA")
-    max_actions_per_day: int = Field(
-        default=10, ge=0, le=500, description="Re-runs per project and day, at most"
-    )
-    propose: SentinelPropose = Field(default_factory=SentinelPropose)
-
-
-class AIPolicy(_Strict):
-    """What Ducta's AI features may do with this project, whichever model a machine or
-    server has set up (``~/.ducta/ai.toml``). The engine ignores it."""
-
-    enabled: bool = Field(
-        default=True,
-        description="Allow the AI features (drafts, reviews, explanations, Sentinel's "
-        "proposals) on this project",
-    )
-    remote: bool = Field(
-        default=True,
-        description="Allow a remote model (it receives the project's configuration and code). "
-        "Off: only a local model (Ollama, LM Studio, a server on this machine)",
-    )
 
 
 class Paths(_Strict):
@@ -331,37 +198,22 @@ class ProjectFile(_Strict):
         default_factory=dict, description="Free-form project metadata; not read by Ducta"
     )
     governance: Governance = Field(default_factory=Governance)
-    alerts: List[AlertRule] = Field(
+    # The platform's sections (ducta-ai validates and reads them); the engine ignores them,
+    # so a project file keeps them whatever runs it.
+    alerts: List[Dict[str, Any]] = Field(
         default_factory=list,
-        description="Who hears about what: failures, quality gates, slow runs, missed SLAs "
-        "(ADR 0001). Read by the API server; the engine ignores it.",
+        description="Alert rules, read by the platform (ducta-ai); the engine ignores them",
     )
-    sentinel: SentinelPolicy = Field(
-        default_factory=SentinelPolicy,
-        description="Ducta Sentinel: incidents for failed and late runs, and the safe re-runs "
-        "it may make outside protected environments",
+    sentinel: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Ducta Sentinel's policy, read by the platform (ducta-ai); the engine "
+        "ignores it",
     )
-    ai: AIPolicy = Field(
-        default_factory=AIPolicy,
-        description="Ducta AI: whether its features may run on this project, and whether a "
-        "remote model may receive it",
+    ai: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="The AI features' policy, read by the platform (ducta-ai); the engine "
+        "ignores it",
     )
-
-    @model_validator(mode="after")
-    def _sentinel_never_acts_in_protected_environments(self) -> "ProjectFile":
-        from ducta.project_store.governance import is_protected
-
-        # Compared as the configuration reads names: `PROD` is `prod`.
-        protected = list(self.governance.protected_environments)
-        clash = sorted(
-            e for e in self.sentinel.environments if is_protected(e, protected=protected)
-        )
-        if clash:
-            raise ValueError(
-                f"sentinel.environments lists {', '.join(clash)}, a protected environment "
-                "(governance.protected_environments): Sentinel only acts outside them"
-            )
-        return self
 
     @field_validator("environments")
     @classmethod
@@ -643,6 +495,11 @@ class CatalogEntry(_Strict):
     )
     table: Optional[str] = Field(default=None, description="Catalog table name")
     description: Optional[str] = None
+    engine: Optional[Literal["spark", "pandas"]] = Field(
+        default=None,
+        description="What reads and writes it: spark, or pandas (no JVM; csv, json, parquet, "
+        "excel). Default: settings.engine",
+    )
     options: Dict[str, Any] = Field(default_factory=dict)
     schema_def: Optional[str] = Field(default=None, alias="schema")
     incremental: Optional[Incremental] = None
@@ -791,12 +648,23 @@ class ModelRef(_Strict):
         return self
 
 
+#: What runs a node's declarative ``steps``.
+STAGES_RUNNER = "ducta.core.stages.runtime:run_stages"
+
+
 class TransformNode(_NodeBase):
     kind: Literal["transform"] = "transform"
     run: Optional[str] = Field(
         default=None,
         description="'package.module:function'. A serving node may omit it to use the "
-        "built-in scorer (ducta.mlrun.serving:predict).",
+        "built-in scorer (ducta.mlrun.serving:predict). A node with 'steps' has no 'run'.",
+    )
+    steps: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description="Declarative steps instead of a Python function: each one operation "
+        "(select, drop, rename, cast, filter, derive, fill_nulls, join, lookup, aggregate, "
+        "deduplicate, union, pivot, unpivot, window, split, merge, scd2) applied to the "
+        "result of the one before; the first applies to the first input.",
     )
     inputs: Union[Dict[str, str], List[str]] = Field(
         default_factory=list,
@@ -861,10 +729,22 @@ class TransformNode(_NodeBase):
                 "model: applies to ml_stage: serving or evaluation"
                 + (f", not '{stage}'" if stage else "; set ml_stage")
             )
+        if self.steps is not None:
+            if self.run is not None:
+                raise ValueError(
+                    "a node has either 'run' (Python) or 'steps' (declarative), not both"
+                )
+            if not isinstance(self.inputs, dict) or not self.inputs:
+                raise ValueError("a node with 'steps' names its inputs: {parameter: dataset}")
+            if stage is not None:
+                raise ValueError("declarative 'steps' are not an ML stage; use 'run'")
+            if len(self.outputs) != 1:
+                raise ValueError("a node with 'steps' writes exactly one output")
+            return self
         if self.run is None and stage != "serving":
             raise ValueError(
-                "run is required ('module:function'); only a serving node may omit it "
-                "to use the built-in scorer"
+                "run is required ('module:function') unless the node has declarative "
+                "'steps'; only a serving node may omit it to use the built-in scorer"
             )
         return self
 
@@ -1428,9 +1308,9 @@ SETTINGS_BLOCK_KEYS: Dict[str, frozenset] = {
     "format_policy": frozenset(
         {"supported_inputs", "supported_outputs", "compatibility_map", "checkpoint_required_inputs"}
     ),
-    # core/execution/quality.py, core/executors/base.py (output, global_summary: an older
-    # spelling still honoured), check/profiles.py, core/certificate.py (extensions)
-    "quality": frozenset({"enabled", "output", "profiles", "gate", "extensions", "global_summary"}),
+    # core/execution/quality.py, core/executors/base.py (output), check/profiles.py,
+    # core/certificate.py (extensions)
+    "quality": frozenset({"enabled", "output", "profiles", "gate", "extensions"}),
 }
 
 #: What a block's keys are not for, said in the error.
@@ -1574,7 +1454,7 @@ def json_schema() -> Dict[str, Any]:
             "pipeline_template": {
                 "type": "object",
                 "description": "templates/pipelines/<name>.yaml: a subpipeline, used as "
-                "`use: pipeline:<name>` (ADR 0001 §3)",
+                "`use: pipeline:<name>`",
                 "required": ["nodes"],
                 "additionalProperties": False,
                 "properties": {
@@ -1592,7 +1472,7 @@ def json_schema() -> Dict[str, Any]:
             },
             "node_template": {
                 "type": "object",
-                "description": "templates/nodes/<name>.yaml: a reusable node (ADR 0001 §3)",
+                "description": "templates/nodes/<name>.yaml: a reusable node",
                 "required": ["node"],
                 "additionalProperties": False,
                 "properties": {

@@ -54,7 +54,7 @@ local working copy regardless of any editable install.
 | `tests/runs/` | `ducta.runs` | run records, the run ledger, failure diagnosis, the run table |
 | `tests/project_store/` | `ducta.project_store` | reading and writing a project's files, draft validation, template extraction |
 | `tests/intent/` | `ducta.intent` | intents: format, rendering, the proof without a model, the lock, the run guard |
-| `tests/skill/` | `ducta.skills` | the agent skill and its evals |
+| `tests/skill/` | `ducta.console.skills` | the agent skill and its evals |
 | `tests/integration/` | engine end to end | pipeline runs, Delta merge, fingerprints, I/O round trips (need Spark) |
 | `tests/test_*.py` | the package as a whole | architecture (import rules), public API, working without ducta-ai, packaging, runtime checks |
 

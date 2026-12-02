@@ -42,6 +42,7 @@ on Spark, pandas and polars frames without a line of engine-specific code here.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -129,6 +130,20 @@ class ColumnProfile:
     mean: Optional[float] = None
     stddev: Optional[float] = None
     top_values: Dict[str, int] = field(default_factory=dict)
+    #: Numeric columns: equal-width bins ``{"lower", "upper", "count"}`` over the sample.
+    histogram: List[Dict[str, float]] = field(default_factory=list)
+    #: Temporal columns: earliest and latest value, ISO 8601.
+    min_text: Optional[str] = None
+    max_text: Optional[str] = None
+    #: Text columns: length of the values, in characters.
+    min_length: Optional[int] = None
+    max_length: Optional[int] = None
+    mean_length: Optional[float] = None
+    #: What text values look like when nearly all share a shape: ``number`` or ``date``.
+    looks_like: Optional[str] = None
+    #: ``{"kind", "detail", "count"?}``: constant, mostly_null, outliers, numbers_as_text,
+    #: dates_as_text. A finding, never a verdict: the data may be right.
+    anomalies: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -146,6 +161,14 @@ class ColumnProfile:
             "mean": self.mean,
             "stddev": self.stddev,
             "top_values": dict(self.top_values),
+            "histogram": [dict(b) for b in self.histogram],
+            "min_text": self.min_text,
+            "max_text": self.max_text,
+            "min_length": self.min_length,
+            "max_length": self.max_length,
+            "mean_length": self.mean_length,
+            "looks_like": self.looks_like,
+            "anomalies": [dict(a) for a in self.anomalies],
         }
 
 
@@ -162,6 +185,9 @@ class DatasetProfile:
     #: says so rather than presenting them as exact.
     sampled: bool = False
     sample_rows: Optional[int] = None
+    #: Rows equal to another row in every column, counted on the rows the
+    #: statistics used (the sample when ``sampled``). None when unknown.
+    duplicate_rows: Optional[int] = None
     #: Columns whose measurement raised, with the reason. An assay that could
     #: not read a column must say which, not quietly omit it — the same
     #: principle the run certificate's ``evidence_gaps`` follows.
@@ -174,6 +200,8 @@ class DatasetProfile:
             "row_count": self.row_count,
             "sampled": self.sampled,
             "sample_rows": self.sample_rows,
+            "column_count": len(self.columns),
+            "duplicate_rows": self.duplicate_rows,
             "columns": [c.to_dict() for c in self.columns],
             "gaps": list(self.gaps),
         }
@@ -227,6 +255,9 @@ def profile_dataset(
         except Exception as e:  # noqa: BLE001 — one unreadable column must not lose the rest
             profile.gaps.append(f"column '{column}': {e}")
             logger.warning("Could not profile column '{}': {}", column, e)
+
+    if stats_rows > 0:
+        _describe_shape(stats_adapter, profile)
 
     if row_count == 0:
         logger.warning(
@@ -306,6 +337,119 @@ def _measure_numeric(adapter: DFAdapter, column: str, profile: ColumnProfile) ->
         profile.mean, profile.stddev = adapter.mean_std(column)
     except Exception as e:  # noqa: BLE001
         logger.debug("Could not read mean/stddev for '{}': {}", column, e)
+
+
+#: Rows read into pandas for the shape measurements (histogram, lengths,
+#: duplicates, anomalies) when the frame is not pandas already.
+DETAIL_SAMPLE_ROWS = 100_000
+HISTOGRAM_BINS = 10
+#: A share of nulls at or above this is reported as ``mostly_null``.
+MOSTLY_NULL_RATE = 0.95
+#: Values beyond ``Q1 - k·IQR`` or ``Q3 + k·IQR`` are reported as outliers. 3 is
+#: Tukey's "far out": 1.5 flags too much of any skewed business column (amounts).
+OUTLIER_IQR_FACTOR = 3.0
+#: Share of text values that must share a shape before ``looks_like`` says so.
+SHAPE_SHARE = 0.95
+_NUMBER_TEXT = re.compile(r"^\s*[-+]?(\d{1,3}([.,\s]\d{3})*|\d+)([.,]\d+)?\s*$")
+_DATE_TEXT = re.compile(
+    r"^\s*(\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})\s*$"
+)
+
+
+def _describe_shape(adapter: DFAdapter, profile: DatasetProfile) -> None:
+    """Histogram, text lengths, date range, duplicate rows and anomalies.
+
+    Measured on a pandas frame — the frame itself, or a bounded sample of a
+    Spark one — because these are shape descriptions, not thresholds a check
+    enforces, and each is guarded on its own like the rest of the assay.
+    """
+    try:
+        frame = adapter.df if adapter.engine == "pandas" else adapter.sample(DETAIL_SAMPLE_ROWS)
+    except Exception as e:  # noqa: BLE001
+        profile.gaps.append(f"shape measurements: {e}")
+        return
+    try:
+        profile.duplicate_rows = int(frame.duplicated().sum())
+    except Exception as e:  # noqa: BLE001 — unhashable cells (lists, maps)
+        logger.debug("Could not count duplicate rows: {}", e)
+    for column in profile.columns:
+        if column.name not in frame.columns:
+            continue
+        try:
+            _describe_column(frame[column.name], column)
+        except Exception as e:  # noqa: BLE001
+            profile.gaps.append(f"column '{column.name}' shape: {e}")
+
+
+def _describe_column(series: Any, column: ColumnProfile) -> None:
+    import pandas as pd
+
+    values = series.dropna()
+    if column.distinct_count == 1 and len(series) > 1:
+        column.anomalies.append({"kind": "constant", "detail": "every value is the same"})
+    if column.null_rate >= MOSTLY_NULL_RATE and len(series) > 0:
+        column.anomalies.append(
+            {
+                "kind": "mostly_null",
+                "detail": f"{column.null_rate:.0%} of the values are missing",
+                "count": column.null_count,
+            }
+        )
+    if values.empty:
+        return
+    if column.kind == "numeric":
+        numbers = pd.to_numeric(values, errors="coerce").dropna().astype(float)
+        if numbers.empty:
+            return
+        counts, edges = _histogram(numbers)
+        column.histogram = [
+            {"lower": float(edges[i]), "upper": float(edges[i + 1]), "count": int(counts[i])}
+            for i in range(len(counts))
+        ]
+        q1, q3 = float(numbers.quantile(0.25)), float(numbers.quantile(0.75))
+        spread = q3 - q1
+        if spread > 0:
+            low, high = q1 - OUTLIER_IQR_FACTOR * spread, q3 + OUTLIER_IQR_FACTOR * spread
+            outside = int(((numbers < low) | (numbers > high)).sum())
+            if outside:
+                column.anomalies.append(
+                    {
+                        "kind": "outliers",
+                        "detail": f"{outside} value(s) outside [{_round(low)}, {_round(high)}]",
+                        "count": outside,
+                    }
+                )
+    elif column.kind == "temporal":
+        stamps = pd.to_datetime(values, errors="coerce").dropna()
+        if not stamps.empty:
+            column.min_text = stamps.min().isoformat()
+            column.max_text = stamps.max().isoformat()
+    elif column.kind == "categorical":
+        text = values.astype(str)
+        lengths = text.str.len()
+        column.min_length = int(lengths.min())
+        column.max_length = int(lengths.max())
+        column.mean_length = round(float(lengths.mean()), 2)
+        for shape, pattern in (("number", _NUMBER_TEXT), ("date", _DATE_TEXT)):
+            share = float(text.str.match(pattern).mean())
+            if share >= SHAPE_SHARE:
+                column.looks_like = shape
+                column.anomalies.append(
+                    {
+                        "kind": f"{shape}s_as_text",
+                        "detail": f"{share:.0%} of the values are {shape}s stored as text",
+                    }
+                )
+                break
+
+
+def _histogram(numbers: Any) -> Any:
+    import numpy as np
+
+    low, high = float(numbers.min()), float(numbers.max())
+    if low == high:
+        return np.array([len(numbers)]), np.array([low, high])
+    return np.histogram(numbers.to_numpy(), bins=HISTOGRAM_BINS, range=(low, high))
 
 
 def infer_spec(profile: DatasetProfile, strictness: str = DEFAULT_STRICTNESS) -> Dict[str, Any]:

@@ -28,7 +28,6 @@ def test_the_folders_are_where_they_have_always_been(tmp_path, monkeypatch):
     assert state.COMMENTS_DIR == ".ducta/comments"
     assert state.CONFIG_LOCK == ".ducta/config.lock"
     assert state.AUDIT_LOG == ".ducta/audit.log"
-    assert state.ai_dir("p", "drafts") == Path("p/.ducta/ai/drafts")
     assert state.scratch_dir("data", "dev") == Path("data/dev/.ducta/scratch")
     assert state.under("x", "runs") == Path("x/.ducta/runs")
     assert state.user_dir("executions.db") == tmp_path / ".ducta" / "executions.db"
@@ -66,7 +65,7 @@ def test_no_module_spells_a_ducta_path_by_hand():
     for path in SRC.rglob("*.py"):
         rel = path.relative_to(SRC)
         # Skills ship as files, not code that writes state.
-        if rel.name == "state.py" or rel.parts[0] == "skills":
+        if rel.name == "state.py" or rel.parts[:2] == ("console", "skills"):
             continue
         for node in _code_strings(ast.parse(path.read_text(encoding="utf-8"))):
             value = node.value

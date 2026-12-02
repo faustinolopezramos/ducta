@@ -77,6 +77,11 @@ def job_tag(context: Any, node: str) -> str:
 
 
 def _spark(context: Any) -> Optional[Any]:
+    """The session if this run started one: tagging or cancelling jobs never starts
+    Spark (a pandas pipeline has none)."""
+    started = getattr(context, "has_spark_session", None)
+    if callable(started) and not started():
+        return None
     try:
         return getattr(context, "spark", None)
     except Exception:  # noqa: BLE001 — no Spark is a normal state for pandas nodes

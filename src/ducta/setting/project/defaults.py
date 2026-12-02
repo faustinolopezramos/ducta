@@ -300,7 +300,7 @@ def resolve_node_templates(
     read_template: Callable[[Path], Any],
     locate: Callable[[Tuple[str, ...]], str] = lambda _p: "?",
 ) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
-    """Expand every node's ``use`` + ``with`` (ADR 0001 §3); returns the pipelines and problems.
+    """Expand every node's ``use`` + ``with``; returns the pipelines and problems.
 
     The template's ``node`` body, with ``${params.x}`` filled, is the base; keys set on
     the instance win. Problems point at the instance (``file:line``) and name the template.

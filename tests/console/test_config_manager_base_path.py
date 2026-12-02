@@ -55,7 +55,7 @@ class TestFindingTheProject:
     def test_no_project_is_accepted_when_not_required(self, tmp_path):
         mgr = ConfigManager(str(tmp_path), require_config=False)
         assert mgr.project_root is None
-        assert mgr.get_config_directory() == tmp_path
+        assert mgr.base_path == tmp_path
 
     def test_a_manifest_without_version_2_is_not_a_project(self, tmp_path):
         (tmp_path / "ducta.yaml").write_text("project: {type: layered}\nlayers: {}\n")

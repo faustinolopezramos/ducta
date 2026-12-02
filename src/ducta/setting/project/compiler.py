@@ -30,6 +30,7 @@ from typing import Any, Dict, cast
 from ducta.setting.project.reader import _conventional_path
 from ducta.setting.project.schema import (
     BUILTIN_SCORER,
+    STAGES_RUNNER,
     CatalogEntry,
     ChecksBlock,
     GateSpec,
@@ -107,6 +108,7 @@ def _compile_dataset(name: str, entry: CatalogEntry, *, as_input: bool) -> Dict[
                 "filepath": path,
                 "table_name": entry.table,
                 "description": entry.description,
+                "engine": entry.engine,
                 "options": dict(entry.options) or None,
                 "schema": entry.schema_def,
                 "incremental": entry.incremental.model_dump() if entry.incremental else None,
@@ -179,8 +181,11 @@ def _compile_node(name: str, node: Any, catalog: Dict[str, CatalogEntry]) -> Dic
         "fail_fast": node.fail_fast,
     }
     if isinstance(node, TransformNode):
-        module, _, function = (node.run or BUILTIN_SCORER).partition(":")
+        runner = STAGES_RUNNER if node.steps is not None else (node.run or BUILTIN_SCORER)
+        module, _, function = runner.partition(":")
         out.update({"module": module.strip(), "function": function.strip()})
+        if node.steps is not None:
+            out["stages"] = [dict(step) for step in node.steps]
         out["input"] = dict(node.inputs) if isinstance(node.inputs, dict) else list(node.inputs)
         out.update(
             _drop_empty(

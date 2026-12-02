@@ -9,6 +9,36 @@ lists what you need to upgrade and the headlines; the docs explain each feature 
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Ducta is the engine only: `console`, `core`, `gate`, `setting`, `stream`, `mlrun` and
+  `check`. Everything a platform needs on top moved to **ducta-ai**.
+- Intents left Ducta: `ducta intent` and `ducta compile` are `ducta-ai intent` and
+  `ducta-ai compile`. **`ducta start` no longer refuses stale compiled code in a
+  protected environment**; only runs ducta-ai launches are checked. Certificates no
+  longer record `compiled_from` (older ones still verify).
+- Removed from the public API (now in ducta-ai): the query service and `validate_select`,
+  landing of files, tables and storage, dataset location and freshness, human
+  certification, engine advice, intent proofs and step descriptions.
+- Extras: `query` is now `steps`; `land` is replaced by `ingest` (database ingestion on
+  pandas); `ruamel.yaml` is no longer a dependency.
+- The `alerts`, `sentinel` and `ai` sections of `ducta.yaml` are kept but no longer read
+  by Ducta.
+- Errors carry `exit_code`, `error_code` and `retryable`, no HTTP status.
+- `ducta.server_secrets` is gone (see `ducta.reserved_env`), as are `state.ai_dir`.
+
+### Added
+
+- Declarative steps: a transform node's `steps:` compiled to SQL and run on Spark or
+  pandas/DuckDB (`ducta.compile_stages`, `validate_stages`, `run_stages`).
+- `kind: ingest` runs on the pandas engine (PostgreSQL, MySQL/MariaDB, SQL Server).
+- Ed25519 certificates (extra `signing`): `DUCTA_CERTIFICATE_PRIVATE_KEY` signs,
+  `ducta certify verify --public-key` verifies.
+- Cloud metadata addresses are refused, also for JDBC at run time
+  (`DUCTA_PRIVATE_NETWORKS=deny` refuses private networks too).
+- `ducta.reserved_env` (`DUCTA_RESERVED_ENV`): variables a source may not take
+  credentials from.
+
 ## [0.4.0] - 2026-11-21
 
 Intent-compiled pipelines, streams wired by catalog name, stricter configuration, a new
@@ -20,7 +50,8 @@ palette and logo.
   `ducta server`, the `ducta-server` package) moved to a separate package, **ducta-ai**:
   `pip install ducta-ai`, then `ducta-ai …`. The old commands only say so (exit 5).
   The `ai` extra and `ducta.console.launch_ui` are gone; `ducta skill install --agents`
-  moved too.
+  moved too, and so did `ducta.runs.alerts`, `diagnosis`, `metrics` and `node_tests`
+  (now `ducta_ai.runs`).
 - Compiling an intent with a model is `ducta-ai compile`; `ducta compile` keeps
   `--stub` and `--verify`. Intents live in `ducta.intent` (was `ducta.ai.intent`).
 - `type` is optional and deduced from the nodes; a declared `type` that cannot run its
@@ -29,15 +60,26 @@ palette and logo.
 - Stricter configuration: `settings` blocks, `hyperparams.yaml` and quality files reject
   unknown keys and invalid values; `--search` and a ranked `--sweep` need `objective.type`.
 - Credential detection moved to `ducta.redaction`.
+- The `monitoring` extra is gone (no Ducta code used `prometheus-client`); Ducta no longer
+  requires `python-dotenv`, `pydantic-settings` or `typing-extensions`.
+- Old quality spellings are errors: `range` takes `min`/`max` (not `min_val`/`max_val`),
+  `freshness` takes `column` (not `timestamp_column`), and the run summary is
+  `quality.output.global_summary: true` (not `quality.global_summary: {enabled: …}`).
 
 ### Added
 
 - Intents: `ducta intent new | status`, `ducta compile [--stub | --verify]`,
   `compiled_from` in certificates (schema 1.12); batch, streaming and ML.
 - `py.typed`: type checkers read Ducta's annotations.
+- `ducta.profile_dataset` is public and also reports duplicate rows, histograms, date ranges,
+  text lengths and anomalies (constant, mostly null, outliers, numbers or dates as text).
 - Streams read and write catalog datasets; `lookups` for stream-static joins.
 - Quality checks in `quality/pipelines/<pipeline>[/<node>].yaml`.
 - `ducta config show --quality | --ml`; `ducta check` warns about wiring and undeclared columns.
+- Pandas engine: `settings.engine: pandas` or `engine: pandas` per dataset runs with no JVM
+  (csv, json, parquet, excel); extras `local` and `excel`; `ducta.gate.register_reader` /
+  `register_writer` (also `ducta.register_reader`) register a format for every pipeline;
+  `ducta check` reports a pandas dataset that needs Spark.
 
 ### Changed
 
@@ -45,6 +87,7 @@ palette and logo.
 
 ### Fixed
 
+- The batch template filtered a pandas frame with Spark's `filter`.
 - `file_stream` ignored `input.path`; `compile --verify` locked rules it had not written.
 - `ducta check` agrees with `ducta quality validate-config`; web UI fixes.
 - Server: retrying a sample run started a full run that wrote the real datasets; a retry now

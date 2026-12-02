@@ -150,7 +150,7 @@ class TestRunArtifactsAndDeletion:
         uri_b = tracker.log_artifact(run.run_id, str(b))
         assert uri_a != uri_b
         out = tmp_path / "out"
-        tracker.download_artifact(run.run_id, uri_a, str(out / "a.txt"))
+        tracker.storage.read_artifact(uri_a, str(out / "a.txt"))
         assert (out / "a.txt").read_text() == "A"
 
     def test_a_deleted_run_leaves_no_trace_in_a_metric_search(self, tracker):

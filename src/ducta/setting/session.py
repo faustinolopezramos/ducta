@@ -26,7 +26,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 from loguru import logger  # type: ignore
 
@@ -333,29 +333,6 @@ class SparkSessionManager:
             cls._session_metadata.clear()
 
     @classmethod
-    def cleanup_stale_sessions(cls, max_age: Optional[int] = None) -> int:
-        """Cleanup sessions that haven't been accessed recently."""
-        max_age = max_age or cls._session_timeout
-        cleaned = 0
-
-        with cls._lock:
-            current_time = time.time()
-            for session_key in tuple(cls._sessions):
-                metadata = cls._session_metadata.get(session_key, {})
-                last_accessed = metadata.get("last_accessed", 0)
-                age = current_time - last_accessed
-                if age > max_age and not cls._has_active_streams(cls._sessions.get(session_key)):
-                    logger.info(
-                        "Cleaning up stale session {} (age: {:.0f}s)",
-                        session_key,
-                        age,
-                    )
-                    cls._cleanup_session(session_key)
-                    cleaned += 1
-
-        return cleaned
-
-    @classmethod
     def get_session_info(cls, check_health: bool = False) -> Dict[str, Dict[str, Any]]:
         """Get information about all active sessions."""
         with cls._lock:
@@ -425,8 +402,6 @@ class SparkSessionFactory:
     Factory for creating Spark sessions based on the execution mode with ML optimizations.
     """
 
-    _protected_configs_lock = threading.RLock()
-
     @classmethod
     def get_session(
         cls,
@@ -437,12 +412,6 @@ class SparkSessionFactory:
         lifecycle management (per-config caching, timeout detection, cleanup).
         """
         return SparkSessionManager.get_or_create_session(mode=mode, ml_config=ml_config)
-
-    @classmethod
-    def reset_session(cls):
-        """Stop and remove all managed sessions (for testing or reconfiguration)."""
-        SparkSessionManager.cleanup_all()
-        logger.info("All Spark sessions reset via SparkSessionManager")
 
     PROTECTED_CONFIGS: frozenset = frozenset(
         [
@@ -518,12 +487,6 @@ class SparkSessionFactory:
         except Exception as e:  # noqa: BLE001 — logged: Spark session cleanup is best-effort
             logger.debug("Could not register JDBC driver JARs: {}", e)
         return builder
-
-    @classmethod
-    def set_protected_configs(cls, configs: Optional[List[str]]) -> None:
-        """Set custom protected configurations (thread-safe)."""
-        with cls._protected_configs_lock:
-            cls.PROTECTED_CONFIGS = frozenset(configs or [])
 
     @staticmethod
     def create_session(

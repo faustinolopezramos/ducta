@@ -50,11 +50,6 @@ def under(root: PathLike, *parts: str) -> Path:
     return Path(root).joinpath(DIR_NAME, *parts)
 
 
-def ai_dir(project_root: PathLike, *parts: str) -> Path:
-    """``<project>/.ducta/ai/<parts…>``: drafts, reviews, explanations, agent state, jobs."""
-    return under(project_root, "ai", *parts)
-
-
 def scratch_dir(output_root: PathLike, env: str) -> Path:
     """Where a sample run writes instead of the real outputs: ``<output>/<env>/.ducta/scratch``."""
     return under(Path(output_root) / env, "scratch")

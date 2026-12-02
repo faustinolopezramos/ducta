@@ -205,6 +205,9 @@ class JDBCConnector:
         check_jdbc_host(host)
         check_jdbc_database(database)
         port = check_jdbc_port(port)
+        from ducta.gate.gateway.netguard import check_host
+
+        check_host(host)  # never a cloud metadata service (ducta.gate.gateway.netguard)
 
         self.source_type = source_type
         self.host = host

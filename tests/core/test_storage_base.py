@@ -31,4 +31,4 @@ class TestPathContainment:
     def test_exact_root_key_is_allowed(self, tmp_path):
         # target == root_dir itself must not be rejected by the containment check.
         backend = LocalStorageBackend(root_dir=tmp_path / "storage")
-        assert backend.list_objects("") == []
+        assert backend.exists("") is False  # resolved without raising: the root is not a file

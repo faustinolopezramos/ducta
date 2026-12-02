@@ -48,7 +48,6 @@ def _cmd_with_fake_executor(exec_obj):
     cmd = ExecutionCommands()
     cmd.config = CLIConfig(env="dev", pipeline="my_pipeline", node=None)
     cmd.config_manager = MagicMock()
-    cmd.config_manager.get_config_directory.return_value = "/tmp/does-not-matter"
 
     exec_obj.validate_pipeline.return_value = True
     exec_obj.list_pipelines.return_value = ["my_pipeline"]

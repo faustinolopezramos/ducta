@@ -61,7 +61,7 @@ PROFILES_STEM = "profiles"
 PIPELINES_DIR = "pipelines"
 
 
-#: Intents (ADR-0002): ``<name>.intent.yaml`` and its ``<name>.lock.json``. Not config:
+#: A platform's intents (``<name>.intent.yaml`` and ``<name>.lock.json``). Not config:
 #: no scanner of the project reads this folder.
 INTENTS_DIR = "intents"
 

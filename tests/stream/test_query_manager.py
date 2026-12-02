@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ducta.stream.checkpoints import CheckpointManager
 from ducta.stream.query_manager import StreamingQueryManager as QM
 
 
@@ -34,22 +35,15 @@ class TestIsCloudPath:
 
 
 class TestBuildCheckpointPath:
-    def _qm(self):
-        # bypass __init__ (needs a context/Spark) — the method uses only static helpers
-        return QM.__new__(QM)
-
     def test_local_composition(self):
-        qm = self._qm()
-        path = qm._build_checkpoint_path("/base/ck", "pipe", "node")
+        path = CheckpointManager.build_checkpoint_path("/base/ck", "pipe", "node")
         assert path.endswith("pipe/node")
         assert path.startswith("/base/ck")
 
     def test_sanitizes_components(self):
-        qm = self._qm()
-        path = qm._build_checkpoint_path("/base", "../evil", "n/ode")
+        path = CheckpointManager.build_checkpoint_path("/base", "../evil", "n/ode")
         assert "../" not in path
 
     def test_cloud_composition(self):
-        qm = self._qm()
-        path = qm._build_checkpoint_path("s3://b/ck", "pipe", "node")
+        path = CheckpointManager.build_checkpoint_path("s3://b/ck", "pipe", "node")
         assert path == "s3://b/ck/pipe/node"

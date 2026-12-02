@@ -446,12 +446,8 @@ flowchart TD
 | [`check`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/check/README.md) | Engine-agnostic checks before and after each node; quality gates that block, warn or skip. | Data quality |
 | [`mlrun`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/mlrun/README.md) | Experiment tracking, versioned model registry with a promotion policy, retraining on drift, data fingerprinting, hyperparameter search, reproducible splits. | MLOps |
 | [`stream`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/stream/README.md) | Declarative Spark Structured Streaming: readers, sinks, checkpoints, query supervision; per-batch merge, quarantine and quality checks, a run journal and live alerts. | Streaming |
-| [`core`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/core/README.md) | Turns a `Context` into running work — dependency graph, parallel nodes, gates, run certificate. | Execution engine |
-| [`console`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/console/README.md) | The `ducta` executable: run, scaffold, inspect, verify. | CLI |
-| `intent` | Intents: the format, the files Ducta writes, the proof without a model, the lock, and the run guard that refuses stale compiled code. | Intents |
-| `runs` | What a finished run leaves behind and how to read it: run records, certificates, the run table, failure diagnosis (what failed, where, what changed), alerts. Shared by the CLI and ducta-ai. | Run evidence |
-| `project_store` | Reads and writes a project's `ducta.yaml`, `catalog.yaml` and `pipelines/` in place (comments kept), validates every edit, and checks drafts. Shared by the CLI and ducta-ai. | Project files |
-| `skills` | The agent skill (`ducta skill install`): Ducta's reference for Claude Code and other agents. | Agent skill |
+| [`core`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/core/README.md) | Turns a `Context` into running work — dependency graph, parallel nodes, declarative steps, gates, run certificate. | Execution engine |
+| [`console`](https://github.com/faustinolopezramos/ducta/blob/main/src/ducta/console/README.md) | The `ducta` executable: run, scaffold, inspect, verify; installs the agent skill (`ducta skill`). | CLI |
 
 ### The public API
 
@@ -464,7 +460,9 @@ import ducta
 ducta.PipelineExecutor, ducta.Context
 ducta.RunCertificate, ducta.verify_certificate, ducta.load_certificate, ducta.build_certificate
 ducta.register_check, ducta.CheckResult, ducta.QualityReport   # data quality
+ducta.profile_dataset                                          # what a dataset contains
 ducta.ReaderFactory, ducta.WriterFactory                       # I/O extension points
+ducta.register_reader, ducta.register_writer                   # a format for every pipeline
 ducta.DuctaError                                               # base of every Ducta exception
 ```
 
@@ -491,9 +489,6 @@ Direction, not commitments — Ducta is alpha and priorities move. The
 
 **Shipped in `0.4.0`** (see the CHANGELOG)
 
-- Intent-compiled pipelines: describe what a pipeline must do (`ducta intent new`),
-  a model writes it once (`ducta-ai compile`), `ducta compile --verify` proves it
-  without a model, and the run certificate records the intent it came from.
 - The web app, its API and the AI tools moved to a separate package, ducta-ai.
 - Streams read and write catalog datasets by name, and join static tables through
   `lookups`.
@@ -515,13 +510,9 @@ Direction, not commitments — Ducta is alpha and priorities move. The
 
 - **`pip install ducta && ducta demo`** — a zero-configuration first run with no
   Spark and no scaffolding, printing each stage as it happens and ending at a
-  certificate path. The blocker is narrow and known: `pandas` is already a core
-  dependency, the quality engine is already engine-agnostic, and certificates
-  already write without a session — but every file reader and writer in
-  `ducta.gate` is Spark-backed, so a pipeline cannot read a CSV without a JVM.
-  A pandas-backed reader/writer family, registered through the existing
-  `register_reader` / `register_writer` hooks, is what stands between today and
-  a sub-30-second first run.
+  certificate path. The pandas engine (`settings.engine: pandas`, `ducta[local]`)
+  already runs a pipeline with checks and a certificate and no JVM; what remains is
+  the `demo` command itself.
 - Declaring the configuration schema and the public Python API stable — the
   gate to leaving alpha.
 - Broader Databricks coverage: Unity Catalog paths exercised end to end.

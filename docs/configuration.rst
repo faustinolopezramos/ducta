@@ -222,8 +222,9 @@ ducta.yaml
        ``defaults.catalog`` (``{glob: dataset keys}``), ``defaults.node``,
        ``defaults.stream``. Precedence: project < pipeline < node < environment.
    * - ``governance``
-     - ``protected_environments`` (default ``[prod, production]``): running there
-       takes the ``pipeline.execute.protected`` permission. It adds to the
+     - ``protected_environments`` (default ``[prod, production]``): the platform
+       decides who may run there (in ducta-ai, the ``pipeline.execute.protected``
+       permission). It adds to the
        server's ``DUCTA_PROTECTED_ENVIRONMENTS`` (default ``prod,production``),
        which a project cannot lower. A name is compared as the configuration reads
        it: ``PROD`` and ``Production`` are ``prod``. ``warnings`` (each on by
@@ -235,55 +236,22 @@ ducta.yaml
        state (its ``schema`` or its contract's ``expected_columns``; a misspelt name
        masks nothing), and a dataset built from personal data that lists no ``pii``
        of its own (``pii: []`` says it keeps none).
-   * - ``alerts``
-     - Who hears about what — see :ref:`alerts`.
-   * - ``sentinel``
-     - Ducta Sentinel: incidents for failed, late and slow runs, and the safe
-       re-runs it may make (off by default; never in a protected environment —
-       listing one is an error). Sentinel runs in ducta-ai; Ducta only validates the block.
+   * - ``alerts``, ``sentinel``, ``ai``
+     - The platform's sections — see :ref:`alerts`. Ducta keeps them in the file and
+       does not read them.
    * - ``description``, ``metadata``
      - Documentation for people; the project's ``metadata`` is free-form.
 
 .. _alerts:
 
-Alerts
-~~~~~~
+The platform's sections: ``alerts``, ``sentinel``, ``ai``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A list of rules. Each says ``when`` to alert, for which ``pipelines`` (name
-globs, default ``["*"]``), and through which ``channels``. Secrets are named by
-environment variable, never written in the file:
-
-.. code-block:: yaml
-
-   alerts:
-     - when: [failure, quality_gate]
-       pipelines: ["gold.*"]
-       channels:
-         - {type: slack, webhook_env: SLACK_WEBHOOK_URL}
-         - {type: email, to: [data-team@example.com]}
-
-- ``failure`` — a run failed; ``quality_gate`` — a gate blocked it;
-- ``slow`` — a successful run took more than 1.5× the pipeline's p95 (after five runs);
-- ``sla_miss`` — the pipeline is late for its ``metadata.sla``, checked every
-  ``SLA_CHECK_MINUTES`` or by ``POST .../alerts/check``;
-- ``sentinel`` — Ducta Sentinel escalated an incident to a person, or saw it
-  recover (Sentinel runs in ducta-ai).
-- ``stream_failed`` / ``stream_stalled`` — a stream node's query failed (after its
-  automatic restarts, ``streaming_restart_max_attempts``) or stalled. Sent while the
-  stream runs, once until the node recovers;
-- ``stream_quarantine`` — a stream node set rows aside (``quarantine`` or its
-  quality gate): the first batch at once, then one summary at most every
-  ``streaming_quarantine_alert_interval_seconds`` (see :doc:`streaming`).
-
-Channels: ``slack`` and ``teams`` (``webhook_env``), ``webhook`` (``url_env``),
-``email`` (``to``; the server's ``DUCTA_SMTP_HOST``, ``DUCTA_SMTP_PORT``,
-``DUCTA_SMTP_FROM``, ``DUCTA_SMTP_USER``, ``DUCTA_SMTP_PASSWORD``). With the
-server's ``DUCTA_PUBLIC_URL`` set (``https://ducta.company.com``), each alert links to
-the run's page.
-
-Alerts are sent by the web server of ducta-ai (``ducta-ai ui``) for the
-runs it executes; ``ducta start`` on the command line sends none.
-``POST .../alerts/test`` sends a test message through one rule.
+Who hears about a run (``alerts``), what Ducta Sentinel may do on its own
+(``sentinel``) and what the AI features may do with the project (``ai``) are decided
+by the platform that runs Ducta, ducta-ai, which validates and documents them
+(ducta-ai's ``docs/project_sections.md``). Ducta keeps the three sections as written
+and never reads them: ``ducta start`` sends no alert and calls no model.
 
 Settings
 ~~~~~~~~
@@ -301,6 +269,9 @@ Settings
      - Effect (default)
    * - ``mode``
      - ``local`` (default), ``databricks`` or ``distributed``.
+   * - ``engine``
+     - ``spark`` (default) or ``pandas``: what reads and writes the datasets. A
+       dataset's own ``engine`` wins. See :ref:`pandas-engine`.
    * - ``max_parallel_nodes``
      - Independent nodes run in parallel, up to this many (4).
    * - ``evidence_level``
@@ -540,6 +511,9 @@ a dataset by its name; the catalog says where it is and how to handle it.
    * - ``table``
      - A metastore / Unity Catalog table instead of a path (with
        ``catalog_name``/``schema_name`` where needed).
+   * - ``engine``
+     - ``spark`` or ``pandas``: what reads and writes this dataset. Default:
+       ``settings.engine`` — see :ref:`pandas-engine`.
    * - ``options``
      - Reader options, passed to Spark as-is (``header``, ``sep``,
        ``mergeSchema``…). A CSV reads with ``header``, ``quote`` and ``escape``
@@ -560,6 +534,46 @@ a dataset by its name; the catalog says where it is and how to handle it.
    * - ``quality``
      - The dataset's contract: checks run on every read, by any node.
        Same shape as a node's ``quality`` block (:ref:`quality-config`).
+
+.. _pandas-engine:
+
+The pandas engine
+~~~~~~~~~~~~~~~~~
+
+``settings.engine: pandas`` (or ``engine: pandas`` on one dataset) reads and writes
+with pandas: no JVM, and a project whose datasets are all pandas never starts Spark.
+Nodes get pandas DataFrames; quality checks, gates and Run Certificates work the same.
+
+.. code-block:: yaml
+
+   settings:
+     engine: pandas            # every dataset; a dataset's `engine: spark` overrides it
+
+* Formats: ``csv``, ``json`` (JSON lines; ``options: {multiLine: true}`` for one
+  document), ``parquet`` (``pip install "ducta[local]"``) and, to read, ``excel``
+  (``pip install "ducta[excel]"``; ``options: {sheet: <name>}``; formulas are read as
+  the values the file saved, never computed).
+* CSV options as Spark spells them: ``header``, ``sep``/``delimiter``, ``encoding``,
+  plus ``decimal``.
+* Write modes: ``overwrite`` (default; the folder is replaced in one step),
+  ``append``, ``ignore`` and ``error``. ``merge``, Delta, Unity Catalog, JDBC and
+  streams need Spark.
+  ``ducta check`` (and every run, before it reads anything) reports a pandas dataset
+  that needs Spark — a Spark-only format, ``table:``, ``write.mode: merge``, a stream —
+  and says to give it ``engine: spark``.
+* A dataset is a folder of ``part-*`` files, as Spark writes it, so either engine reads
+  what the other wrote.
+* What a node returns does not choose the engine: a pandas DataFrame on a Spark dataset
+  is converted to Spark, as always.
+
+Another format, or another engine for one, is a class with ``read(source, config)`` or
+``write(df, path, config)`` registered for the whole process:
+
+.. code-block:: python
+
+   from ducta import register_reader
+
+   register_reader("feather", MyFeatherReader, engine="pandas")
 
 Where a dataset lives
 ~~~~~~~~~~~~~~~~~~~~~

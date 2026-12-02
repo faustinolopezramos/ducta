@@ -63,13 +63,13 @@ class TestFailNodeExecutionDoesNotBlockOtherThreads:
 
 
 class TestCleanupDoesNotBlockOtherThreads:
-    """Regression: cleanup() ran query.stop()/_release_resource() (both
-    potentially blocking) inside `with self._lock:` — any other thread
-    needing the lock (e.g. get_pipeline_summary) stayed blocked for as long
+    """Regression: cleanup() ran query.stop() (potentially
+    blocking) inside `with self._lock:` — any other thread
+    needing the lock (e.g. list_nodes) stayed blocked for as long
     as those calls took, exactly the pattern already fixed for
     fail_node_execution/stop_dependent_streaming_nodes above."""
 
-    def test_concurrent_summary_read_is_not_blocked_by_slow_stop(self):
+    def test_concurrent_read_is_not_blocked_by_slow_stop(self):
         state = UnifiedPipelineState()
         state.register_node("stream1", NodeType.STREAMING)
 
@@ -83,7 +83,7 @@ class TestCleanupDoesNotBlockOtherThreads:
         read_done = threading.Event()
 
         def read_summary():
-            state.get_pipeline_summary()
+            state.list_nodes()
             read_done.set()
 
         read_thread = threading.Thread(target=read_summary)
@@ -95,7 +95,7 @@ class TestCleanupDoesNotBlockOtherThreads:
         release_event.set()
         cleanup_thread.join(timeout=2.0)
 
-    def test_all_queries_and_resources_are_still_processed(self):
+    def test_all_queries_are_still_processed(self):
         state = UnifiedPipelineState()
         state.register_node("stream1", NodeType.STREAMING)
         state.register_node("batch1", NodeType.BATCH)
@@ -106,18 +106,10 @@ class TestCleanupDoesNotBlockOtherThreads:
             def stop(self):
                 stopped.append("stream1")
 
-        released = []
-
-        class _RecordingResource:
-            def close(self):
-                released.append("res1")
-
         state.register_streaming_query("stream1", _RecordingQuery())
-        state.register_resource("batch1", "connection", _RecordingResource())
 
         state.cleanup()
 
         assert stopped == ["stream1"]
-        assert released == ["res1"]
         # cleanup() must still reset state as before.
-        assert state.get_pipeline_summary()["total_nodes"] == 0
+        assert state.list_nodes() == []

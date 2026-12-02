@@ -149,11 +149,6 @@ class CircuitBreaker:
         with self._lock:
             return self.state
 
-    def get_failure_count(self) -> int:
-        """Get current failure count (thread-safe)."""
-        with self._lock:
-            return self.failure_count
-
     def reset(self) -> None:
         """Manually reset circuit breaker to CLOSED state."""
         with self._lock:
@@ -193,7 +188,6 @@ class NodeExecutionInfo:
     dependencies: List[str] = field(default_factory=list)
     dependents: Set[str] = field(default_factory=set)
     execution_metadata: Dict[str, Any] = field(default_factory=dict)
-    resources: List[Any] = field(default_factory=list)
 
 
 class UnifiedPipelineState:
@@ -370,30 +364,6 @@ class UnifiedPipelineState:
                 if node_type is None or info.node_type == node_type
             ]
 
-    def get_pipeline_summary(self) -> Dict[str, Any]:
-        """Get summary of the pipeline state."""
-        with self._lock:
-            summary: Dict[str, Any] = {
-                "total_nodes": len(self._nodes),
-                "batch_nodes": len(
-                    [n for n in self._nodes.values() if n.node_type == NodeType.BATCH]
-                ),
-                "streaming_nodes": len(
-                    [n for n in self._nodes.values() if n.node_type == NodeType.STREAMING]
-                ),
-                "status_breakdown": {},
-                "cross_dependencies": len(self._cross_dependencies),
-                "pipeline_status": self._pipeline_status,
-                "circuit_breaker_state": self._circuit_breaker.get_state().value,
-                "circuit_breaker_failure_count": self._circuit_breaker.get_failure_count(),
-            }
-
-            for status in NodeStatus:
-                count = len([n for n in self._nodes.values() if n.status == status])
-                summary["status_breakdown"][status.value] = count
-
-            return summary
-
     @staticmethod
     def _stop_streaming_query(query_or_id: Any, stopper: Optional[Callable[[str], Any]]) -> bool:
         """Stop a streaming query by handle (``.stop()``) or, for a string id,
@@ -533,15 +503,6 @@ class UnifiedPipelineState:
             self._pipeline_status = status
             logger.debug(f"Pipeline status changed to: {status}")
 
-    def register_resource(self, node_name: str, resource_type: str, resource: Any):
-        """Register a resource for cleanup tracking"""
-        with self._lock:
-            if node_name not in self._nodes:
-                raise ValueError(f"Node '{node_name}' not registered")
-
-            self._nodes[node_name].resources.append((resource_type, resource))
-            logger.debug(f"Registered {resource_type} resource for node '{node_name}'")
-
     def _stop_query_by_handle(self, node_name: str, query: Any) -> None:
         try:
             self._stop_streaming_query(query, None)
@@ -565,44 +526,25 @@ class UnifiedPipelineState:
         elif isinstance(query, str):
             self._stop_query_by_id(node_name, query)
 
-    def _release_resource(self, node, res_type: str, resource: Any) -> None:
-        try:
-            if res_type == "spark_dataframe" and hasattr(resource, "unpersist"):
-                resource.unpersist()
-            elif hasattr(resource, "close"):
-                resource.close()
-            logger.debug(f"Released {res_type} for node '{node.node_name}'")
-        except Exception as e:  # noqa: BLE001 — logged: state bookkeeping is best-effort
-            logger.error(f"Error releasing resource for '{node.node_name}': {str(e)}")
-
     def cleanup(self, stop_streaming: bool = True) -> None:
-        """Clean up all resources and, unless *stop_streaming* is false, stop the
-        active streaming queries.
+        """Reset the state and, unless *stop_streaming* is false, stop the active
+        streaming queries.
 
         A hybrid run that returns while its streams are meant to keep going
         (asynchronous mode) releases its bookkeeping and leaves them running.
         """
         with self._lock:
             queries_to_stop = list(self._streaming_queries.items())
-            resources_to_release = [
-                (node, res_type, resource)
-                for node in self._nodes.values()
-                for res_type, resource in node.resources
-            ]
             self._reset_state()
             logger.debug("Pipeline state has been reset")
 
         # Stopping queries can block (e.g. Spark waits for the current
-        # micro-batch) and unpersist()/close() can be slow I/O — done outside
-        # the lock, same pattern as stop_dependent_streaming_nodes, so
+        # micro-batch) — done outside the lock, same pattern as stop_dependent_streaming_nodes, so
         # another thread touching pipeline state isn't blocked for however
         # long these take.
         if stop_streaming:
             for node_name, query in queries_to_stop:
                 self._stop_query(node_name, query)
-
-        for node, res_type, resource in resources_to_release:
-            self._release_resource(node, res_type, resource)
 
     def _reset_state(self):
         """Reset all state containers."""

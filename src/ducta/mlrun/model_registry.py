@@ -941,14 +941,6 @@ class ModelRegistry:
             f"(delta={delta:+.4f}, min={policy.min_delta:+.4f})"
         )
 
-    def download_artifact(self, name: str, version: Optional[int], local_destination: str) -> None:
-        """
-        Download model artifact to local path.
-        """
-        model_version = self.get_model_version(name, version)
-        self.storage.read_artifact(model_version.artifact_uri, local_destination)
-        logger.info(f"Downloaded {name} v{model_version.version} to {local_destination}")
-
     def delete_model_version(
         self,
         name: str,

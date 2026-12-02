@@ -212,20 +212,6 @@ class ResourceManager:
         finally:
             self.cleanup_context(context_id)
 
-    def register_resource(
-        self,
-        node_id: str,
-        resource: Any,
-        resource_type: str,
-        cleanup_fn: Optional[Callable] = None,
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> str:
-        """Register a node-scoped resource and return an opaque resource identifier."""
-        self.register(resource, resource_type, node_id, cleanup_fn, metadata)
-        with self._lock:
-            idx = len(self._resources[node_id]) - 1
-        return f"{node_id}_{idx}"
-
     def register(
         self,
         resource: Any,

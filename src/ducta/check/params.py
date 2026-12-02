@@ -67,8 +67,6 @@ CHECK_PARAMS: Dict[str, Dict[str, Dict[str, Any]]] = {
         "column": _p({"type": "string"}, "The column to check"),
         "min": _p(_BOUND, "Smallest allowed value"),
         "max": _p(_BOUND, "Largest allowed value"),
-        "min_val": _p(_BOUND, "Alias of min"),
-        "max_val": _p(_BOUND, "Alias of max"),
     },
     "referential_integrity": {
         "column": _p({"type": "string"}, "Column in this dataset"),
@@ -100,7 +98,6 @@ CHECK_PARAMS: Dict[str, Dict[str, Dict[str, Any]]] = {
     },
     "freshness": {
         "column": _p({"type": "string"}, "Timestamp column"),
-        "timestamp_column": _p({"type": "string"}, "Alias of column"),
         "max_age_hours": _p({"type": "number", "exclusiveMinimum": 0}, "Oldest allowed data"),
         "max_age_business_days": _p({"type": "integer", "minimum": 0}, "In business days"),
         "holidays": _p({"type": "array"}, "Dates that are not business days"),

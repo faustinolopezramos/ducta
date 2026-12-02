@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ``ducta skill``: put Ducta's agent skill where an AI assistant finds it.
 
-The skill (``ducta/skills/ducta``) follows the open Agent Skills format
+The skill (``ducta/console/skills/ducta``) follows the open Agent Skills format
 (agentskills.io): a folder with ``SKILL.md``, read by Claude Code, Codex,
 Gemini CLI, GitHub Copilot and other assistants. Each looks in its own folder;
 ``.agents/skills`` is the one most of them share.
@@ -70,9 +70,9 @@ _END = "<!-- ducta-skill:end -->"
 
 def skill_source() -> Path:
     """The skill as shipped inside the package."""
-    import ducta.skills
+    import ducta.console.skills
 
-    return Path(ducta.skills.__file__).resolve().parent / SKILL_NAME
+    return Path(ducta.console.skills.__file__).resolve().parent / SKILL_NAME
 
 
 def skill_version(folder: Path) -> Optional[str]:

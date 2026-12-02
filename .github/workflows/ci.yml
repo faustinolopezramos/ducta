@@ -127,7 +127,7 @@ jobs:
           names = zipfile.ZipFile(wheel).namelist()
           leaked = [
               n for n in names
-              if n.startswith(("ducta/api/", "ducta/ui/", "ducta/ai/", "ducta_server/", "ducta_ai/"))
+              if n.startswith(("ducta/api/", "ducta/ui/", "ducta/ai/", "ducta_ai/"))
           ]
           if leaked:
               sys.exit(f"{wheel} ships server files: {leaked[:5]}")
@@ -144,10 +144,10 @@ jobs:
           (cd /tmp/shop && /tmp/cli/bin/ducta config validate && /tmp/cli/bin/ducta list)
           /tmp/cli/bin/python - <<'PY'
           import importlib.util, sys
-          import ducta, ducta.intent.guard, ducta.runs.certificates, ducta.project_store.store
+          import ducta, ducta.core.certificate, ducta.core.stages
           from ducta.core.executors import PipelineExecutor
           from ducta.stream.query_manager import StreamingQueryManager
-          for name in ("fastapi", "uvicorn", "sqlalchemy", "ducta_server", "ducta_ai", "anthropic"):
+          for name in ("fastapi", "uvicorn", "sqlalchemy", "ducta_ai", "anthropic"):
               if importlib.util.find_spec(name) is not None:
                   sys.exit(f"the CLI install brought {name} in")
           print("CLI OK", ducta.__version__)
@@ -181,7 +181,7 @@ jobs:
           docker run --rm ducta:ci --version
           docker run --rm --entrypoint python ducta:ci -c "
           import importlib.util
-          assert importlib.util.find_spec('ducta_server') is None, 'the CLI image ships the server'
+          assert importlib.util.find_spec('ducta_ai') is None, 'the CLI image ships the server'
           from pyspark.sql import SparkSession
           spark = SparkSession.builder.master('local[1]').getOrCreate()
           assert spark.range(3).count() == 3

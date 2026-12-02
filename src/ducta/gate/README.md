@@ -30,6 +30,17 @@ flowchart TD
 
 ---
 
+## Layout
+
+| Module | What it does | Needs |
+|---|---|---|
+| `readers.py`, `writers.py`, `input.py`, `output/`, `factories.py` | Spark (and pandas/Polars) DataFrame I/O of pipelines | `spark` |
+| `pandas_io.py` | The pandas engine's reads and writes | `local`, `excel` |
+| `gateway/` | JDBC sources; the read-only database reader of `kind: ingest` on pandas; `netguard` refuses metadata and (optionally) private hosts | `ingest`, `mysql`, `sqlserver`, `databricks-sql` |
+| `sql/` | `sanitize`: the denylist for configured SQL | `sqlglot` |
+
+`ducta.gate` imports its names lazily: importing a submodule does not load Spark.
+
 ## 1. Overview
 
 ### For Non-Technical Users

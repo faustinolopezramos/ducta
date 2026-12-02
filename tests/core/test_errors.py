@@ -50,20 +50,12 @@ class TestHierarchy:
 
 
 class TestStatusMapping:
-    def test_config_errors_map_to_a_client_error(self):
-        assert ConfigurationError("x").http_status == 400
+    def test_errors_carry_exit_codes_and_no_http_status(self):
+        # HTTP is the platform's (ducta-ai maps each class); the engine keeps exit codes.
         assert ConfigurationError("x").exit_code == 2
-
-    def test_not_found_errors_map_to_404(self):
-        assert PipelineNotFoundError("p").http_status == 404
-        assert NodeNotFoundError("n").http_status == 404
-
-    def test_execution_errors_map_to_a_server_error(self):
-        assert ExecutionError("x").http_status == 500
         assert ExecutionError("x").exit_code == 4
-
-    def test_data_errors_map_to_unprocessable(self):
-        assert DataError("x").http_status == 422
+        for error in (ConfigurationError("x"), PipelineNotFoundError("p"), DataError("x")):
+            assert not hasattr(error, "http_status")
 
     def test_only_a_timeout_is_marked_retryable(self):
         assert NodeTimeoutError("n", 30).retryable is True

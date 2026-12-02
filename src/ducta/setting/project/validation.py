@@ -143,6 +143,7 @@ def validate_project(root: Path, env: Optional[str] = None) -> Project:
     if not problems and project is not None:
         problems += _check_params(project, catalog, pipelines, where)
         problems += _cross_checks(catalog, pipelines, where)
+        problems += _engine_checks(project, catalog, pipelines, where)
     if problems:
         raise ProjectConfigError(problems)
     assert project is not None
@@ -489,6 +490,65 @@ def _cross_checks(
         pipelines, {ds: n for ds, n in producers.items() if ds not in live}, where
     )
     problems += _path_checks(catalog, pipelines, where)
+    return problems
+
+
+def _engine_checks(
+    project: ProjectFile,
+    catalog: Dict[str, CatalogEntry],
+    pipelines: Dict[str, PipelineFile],
+    where: Dict[Tuple[str, ...], str],
+) -> List[str]:
+    """What the pandas engine cannot do, said before the run reads anything."""
+    default = str(project.settings.get("engine") or "spark")
+    on_pandas = {name for name, e in catalog.items() if (e.engine or default) == "pandas"}
+    if not on_pandas:
+        return []
+    from ducta.gate.constants import SupportedFormats
+    from ducta.gate.factories import pandas_formats
+
+    reads, writes = pandas_formats("reader"), pandas_formats("writer")
+    # Spark's own formats: one the pandas engine does not handle is an error now.
+    # Another name may be a format registered in code (``ducta.gate.register_reader``),
+    # which only the run can see.
+    spark_formats = {f.value for f in SupportedFormats} | set(STREAM_SOURCE_FORMATS)
+    spark_formats |= set(STREAM_SINK_FORMATS)
+    fix = "give the dataset engine: spark"
+    problems: List[str] = []
+    for name in sorted(on_pandas):
+        entry = catalog[name]
+        at = where.get(("catalog", name), f"catalog.{name}")
+        fmt = entry.format.lower()
+        if fmt in spark_formats and fmt not in reads | writes:
+            problems.append(
+                f"{at} '{name}' is a {fmt} dataset on the pandas engine, which reads and "
+                f"writes {', '.join(sorted(reads | writes))}; {fix}"
+            )
+        elif entry.table and not entry.path:
+            problems.append(
+                f"{at} '{name}' is a table (table: {entry.table}); the pandas engine reads "
+                f"and writes files: give it a path, or {fix}"
+            )
+        if entry.write is not None and entry.write.mode == "merge":
+            problems.append(f"{at} '{name}' has write.mode merge, which needs Spark (Delta); {fix}")
+    for pname, pipeline in pipelines.items():
+        for nname, node in pipeline.nodes.items():
+            at = where.get(("pipelines", pname, "nodes", nname), f"pipelines/{pname}")
+            touched = [ds for ds in node_reads(node) + node_writes(node) if ds in on_pandas]
+            if isinstance(node, StreamNode):
+                for ds in dict.fromkeys(touched):
+                    problems.append(
+                        f"{at} node '{nname}' streams '{ds}', a dataset on the pandas "
+                        f"engine; streams run on Spark: {fix}"
+                    )
+                continue
+            for ds in node_writes(node):
+                fmt = catalog[ds].format.lower() if ds in catalog else ""
+                if ds in on_pandas and fmt in reads and fmt not in writes:
+                    problems.append(
+                        f"{at} node '{nname}' writes '{ds}', a {fmt} dataset; the pandas "
+                        f"engine reads {fmt} but writes {', '.join(sorted(writes))}"
+                    )
     return problems
 
 

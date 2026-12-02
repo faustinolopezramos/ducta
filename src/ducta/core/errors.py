@@ -31,8 +31,8 @@ on, so they resorted to inspecting the *text*:
 String matching is invisible to the type checker, silently stops working when a
 message is reworded, and cannot carry structured detail. Each class here answers
 one question a caller actually asks — *is this the user's config, their node's
-code, or the engine?* — and carries the context needed to report it, so the API
-can map to HTTP codes and the CLI to exit codes without parsing prose.
+code, or the engine?* — and carries the context needed to report it, so an API
+can map the class to its codes and the CLI to exit codes without parsing prose.
 
 Every class derives from :class:`DuctaError`, so ``except DuctaError`` catches
 anything the core raises on purpose while still letting genuine bugs (a
@@ -69,15 +69,13 @@ def is_jvm_gone(error: BaseException) -> bool:
 class DuctaError(Exception):
     """Base for every error ``ducta.core`` raises deliberately.
 
-    ``exit_code`` is the CLI exit status and ``http_status`` the API response
-    code for this class of failure, so neither layer has to maintain its own
-    mapping from error text to status.
+    ``exit_code`` is the CLI exit status for this class of failure. An API maps the
+    class to its own status (ducta-ai's ``server/error_status.py``): HTTP is not
+    the engine's.
     """
 
     #: Default CLI exit code (see ``ducta.console.core.ExitCode``).
     exit_code: int = 1
-    #: Default HTTP status for the API layer.
-    http_status: int = 500
     #: Whether retrying the identical operation could plausibly succeed.
     retryable: bool = False
 
@@ -107,13 +105,10 @@ class ConfigurationError(DuctaError):
     """The project's configuration is wrong. Nothing ran, and nothing will."""
 
     exit_code = 2  # ExitCode.CONFIGURATION_ERROR
-    http_status = 400
 
 
 class PipelineNotFoundError(ConfigurationError):
     """The requested pipeline does not exist in the configuration."""
-
-    http_status = 404
 
     def __init__(self, pipeline: str, available: Optional[List[str]] = None) -> None:
         listing = ", ".join(sorted(available)) if available else "(none)"
@@ -126,8 +121,6 @@ class PipelineNotFoundError(ConfigurationError):
 
 class NodeNotFoundError(ConfigurationError):
     """A pipeline references a node that has no configuration."""
-
-    http_status = 404
 
     def __init__(self, node: str, available: Optional[List[str]] = None) -> None:
         available = available or []
@@ -169,7 +162,6 @@ class ExecutionError(DuctaError):
     """A pipeline started but did not complete its work."""
 
     exit_code = 4  # ExitCode.EXECUTION_ERROR
-    http_status = 500
 
 
 class NodeExecutionError(ExecutionError):
@@ -242,7 +234,6 @@ class PipelineLockedError(ExecutionError):
     """
 
     exit_code = 7  # ExitCode.LOCKED
-    http_status = 409
     retryable = True
 
     def __init__(self, pipeline: str, key: str, holder: Optional[Dict[str, Any]] = None) -> None:
@@ -349,7 +340,6 @@ class DataError(DuctaError):
     """The pipeline ran but the data did not meet expectations."""
 
     exit_code = 4
-    http_status = 422
 
 
 class SchemaValidationError(DataError):

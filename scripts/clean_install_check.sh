@@ -57,14 +57,14 @@ else
   bad "cli-certify-verify (the run printed no run_id)"
 fi
 run cli-has-no-ducta-ai "$V/python" -c \
-  "import importlib.util, sys; sys.exit(any(importlib.util.find_spec(m) for m in ('ducta_ai', 'ducta_server', 'fastapi')))"
+  "import importlib.util, sys; sys.exit(any(importlib.util.find_spec(m) for m in ('ducta_ai', 'fastapi')))"
 
 # 2. Every extra: import what each extra brings, run Spark with Arrow.
 "$PY" -m venv "$W/all"; V="$W/all/bin"
 run all-install "$V/pip" install -q ${FL[@]+"${FL[@]}"} "${ALL_SPEC[@]}"
 run all-imports "$V/python" -c "
 import ducta, pyspark, pyarrow, numpy, pandas, mlflow, sklearn, scipy
-import delta, optuna, xgboost, lightgbm, prometheus_client
+import delta, optuna, xgboost, lightgbm
 print('numpy', numpy.__version__, 'pyarrow', pyarrow.__version__, 'pyspark', pyspark.__version__)"
 grep -q "libomp" "$W/all-imports.log" 2>/dev/null &&
   echo "       hint: XGBoost/LightGBM need OpenMP on macOS — brew install libomp (docs/installation.rst)"

@@ -68,13 +68,6 @@ class ConfigManager:
                 )
             logger.debug("No project found under {}", self.base_path)
 
-    def get_config_directory(self) -> Path:
-        if self.project_root is None:
-            if not self.require_config:
-                return self.base_path
-            raise ConfigurationError("No active project")
-        return self.project_root
-
     def change_to_config_directory(self) -> None:
         """Run from the project root: relative data paths and module imports resolve there."""
         if self.project_root and self.project_root != self.original_cwd:

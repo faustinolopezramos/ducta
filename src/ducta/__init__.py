@@ -66,18 +66,40 @@ _PUBLIC_API: dict[str, str] = {
     # Configuration
     "Context": "ducta.setting.contexts",
     "load_project": "ducta.setting.project.loader",
+    # Engine: which one a project can run on (pandas, no JVM, or Spark), and choosing it
+    "LandError": "ducta.gate.gateway.source_errors",
+    "FileNotReadable": "ducta.gate.gateway.source_errors",
+    "SourceUnreachable": "ducta.gate.gateway.source_errors",
+    # Declarative stages: a node's steps instead of Python, on Spark or pandas
+    "compile_stages": "ducta.core.stages.compile",
+    "validate_stages": "ducta.core.stages.compile",
+    "STAGE_OPERATIONS": "ducta.core.stages.compile",
+    "run_stages": "ducta.core.stages.runtime",
+    "StageError": "ducta.core.stages.errors",
+    # Where Ducta never connects: cloud metadata services (and private networks on demand)
+    "safe_address": "ducta.gate.gateway.netguard",
+    "is_metadata_host": "ducta.gate.gateway.netguard",
+    "UnsafeHost": "ducta.gate.gateway.netguard",
     # Run certificates
     "RunCertificate": "ducta.core.certificate",
     "build_certificate": "ducta.core.certificate",
     "load_certificate": "ducta.core.certificate",
     "verify_certificate": "ducta.core.certificate",
+    # A person's certification of a run, signed, next to its certificate
+    "generate_ed25519_pair": "ducta.core.signing",
     # Data quality — `register_check` is the documented extension point
     "register_check": "ducta.check",
     "CheckResult": "ducta.check",
     "QualityReport": "ducta.check",
+    # Profiling: what a dataset contains (docs/quality.rst, "Profiling a dataset")
+    "profile_dataset": "ducta.check.profiling",
+    "DatasetProfile": "ducta.check.profiling",
+    "ColumnProfile": "ducta.check.profiling",
     # I/O extension points
     "ReaderFactory": "ducta.gate",
     "WriterFactory": "ducta.gate",
+    "register_reader": "ducta.gate",
+    "register_writer": "ducta.gate",
     # Errors, so `except ducta.DuctaError` works without knowing the layout
     "DuctaError": "ducta.core.errors",
     "ChainExecutionError": "ducta.core.errors",
@@ -98,6 +120,7 @@ _PUBLIC_API: dict[str, str] = {
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
     from ducta.check import CheckResult, QualityReport, register_check
+    from ducta.check.profiling import ColumnProfile, DatasetProfile, profile_dataset
     from ducta.core.certificate import (
         RunCertificate,
         build_certificate,
@@ -123,7 +146,13 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
     )
     from ducta.core.executors import PipelineExecutor
     from ducta.core.ml_context import MLNodeContext
+    from ducta.core.signing import generate_ed25519_pair
+    from ducta.core.stages.compile import STAGE_OPERATIONS, compile_stages, validate_stages
+    from ducta.core.stages.errors import StageError
+    from ducta.core.stages.runtime import run_stages
     from ducta.gate import ReaderFactory, WriterFactory
+    from ducta.gate.gateway.netguard import UnsafeHost, is_metadata_host, safe_address
+    from ducta.gate.gateway.source_errors import FileNotReadable, LandError, SourceUnreachable
     from ducta.setting.contexts import Context
     from ducta.setting.project.loader import load_project
 
@@ -154,18 +183,37 @@ __all__ = [
     # Configuration
     "Context",
     "load_project",
+    # Engine
+    "compile_stages",
+    "validate_stages",
+    "STAGE_OPERATIONS",
+    "run_stages",
+    "StageError",
+    "LandError",
+    "FileNotReadable",
+    "SourceUnreachable",
+    "safe_address",
+    "is_metadata_host",
+    "UnsafeHost",
     # Run certificates
     "RunCertificate",
     "build_certificate",
     "load_certificate",
     "verify_certificate",
+    "generate_ed25519_pair",
     # Data quality
     "register_check",
     "CheckResult",
     "QualityReport",
+    # Profiling
+    "profile_dataset",
+    "DatasetProfile",
+    "ColumnProfile",
     # I/O extension points
     "ReaderFactory",
     "WriterFactory",
+    "register_reader",
+    "register_writer",
     # Errors
     "DuctaError",
     "ChainExecutionError",

@@ -5,10 +5,6 @@ built from the *stem*, so "a/b.json" and "a/b.txt" both mapped to "a/b.tmp".
 Two concurrent writers (the same key, or any two keys sharing a stem) raced on
 that single path: one torn file, or an `os.replace` of a temp another thread had
 already moved, losing a write outright.
-
-`list_objects` additionally resolved its argument as a *directory* here while
-`S3StorageBackend` treated it as a key prefix, so the same call returned
-different things depending on which backend was configured.
 """
 
 from __future__ import annotations
@@ -87,42 +83,6 @@ class TestPutObjectAtomicity:
         leftovers = [p.name for p in (backend.root_dir / "dir").iterdir() if ".tmp" in p.name]
 
         assert leftovers == []
-
-
-class TestListObjectsPrefixSemantics:
-    def test_partial_prefix_matches_like_s3(self, backend):
-        backend.put_object("certificates/run1/certificate.json", b"{}")
-        backend.put_object("certificates/run2/certificate.json", b"{}")
-        backend.put_object("other/thing.json", b"{}")
-
-        # "cert" is a key prefix, not a directory — S3 matches it, and so must this.
-        assert backend.list_objects("cert") == [
-            "certificates/run1/certificate.json",
-            "certificates/run2/certificate.json",
-        ]
-
-    def test_directory_prefix_still_works(self, backend):
-        backend.put_object("certificates/run1/certificate.json", b"{}")
-        backend.put_object("other/thing.json", b"{}")
-
-        assert backend.list_objects("certificates") == ["certificates/run1/certificate.json"]
-
-    def test_empty_prefix_lists_everything(self, backend):
-        backend.put_object("a/one.json", b"{}")
-        backend.put_object("b/two.json", b"{}")
-
-        assert backend.list_objects() == ["a/one.json", "b/two.json"]
-
-    def test_non_matching_prefix_returns_empty(self, backend):
-        backend.put_object("a/one.json", b"{}")
-
-        assert backend.list_objects("zzz") == []
-
-    def test_prefix_does_not_match_a_longer_sibling_name(self, backend):
-        backend.put_object("run/one.json", b"{}")
-        backend.put_object("runner/two.json", b"{}")
-
-        assert backend.list_objects("runner") == ["runner/two.json"]
 
 
 class TestPathTraversalStillBlocked:

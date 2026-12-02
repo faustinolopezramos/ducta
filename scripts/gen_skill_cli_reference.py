@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the Ducta skill's CLI reference from the real argument parser.
 
-The skill (``src/ducta/skills/ducta``) tells AI assistants which commands and
+The skill (``src/ducta/console/skills/ducta``) tells AI assistants which commands and
 flags exist; written by hand, that list drifts from the code. This walks
 ``UnifiedArgumentParser`` and writes ``references/cli.md``. A test fails when
 the file is not what this script would write.
@@ -24,7 +24,7 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 if _SRC.is_dir() and str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-TARGET = _SRC / "ducta" / "skills" / "ducta" / "references" / "cli.md"
+TARGET = _SRC / "ducta" / "console" / "skills" / "ducta" / "references" / "cli.md"
 
 HEADER = """\
 # Ducta CLI reference

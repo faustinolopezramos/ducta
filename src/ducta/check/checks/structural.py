@@ -346,9 +346,7 @@ class DuplicateCheck(BaseQualityCheck):
 class RangeCheck(BaseQualityCheck):
     """Check if numeric column values are within min/max range."""
 
-    CONFIG_PARAMS: ClassVar[FrozenSet[str]] = frozenset(
-        {"column", "max", "max_val", "min", "min_val"}
-    )
+    CONFIG_PARAMS: ClassVar[FrozenSet[str]] = frozenset({"column", "max", "min"})
 
     def __init__(self) -> None:
         super().__init__("range", CheckSeverity.ERROR)
@@ -365,19 +363,8 @@ class RangeCheck(BaseQualityCheck):
             return self._create_result(True, "Check disabled")
 
         column = config.column if hasattr(config, "column") else None
-        # 'min'/'max' are the documented keys (README.md, docs/quality.rst) and match
-        # RowCountCheck's convention; 'min_val'/'max_val' are kept as a compatibility
-        # alias for existing configs written against the original implementation.
-        min_val = (
-            config.min
-            if hasattr(config, "min")
-            else (config.min_val if hasattr(config, "min_val") else None)
-        )
-        max_val = (
-            config.max
-            if hasattr(config, "max")
-            else (config.max_val if hasattr(config, "max_val") else None)
-        )
+        min_val = getattr(config, "min", None)
+        max_val = getattr(config, "max", None)
 
         if not column:
             return self._create_result(False, "Range check requires 'column' parameter", {})

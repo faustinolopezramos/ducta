@@ -50,14 +50,6 @@ class TestSparkSessionManager:
         SparkSessionManager.cleanup_all()
         assert len(SparkSessionManager._sessions) == 0
 
-    def test_cleanup_stale_sessions(self):
-        from time import time
-
-        SparkSessionManager._sessions["stale"] = MagicMock()
-        SparkSessionManager._session_metadata["stale"] = {"last_accessed": time() - 7200}
-        count = SparkSessionManager.cleanup_stale_sessions(max_age=3600)
-        assert count == 1
-
     @patch("ducta.setting.session.SparkSessionFactory.create_session")
     def test_is_session_valid_none(self, mock_create):
         assert SparkSessionManager._is_session_valid(None, "key") is False
@@ -104,19 +96,6 @@ class TestSparkSessionFactory:
     def test_protected_configs(self):
         assert "spark.sql.shuffle.partitions" in SparkSessionFactory.PROTECTED_CONFIGS
         assert "spark.executor.memory" in SparkSessionFactory.PROTECTED_CONFIGS
-
-    def test_set_protected_configs(self):
-        SparkSessionFactory.set_protected_configs(["custom"])
-        assert "custom" in SparkSessionFactory.PROTECTED_CONFIGS
-        SparkSessionFactory.set_protected_configs(None)
-        assert SparkSessionFactory.PROTECTED_CONFIGS == frozenset()
-
-    @patch("ducta.setting.session.SparkSessionFactory._create_local_session")
-    def test_reset_session(self, mock_create):
-        mock_create.return_value = MagicMock()
-        SparkSessionFactory.get_session("local")
-        SparkSessionFactory.reset_session()
-        assert len(SparkSessionManager._sessions) == 0
 
     @patch("ducta.setting.session.SparkSessionFactory._create_local_session")
     def test_get_session_local_with_ml_config(self, mock_create):
@@ -279,8 +258,6 @@ class TestSessionLifecycle:
         manager._session_metadata["k"] = {"last_accessed": 0}  # idle for decades
 
         assert manager._check_session_timeout("k") is True
-        assert manager.cleanup_stale_sessions() == 0
-        session.stop.assert_not_called()
 
     def test_an_idle_session_still_times_out(self, monkeypatch):
         manager = self._manager(monkeypatch)
@@ -289,8 +266,6 @@ class TestSessionLifecycle:
         manager._session_metadata["k"] = {"last_accessed": 0}
 
         assert manager._check_session_timeout("k") is False
-        assert manager.cleanup_stale_sessions() == 1
-        session.stop.assert_called_once()
 
     def test_a_session_shared_by_two_keys_is_stopped_with_the_last(self, monkeypatch):
         manager = self._manager(monkeypatch)
@@ -334,7 +309,7 @@ class TestSessionConfIsolation:
 
     def test_a_framework_default_is_restored_rather_than_unset(self):
         session = MagicMock()
-        key = "spark.sql.shuffle.partitions"
+        key = "spark.default.parallelism"
         with self._session(session):
             SparkSessionManager.get_or_create_session("local", {key: "8"})
             SparkSessionManager.get_or_create_session("local", {})

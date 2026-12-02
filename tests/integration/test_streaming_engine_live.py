@@ -112,7 +112,6 @@ def test_an_adaptive_trigger_written_in_yaml_runs(spark, tmp_path, monkeypatch):
     scheduler; each rejected or ignored it."""
     from ducta.console.templates import TemplateGenerator, TemplateType
     from ducta.core.executors import PipelineExecutor
-    from ducta.runs.context import normalize_execution_context_paths
     from ducta.setting.project.loader import load_project_v2
 
     root = tmp_path / "sb"
@@ -124,10 +123,18 @@ def test_an_adaptive_trigger_written_in_yaml_runs(spark, tmp_path, monkeypatch):
             "streaming: {trigger: adaptive, output_mode: append}",
         )
     )
+    # The Spark session is shared by the module and keeps the folder it started in, so
+    # the project's data folder is written absolute.
+    assert "paths: {input: data, output: data}" in config.read_text()
+    config.write_text(
+        config.read_text().replace(
+            "paths: {input: data, output: data}",
+            f"paths: {{input: {root}/data, output: {root}/data}}",
+        )
+    )
     monkeypatch.chdir(root)
     monkeypatch.syspath_prepend(str(root))
     context = load_project_v2(root, "dev")
-    normalize_execution_context_paths(context, root)
     engine = PipelineExecutor(context)
     try:
         engine.run_streaming_pipeline("events_stream", mode="async")

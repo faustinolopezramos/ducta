@@ -37,7 +37,7 @@ _SYNOPSIS = str.maketrans({"[": " ", "]": " ", "{": " ", "}": " "})
 def documents(root: Path = ROOT) -> List[Path]:
     """Every file that teaches commands: docs, the root and module READMEs, the skill
     (but not its ``cli.md``, which is generated from the parser)."""
-    skill = root / "src" / "ducta" / "skills" / "ducta"
+    skill = root / "src" / "ducta" / "console" / "skills" / "ducta"
     return [
         root / "README.md",
         *sorted((root / "docs").rglob("*.rst")),

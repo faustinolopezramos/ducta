@@ -1,4 +1,4 @@
-"""The Ducta agent skill (``src/ducta/skills/ducta``) stays valid and true.
+"""The Ducta agent skill (``src/ducta/console/skills/ducta``) stays valid and true.
 
 An AI assistant follows the skill literally, so a command or flag it names that
 no longer exists sends the assistant — and the user — down a dead end. These
@@ -27,7 +27,7 @@ from ducta.console.commands.skill_cmds import SkillCommands
 from ducta.console.parser import UnifiedArgumentParser
 
 REPO = Path(__file__).resolve().parents[2]
-SKILL = REPO / "src" / "ducta" / "skills" / "ducta"
+SKILL = REPO / "src" / "ducta" / "console" / "skills" / "ducta"
 DOCS = [SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))]
 #: Frontmatter fields the Agent Skills specification defines.
 SPEC_FIELDS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
@@ -182,15 +182,6 @@ def test_the_example_project_validates_in_every_environment():
     project = validate_project(root)
     for env in project.project.environments:
         validate_project(root, env)
-
-
-def test_the_example_projects_code_matches_its_nodes():
-    pytest.importorskip("ruamel.yaml")  # the project store reads YAML with it
-    from ducta.project_store.draft_validation import code_problems
-    from ducta.project_store.store import V2ProjectStore
-
-    store = V2ProjectStore.detect(SKILL / "assets" / "examples" / "sales")
-    assert [p.message for p in code_problems(store)] == []
 
 
 def test_the_skill_describes_this_ducta_version():

@@ -1,4 +1,4 @@
-"""Node templates: ``use`` + ``with`` expand before validation (ADR 0001 §3)."""
+"""Node templates: ``use`` + ``with`` expand before validation."""
 
 from __future__ import annotations
 

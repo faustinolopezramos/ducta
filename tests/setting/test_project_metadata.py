@@ -1,4 +1,4 @@
-"""Recognised `metadata` keys (ADR 0001): checked when present, free-form otherwise."""
+"""Recognised `metadata` keys: checked when present, free-form otherwise."""
 
 from __future__ import annotations
 
@@ -59,27 +59,15 @@ def test_the_demo_projects_still_validate(name):
     validate_project(DEMOS / name)
 
 
-def test_alert_rules_are_checked():
+def test_the_platform_sections_are_kept_and_not_interpreted():
+    """alerts, sentinel and ai are the platform's (ducta-ai validates them): the engine
+    keeps them as written, whatever they say."""
     from ducta.setting.project.schema import ProjectFile
 
     base = {"version": 2, "project": "p", "paths": {"input": "d", "output": "d"}}
-    ok = ProjectFile.model_validate(
-        {
-            **base,
-            "alerts": [
-                {"when": ["failure"], "channels": [{"type": "slack", "webhook_env": "SLACK_URL"}]}
-            ],
-        }
+    rules = [{"when": ["failure"], "channels": [{"type": "slack"}]}]
+    project = ProjectFile.model_validate(
+        {**base, "alerts": rules, "sentinel": {"environments": ["prod"]}, "ai": {"remote": False}}
     )
-    assert ok.alerts[0].pipelines == ["*"]
-    with pytest.raises(ValidationError, match="webhook_env"):
-        ProjectFile.model_validate(
-            {**base, "alerts": [{"when": ["failure"], "channels": [{"type": "slack"}]}]}
-        )
-    with pytest.raises(ValidationError):
-        ProjectFile.model_validate(
-            {
-                **base,
-                "alerts": [{"on": ["exploded"], "channels": [{"type": "email", "to": ["a@b.c"]}]}],
-            }
-        )
+    assert project.alerts == rules and project.sentinel == {"environments": ["prod"]}
+    assert project.ai == {"remote": False}

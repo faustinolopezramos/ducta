@@ -385,8 +385,6 @@ class UnifiedCLI:
             "init": (validate_init_arguments, self._handle_init_command),
             "certify": (None, self._handle_certify_command),
             "profile": (validate_profile_arguments, self._handle_profile_command),
-            "intent": (None, self._handle_intent_command),
-            "compile": (None, self._handle_compile_command),
             "ai": (None, self._handle_moved_command),
             "skill": (None, self._handle_skill_command),
         }
@@ -582,16 +580,6 @@ class UnifiedCLI:
         from ducta.console.commands.profile_cmds import handle_profile
 
         return handle_profile(parsed_args)
-
-    def _handle_intent_command(self, parsed_args: argparse.Namespace) -> int:
-        from ducta.console.commands.intent_cmds import handle_intent
-
-        return handle_intent(parsed_args)
-
-    def _handle_compile_command(self, parsed_args: argparse.Namespace) -> int:
-        from ducta.console.commands.intent_cmds import handle_compile
-
-        return handle_compile(parsed_args)
 
     def _handle_skill_command(self, parsed_args: argparse.Namespace) -> int:
         from ducta.console.commands.skill_cmds import handle_skill

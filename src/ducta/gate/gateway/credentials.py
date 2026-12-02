@@ -96,9 +96,10 @@ def resolve_credentials(source_name: str, project_root: Path) -> Credentials:
     by one, a ``.env`` the project writes could supply the username and the server's
     environment the password: a connection named ``ducta_admin`` logged in to a host
     of its own choosing with the server's ``DUCTA_ADMIN_PASSWORD``. A name whose
-    variables are the server's own secrets resolves to nothing.
+    variables are reserved (``ducta.reserved_env``: the server's own secrets) resolves to
+    nothing.
     """
-    from ducta.server_secrets import is_server_secret
+    from ducta.reserved_env import is_reserved as is_server_secret
 
     prefix = source_name.upper()
     user_var, password_var = f"{prefix}_USER", f"{prefix}_PASSWORD"

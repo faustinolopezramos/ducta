@@ -50,7 +50,6 @@ class _ExecutorState:
 
     if TYPE_CHECKING:
         run_pipeline: Callable[..., "PipelineRunResult"]
-        _check_chain_intents: Callable[[List[str]], None]
 
         @property
         def batch_executor(self) -> "BatchExecutor": ...

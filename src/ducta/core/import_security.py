@@ -323,12 +323,3 @@ class SecureModuleImporter:
         """Clear the per-instance module import cache."""
         self._module_cache.clear()
         logger.debug("Module import cache cleared")
-
-    def get_cache_info(self) -> dict:
-        """
-        Get information about the per-instance import cache.
-        """
-        return {
-            "cached_modules": len(self._module_cache),
-            "max_size": self.MAX_CACHE_SIZE,
-        }

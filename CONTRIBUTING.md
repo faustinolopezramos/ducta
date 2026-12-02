@@ -19,7 +19,9 @@ streaming, ML). A contributor typically touches:
 
 The web app, its API and the AI tools (drafting with a model, Architect, Sentinel)
 are a separate repository and package since 0.4.0, **ducta-ai**, which uses Ducta
-as its engine.
+as its engine. ducta-ai accepts any patch release of one Ducta minor version and still
+imports some Ducta modules that are not public API (its
+`tests/ducta_internal_imports.txt`): a patch release changes none of them.
 
 Dependencies are managed with **Poetry** (`pyproject.toml` + `poetry.lock` are
 the source of truth — there is no hand-maintained `requirements.txt`).
@@ -143,7 +145,7 @@ a file named after the behaviour they check (`test_stream_restarts.py`), never a
 date or a review; see `tests/README.md`.
 
 **Document what you change, everywhere it is described** — `docs/`, the module's
-`README.md`, the AI skill (`src/ducta/skills/ducta/`) and `CHANGELOG.md` (one short line
+`README.md`, the AI skill (`src/ducta/console/skills/ducta/`) and `CHANGELOG.md` (one short line
 per change, under the version's *Upgrade notes*, *Added*, *Changed* or *Fixed*) — so the docs
 say what the code does. Three checks keep them honest (the tests run all three):
 

@@ -95,7 +95,6 @@ class _ChainMixin(_ExecutorState):
             pipeline_name, pipelines_config, depends_on_map
         )
         logger.info("Pipeline chain resolved: {}", " → ".join(chain))
-        self._check_chain_intents(chain)
 
         last_result = PipelineRunResult(pipeline=pipeline_name)
         for step, current_pipeline in enumerate(chain, 1):

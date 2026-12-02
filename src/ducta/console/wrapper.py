@@ -73,7 +73,6 @@ def _identify_feature_for_module(module_name: str) -> Optional[str]:
         "optuna": "mlops",
         "databricks": "databricks",
         "delta": "delta",
-        "prometheus_client": "monitoring",
     }
 
     return module_to_feature.get(module_name)

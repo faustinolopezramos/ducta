@@ -482,7 +482,13 @@ def _handle_verify(parsed_args) -> int:
     # A signing key (env DUCTA_CERTIFICATE_KEY, or
     # global_config.certificate_signing_key in the project's config) additionally
     # verifies the signature.
-    signing_key = resolve_signing_key_from_dir(Path.cwd())
+    public_key = getattr(parsed_args, "public_key", None)
+    signing_key: Optional[bytes]
+    if public_key:
+        # Ed25519: the public key verifies, and cannot sign (ADR-0004 B of ducta-ai).
+        signing_key = Path(public_key).expanduser().read_bytes()
+    else:
+        signing_key = resolve_signing_key_from_dir(Path.cwd())
     result = verify_certificate(path, signing_key=signing_key)
     if not result.ok:
         logger.error("✗ Certificate {} FAILED verification: {}", result.run_id, result.reason)

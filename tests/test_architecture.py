@@ -3,8 +3,8 @@
   * No two packages import each other at module level. ``setting`` ↔ ``mlrun`` did
     (``setting.contexts`` → ``mlrun.hyperparams``; ``mlrun.config`` → ``setting``):
     it worked only for as long as the import order happened to.
-  * Nothing in ``ducta`` imports the web server (``ducta_server``): it is a separate
-    distribution (``ducta-server``) that depends on this one, never the other way round.
+  * Nothing in ``ducta`` imports ducta-ai (the AI layer and the web server): it is a
+    separate distribution that depends on this one, never the other way round.
   * The engine does not depend on the layers built on it. ``core`` and ``check``
     imported the CLI's presentation (``console.ux``) to print progress; they now
     report through ``ducta.reporting``, which the CLI and the API server fill in.
@@ -24,9 +24,7 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "ducta"
 
-#: The engine: it runs pipelines and must work without the CLI or the server.
-#: ``project_store`` and ``runs`` read and edit what the engine runs and leaves
-#: behind; the CLI, the AI layer and the server share them.
+#: The engine: it runs pipelines and must work without the CLI.
 ENGINE = (
     "setting",
     "gate",
@@ -34,9 +32,6 @@ ENGINE = (
     "mlrun",
     "stream",
     "core",
-    "project_store",
-    "runs",
-    "intent",
 )
 #: What is built on top of the engine.
 INTERFACES = ("console",)
@@ -110,15 +105,11 @@ KNOWN_MUTUAL_PAIRS = {
     ("check", "core"),
     ("check", "setting"),
     ("core", "gate"),
-    # The run guard (core -> intent, lazily) and the guard's errors (intent -> core).
-    # It was ("ai", "core") until 2026-11-27, when intents left the AI layer.
-    ("core", "intent"),
     ("core", "mlrun"),
     ("core", "setting"),
     ("core", "stream"),
     ("gate", "setting"),
     ("mlrun", "setting"),
-    ("project_store", "setting"),
 }
 
 
@@ -152,7 +143,9 @@ def test_the_engine_never_imports_the_cli_the_server_or_the_ai_layer():
     assert offending == [], "the engine reports through ducta.reporting:\n" + "\n".join(offending)
 
 
-@pytest.mark.parametrize("module", ["reporting.py", "locking.py", "state.py", "fsio.py"])
+@pytest.mark.parametrize(
+    "module", ["reporting.py", "locking.py", "state.py", "fsio.py", "reserved_env.py"]
+)
 def test_the_shared_low_level_modules_depend_on_nothing_in_ducta(module):
     # Every package may import them, so they may import none: no cycle can start here.
     imported = [name for name, _ in _imports(SRC / module)]
@@ -177,8 +170,7 @@ def test_ducta_never_imports_ducta_ai():
     offending = sorted(
         f"{file} -> {module}"
         for file, module in _all_imports(SRC)
-        if module.split(".")[0] in ("ducta_ai", "ducta_server")
-        or module.startswith(("ducta.api", "ducta.ai"))
+        if module.split(".")[0] == "ducta_ai" or module.startswith(("ducta.api", "ducta.ai"))
     )
     assert offending == [], "ducta-ai is a separate package:\n" + "\n".join(offending)
 

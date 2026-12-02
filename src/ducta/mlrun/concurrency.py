@@ -26,9 +26,8 @@ import threading
 import time
 import weakref
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, Optional, Set, Union, cast
+from typing import TYPE_CHECKING, Dict, Optional, Set, Union
 from uuid import uuid4
 
 from loguru import logger
@@ -75,41 +74,6 @@ def _lock_owner_is_alive(metadata: Optional[dict]) -> Optional[bool]:
         return None
 
 
-@dataclass
-class LockStats:
-    """Statistics for lock operations."""
-
-    acquisitions: int = 0
-    releases: int = 0
-    timeouts: int = 0
-    stale_cleanups: int = 0
-    total_wait_time: float = 0.0
-
-    def record_acquisition(self, wait_time: float) -> None:
-        """Record a successful acquisition."""
-        self.acquisitions += 1
-        self.total_wait_time += wait_time
-
-    def record_timeout(self) -> None:
-        """Record a timeout."""
-        self.timeouts += 1
-
-    def record_release(self) -> None:
-        """Record a release."""
-        self.releases += 1
-
-    def record_stale_cleanup(self) -> None:
-        """Record a stale lock cleanup."""
-        self.stale_cleanups += 1
-
-    @property
-    def average_wait_time(self) -> float:
-        """Average wait time for acquisitions."""
-        if self.acquisitions == 0:
-            return 0.0
-        return self.total_wait_time / self.acquisitions
-
-
 class LockManager:
     """
     Global lock manager for tracking and cleanup of all active locks.
@@ -132,7 +96,6 @@ class LockManager:
 
             self._active_locks: Dict[str, weakref.ref] = {}
             self._lock_files: Set[Path] = set()
-            self._stats = LockStats()
             self._thread_lock = threading.RLock()
             self._initialized = True
 
@@ -152,11 +115,6 @@ class LockManager:
             key = str(lock.lock_file)
             self._active_locks.pop(key, None)
             self._lock_files.discard(lock.lock_file)
-
-    @property
-    def stats(self) -> LockStats:
-        """Get lock statistics."""
-        return cast(LockStats, self._stats)
 
     def _cleanup_all(self) -> None:
         """Clean up all active locks on process exit."""
@@ -271,7 +229,6 @@ class FileLock:
                 f"{', owner process is gone' if alive is False else ''})"
             )
             self.lock_file.unlink(missing_ok=True)
-            self._manager.stats.record_stale_cleanup()
             return True
         except OSError:
             pass
@@ -315,7 +272,6 @@ class FileLock:
         elapsed = time.time() - start_time
 
         if self._should_timeout(start_time):
-            self._manager.stats.record_timeout()
             logger.warning(f"Could not acquire lock {self.lock_file} after {self.timeout} seconds")
             return False
 
@@ -331,7 +287,6 @@ class FileLock:
         wait_time = self._acquisition_time - start_time
 
         self._manager.register(self)
-        self._manager.stats.record_acquisition(wait_time)
 
         logger.debug(f"Lock acquired: {self.lock_file} (wait: {wait_time:.3f}s)")
 
@@ -395,7 +350,6 @@ class FileLock:
                     self.lock_file.unlink(missing_ok=True)
 
                 self._manager.unregister(self)
-                self._manager.stats.record_release()
 
                 if self._acquisition_time is not None:
                     hold_time = time.time() - self._acquisition_time
@@ -414,13 +368,6 @@ class FileLock:
     def is_acquired(self) -> bool:
         """Check if lock is currently acquired."""
         return self._acquired
-
-    @property
-    def hold_time(self) -> Optional[float]:
-        """Get time lock has been held, or None if not acquired."""
-        if self._acquisition_time is None:
-            return None
-        return time.time() - self._acquisition_time
 
     def __enter__(self):
         acquired = self.acquire()

@@ -27,12 +27,12 @@ class TestCleanupContextLockScope:
         def slow_cleanup(_resource):
             release_event.wait(timeout=2.0)
 
-        manager.register_resource("node1", object(), "generic", cleanup_fn=slow_cleanup)
+        manager.register(object(), "generic", "node1", cleanup_callback=slow_cleanup)
 
         other_registered = threading.Event()
 
         def register_from_another_thread():
-            manager.register_resource("node2", object(), "generic")
+            manager.register(object(), "generic", "node2")
             other_registered.set()
 
         t = threading.Thread(target=manager.cleanup_context, args=("node1",))
@@ -52,8 +52,8 @@ class TestCleanupContextLockScope:
 
     def test_all_resources_are_cleaned_up(self, manager):
         cleaned = []
-        manager.register_resource("node1", "a", "generic", cleanup_fn=lambda r: cleaned.append(r))
-        manager.register_resource("node1", "b", "generic", cleanup_fn=lambda r: cleaned.append(r))
+        manager.register("a", "generic", "node1", cleanup_callback=lambda r: cleaned.append(r))
+        manager.register("b", "generic", "node1", cleanup_callback=lambda r: cleaned.append(r))
 
         manager.cleanup_context("node1")
 
@@ -68,7 +68,7 @@ class TestCleanupContextLockScope:
         def raising_cleanup(_resource):
             raise RuntimeError("cleanup boom")
 
-        manager.register_resource("node1", "a", "generic", cleanup_fn=raising_cleanup)
+        manager.register("a", "generic", "node1", cleanup_callback=raising_cleanup)
         manager.cleanup_context("node1")
 
         # ManagedResource.cleanup() catches the exception and returns False;
@@ -79,26 +79,3 @@ class TestCleanupContextLockScope:
 
     def test_context_with_no_resources_is_a_no_op(self, manager):
         manager.cleanup_context("does-not-exist")  # must not raise
-
-
-class TestRegisterResourceIndexUnderConcurrency:
-    def test_concurrent_registrations_get_distinct_indices(self, manager):
-        ids = []
-        ids_lock = threading.Lock()
-
-        def register_one(i):
-            rid = manager.register_resource("node1", i, "generic")
-            with ids_lock:
-                ids.append(rid)
-
-        threads = [threading.Thread(target=register_one, args=(i,)) for i in range(20)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        # Every returned identifier must be unique — a race in computing the
-        # index (register() append, then a separate re-lock to read length)
-        # could make two concurrent calls return the same "index" for
-        # different resources.
-        assert len(ids) == len(set(ids)) == 20

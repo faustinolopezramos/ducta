@@ -95,15 +95,6 @@ def env_folder_project(tmp_path: Path) -> Path:
 
 
 class TestCliAndWebUiSeeTheSameRuns:
-    def test_the_api_finds_the_certificate_of_a_run_it_made_from_the_env_folder(
-        self, env_folder_project
-    ):
-        from ducta.runs.certificates import candidate_runs_dirs as api_candidates
-
-        found = api_candidates(env_folder_project, "dev")
-
-        assert ("dev", env_folder_project / "dev" / RUNS) in found
-
     def test_ducta_certify_finds_the_same_certificate(self, env_folder_project, monkeypatch):
         from ducta.console.commands.certify_cmds import _candidate_runs_dirs
 

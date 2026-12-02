@@ -95,13 +95,6 @@ COMMAND_GROUPS = (
         ),
     ),
     (
-        "Intents",
-        (
-            ("intent", "Write an intent and see whether its code still answers it"),
-            ("compile", "Prove an intent's code (--verify), or write its stub (--stub)"),
-        ),
-    ),
-    (
         "Inspect",
         (
             ("config", "Validate, list, show, explain, diff and convert the project"),
@@ -137,7 +130,6 @@ COMMAND_GROUPS = (
 GROUP_EXAMPLES = {
     "Essentials": ("ducta list", "ducta check -e dev", "ducta start -e dev -p etl"),
     "Get started": "ducta init project --name sales",
-    "Intents": ("ducta intent new daily_sales", "ducta compile --verify daily_sales"),
     "Inspect": "ducta config show -e dev",
     "MLOps": "ducta experiment list -e dev",
     "AI assistants": "ducta skill install",
@@ -262,8 +254,6 @@ class UnifiedArgumentParser:
         UnifiedArgumentParser._add_model_subcommand(subparsers)
         UnifiedArgumentParser._add_init_subcommand(subparsers)
         UnifiedArgumentParser._add_certify_subcommand(subparsers)
-        UnifiedArgumentParser._add_intent_subcommand(subparsers)
-        UnifiedArgumentParser._add_compile_subcommand(subparsers)
         UnifiedArgumentParser._add_moved_subcommands(subparsers)
         UnifiedArgumentParser._add_skill_subcommand(subparsers)
 
@@ -1218,6 +1208,10 @@ class UnifiedArgumentParser:
             "verify",
             help="Verify a certificate (tamper check, optionally re-run to prove reproducibility)",
         )
+        verify_parser.add_argument(
+            "--public-key",
+            help="Ed25519 public key (PEM) to verify the signature with; it cannot sign",
+        )
         verify_parser.add_argument("--run-id", required=True, help="Run id (or a unique prefix)")
         verify_parser.add_argument(
             "--dir", help="Runs directory (default: resolved per environment from config)"
@@ -1314,100 +1308,3 @@ class UnifiedArgumentParser:
         )
         export.add_argument("--zip", default="ducta-skill.zip", help="Zip file to write")
         skill_sub.add_parser("path", help="Print where the packaged skill is")
-
-    @staticmethod
-    def _add_intent_subcommand(subparsers):
-        intent_parser = subparsers.add_parser(
-            "intent",
-            help="Write an intent and see whether its code still answers it",
-            description=(
-                "An intent (intents/<name>.intent.yaml) says what one dataset must be: its "
-                "inputs, columns, rules and examples. `ducta compile` turns it into code; "
-                "these commands create one and compare each with its lock. No model is asked."
-            ),
-        )
-        intent_sub = intent_parser.add_subparsers(
-            dest="intent_command", help="Intent commands", required=True
-        )
-        new = intent_sub.add_parser("new", help="Create intents/<name>.intent.yaml to fill in")
-        new.add_argument("name", help="The intent's name: it names the pipeline, node and function")
-        new.add_argument(
-            "--from",
-            dest="sources",
-            nargs="+",
-            metavar="DATASET",
-            help="Input datasets of the catalog (default: a placeholder)",
-        )
-        new.add_argument(
-            "--produces", help="The catalog dataset it writes (default: a placeholder)"
-        )
-        UnifiedArgumentParser._add_discovery_args(new)
-
-        status = intent_sub.add_parser(
-            "status", help="Show each intent's state: in sync, intent changed, code edited..."
-        )
-        status.add_argument(
-            "--deep",
-            action="store_true",
-            help="Also read the inputs' real schemas (starts Spark) to spot a changed source",
-        )
-        status.add_argument("--env", default="dev", help="Environment for --deep (default: dev)")
-        UnifiedArgumentParser._add_output_format_arg(status, "Output format (default: rich)")
-        UnifiedArgumentParser._add_discovery_args(status)
-
-    @staticmethod
-    def _add_compile_subcommand(subparsers):
-        compile_parser = subparsers.add_parser(
-            "compile",
-            help="Prove an intent's code (--verify), or write its stub (--stub)",
-            description=(
-                "--stub writes the pipeline YAML and an empty function for an intent; you write "
-                "the body. --verify proves the code on disk against the intent's examples, "
-                "types and rules, without a model, and updates intents/<name>.lock.json. "
-                "Having a model write the code is `ducta-ai compile <name>` (pip install "
-                "ducta-ai)."
-            ),
-        )
-        compile_parser.add_argument("name", help="The intent (intents/<name>.intent.yaml)")
-        compile_parser.add_argument(
-            "--verify",
-            action="store_true",
-            help="Prove the code on disk against the intent, with no model, and update the lock",
-        )
-        compile_parser.add_argument(
-            "--stub",
-            action="store_true",
-            help="Write the pipeline YAML and an empty function, no model: you write the body, "
-            "then run --verify (an existing function is kept; the YAML is refreshed)",
-        )
-        compile_parser.add_argument(
-            "--env",
-            default="dev",
-            help="Environment whose data the sample is read from (default: dev)",
-        )
-        compile_parser.add_argument(
-            "--sample-rows",
-            type=int,
-            default=5000,
-            metavar="N",
-            help="Rows of each real input the rules are checked on (default: 5000)",
-        )
-        compile_parser.add_argument(
-            "--start-date",
-            help="requires_dates intents: the window the sample is read with (default: the "
-            "earliest start_date of the examples)",
-        )
-        compile_parser.add_argument(
-            "--end-date",
-            help="requires_dates intents: the window's end (default: the latest end_date "
-            "of the examples)",
-        )
-        compile_parser.add_argument(
-            "--no-lock",
-            action="store_true",
-            help="With --verify: report only, leave the lock as it is",
-        )
-        UnifiedArgumentParser._add_output_format_arg(
-            compile_parser, "Output format (default: rich)"
-        )
-        UnifiedArgumentParser._add_discovery_args(compile_parser)

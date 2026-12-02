@@ -348,9 +348,15 @@ class _SqlglotMockSuite:
 @pytest.fixture
 def _with_sqlglot():
     _SqlglotMockSuite.install()
-    importlib.reload(sys.modules["ducta.gate.sql"])
+    _reload_sql()
     yield
     _SqlglotMockSuite.uninstall()
+    _reload_sql()
+
+
+def _reload_sql():
+    """The sanitizer reads sqlglot when it loads; the package re-exports it."""
+    importlib.reload(sys.modules["ducta.gate.sql.sanitize"])
     importlib.reload(sys.modules["ducta.gate.sql"])
 
 
@@ -613,7 +619,7 @@ class TestValidatePredicate:
 def layer(request, monkeypatch):
     """Run a case once with sqlglot's AST scan and once with only the lexical checks."""
     if request.param == "lexical":
-        monkeypatch.setattr("ducta.gate.sql.SQLGLOT_AVAILABLE", False)
+        monkeypatch.setattr("ducta.gate.sql.sanitize.SQLGLOT_AVAILABLE", False)
     elif not SQLGLOT_AVAILABLE:
         pytest.skip("requires the real sqlglot")
     return request.param

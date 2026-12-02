@@ -83,6 +83,11 @@ Ducta follows a "pay-for-what-you-use" approach with its dependencies. You can i
      - Description
    * - ``ducta[spark]``
      - PySpark and PyArrow: the engine pipelines run on.
+   * - ``ducta[local]``
+     - PyArrow: Parquet on the pandas engine (``settings.engine: pandas``), a
+       pipeline with no JVM.
+   * - ``ducta[excel]``
+     - python-calamine: reading Excel files (``.xlsx``, ``.xls``) on the pandas engine.
    * - ``ducta[delta]``
      - Delta Lake for local Spark (``delta-spark``): Delta reads, writes and ``merge``.
    * - ``ducta[mlops]``
@@ -93,8 +98,6 @@ Ducta follows a "pay-for-what-you-use" approach with its dependencies. You can i
        cannot install: ``brew install libomp`` (without it ``import xgboost``
        fails with ``Library not loaded: @rpath/libomp.dylib``). Also part of
        ``all``.
-   * - ``ducta[monitoring]``
-     - Prometheus metrics.
    * - ``ducta[databricks]``
      - Databricks Connect. Not part of ``all``: it replaces PySpark, so install
        it in an environment of its own.

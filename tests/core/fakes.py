@@ -71,7 +71,7 @@ class FakeContext:
         self.quality_output_paths: List[Any] = []
 
     def has_spark_session(self) -> bool:
-        return False
+        return self.spark is not None  # as Context: True once a session exists
 
     def get_node_ml_config(self, node_name: str) -> Dict[str, Any]:
         return self.nodes_config.get(node_name, {}) or {}

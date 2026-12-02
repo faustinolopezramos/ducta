@@ -136,7 +136,6 @@ Getting help
 
    cli_usage
    configuration
-   intents
    quality
    streaming
    mlops

@@ -185,6 +185,11 @@ class GlobalConfigSchema(BaseModel):
 
     input_path: str = Field(..., description="Base input directory path", min_length=1)
     output_path: str = Field(..., description="Base output directory path", min_length=1)
+    engine: Literal["spark", "pandas"] = Field(
+        default="spark",
+        description="What reads and writes datasets: spark, or pandas (no JVM; csv, json, "
+        "parquet, excel). A dataset's own `engine` wins.",
+    )
     mode: ExecutionMode = Field(
         default=ExecutionMode.LOCAL, description="Execution mode: local, databricks, or distributed"
     )

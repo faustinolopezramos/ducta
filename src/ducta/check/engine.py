@@ -186,7 +186,7 @@ _BASELINE_CHECKS = ("anomaly_detection", "incremental_volume", "drift_detection"
 _HISTORY_CHECKS = ("anomaly_detection", "incremental_volume")
 
 
-def _execute_check(
+def execute_check(
     check_name: str,
     check_config_dict: Dict[str, Any],
     df: Any,
@@ -520,7 +520,7 @@ class SanityPhaseRunner:
         checks_config = resolve_checks_config(raw_checks_config, profile_name, self._profiles)
 
         for check_name, check_config_dict in _enabled_entries(checks_config):
-            result = _execute_check(check_name, check_config_dict, df, adapter, None)
+            result = execute_check(check_name, check_config_dict, df, adapter, None)
             results.append(result)
             # Fail-fast mode: raise on the first error
             if fail_fast and result.is_error:
@@ -983,7 +983,7 @@ class ValidationPhaseRunner:
         fail_fast = self.fail_fast if fail_fast is None else fail_fast
         results: List["CheckResult"] = []
         for check_name, check_config_dict in _enabled_entries(checks_config):
-            result = _execute_check(
+            result = execute_check(
                 check_name,
                 check_config_dict,
                 df,

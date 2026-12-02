@@ -343,31 +343,16 @@ class BaseExecutor:
             for report_type, outputs in outputs_by_type.items():
                 logger.debug(f"  {report_type}: {len(outputs)} reports")
 
-            summary_config = self._global_summary_config()
-            if summary_config is not None:
-                self._persist_global_quality_summary(
-                    outputs_by_type, outputs_by_node, summary_config
-                )
+            if self._global_summary_enabled():
+                self._persist_global_quality_summary(outputs_by_type, outputs_by_node)
 
         except Exception as e:  # noqa: BLE001 — logged: the executor records the failure and goes on
             logger.error(f"Failed to aggregate quality summary: {e}")
 
-    def _global_summary_config(self) -> Optional[Dict[str, Any]]:
-        """The summary's settings when the project asks for one, else None.
-
-        ``quality.output.global_summary: true`` is the documented switch (and the
-        one the schema validates). It used to be read and then ignored: only an
-        undocumented ``quality.global_summary: {enabled: true, output_path: …}``
-        wrote a summary, which is still honoured.
-        """
-        quality = self.settings.quality or {}
-        legacy = quality.get("global_summary")
-        if isinstance(legacy, dict) and legacy.get("enabled", False):
-            return legacy
-        output = quality.get("output")
-        if isinstance(output, dict) and output.get("global_summary", False):
-            return {"format": "json"}
-        return None
+    def _global_summary_enabled(self) -> bool:
+        """Whether the project asks for a run summary: ``quality.output.global_summary: true``."""
+        output = (self.settings.quality or {}).get("output")
+        return isinstance(output, dict) and bool(output.get("global_summary", False))
 
     def _default_summary_path(self) -> str:
         """``<quality reports>/global_summary/<pipeline>/<run id>``, next to the reports.
@@ -388,14 +373,11 @@ class BaseExecutor:
         self,
         outputs_by_type: Dict[str, List],
         outputs_by_node: Dict[str, List],
-        config: Dict[str, Any],
     ) -> None:
-        """Persist the global quality summary to configured storage."""
+        """Write the run's quality summary as JSON, next to its reports."""
         try:
-            output_path = config.get("output_path") or self._default_summary_path()
-            output_format = config.get("format", "json")
-
-            logger.info(f"Persisting global quality summary to {output_path} ({output_format})")
+            output_path = self._default_summary_path()
+            logger.info(f"Persisting global quality summary to {output_path}.json")
 
             summary = {
                 "timestamp": time.time(),
@@ -412,11 +394,8 @@ class BaseExecutor:
 
             Path(output_path).parent.mkdir(parents=True, exist_ok=True)
 
-            with open(f"{output_path}.{output_format}", "w") as f:
-                if output_format == "json":
-                    json.dump(summary, f, indent=2, default=str)
-                else:
-                    f.write(str(summary))
+            with open(f"{output_path}.json", "w") as f:
+                json.dump(summary, f, indent=2, default=str)
 
             logger.info("Global quality summary persisted successfully")
 

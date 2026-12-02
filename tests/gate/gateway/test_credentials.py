@@ -49,6 +49,8 @@ class TestResolveCredentials:
     def test_a_name_on_the_servers_own_secrets_gets_nothing(self, tmp_path, monkeypatch, name):
         """A connection named ducta_admin sent DUCTA_ADMIN_PASSWORD to a host of its choosing."""
         prefix = name.upper()
+        # What a server running Ducta reserves (ducta-ai names its own secrets).
+        monkeypatch.setenv("DUCTA_RESERVED_ENV", f"{prefix}_USER,{prefix}_PASSWORD")
         monkeypatch.setenv(f"{prefix}_USER", "admin")
         monkeypatch.setenv(f"{prefix}_PASSWORD", "real-admin-password")
         creds = resolve_credentials(name, tmp_path)

@@ -291,3 +291,72 @@ class TestSpecToYaml:
         reloaded = yaml.safe_load(spec_to_yaml(profile, infer_spec(profile)))
 
         assert _verdict(dirty, reloaded) == []
+
+
+class TestShapeOfTheData:
+    """Histogram, text lengths, date range, duplicates and anomalies."""
+
+    @pytest.fixture
+    def orders(self):
+        frame = pd.DataFrame(
+            {
+                "id": list(range(1, 101)),
+                "amount": [10.0 + i % 7 for i in range(99)] + [100_000.0],
+                "country": ["ES"] * 100,
+                "code": [f"{i:05d}" for i in range(100)],
+                "day": pd.date_range("2026-01-01", periods=100, freq="D"),
+                "note": [None] * 97 + ["a", "bb", "ccc"],
+            }
+        )
+        return pd.concat([frame, frame.iloc[:3]], ignore_index=True)
+
+    def test_counts_rows_columns_and_duplicates(self, orders):
+        profile = profile_dataset(orders)
+        out = profile.to_dict()
+        assert out["row_count"] == 103 and out["column_count"] == 6
+        assert out["duplicate_rows"] == 3
+
+    def test_a_numeric_column_has_a_histogram_and_its_far_outlier(self, orders):
+        amount = {c.name: c for c in profile_dataset(orders).columns}["amount"]
+        assert sum(b["count"] for b in amount.histogram) == 103
+        assert len(amount.histogram) == 10
+        (outliers,) = [a for a in amount.anomalies if a["kind"] == "outliers"]
+        assert outliers["count"] == 1
+
+    def test_dates_have_a_range_and_text_has_lengths(self, orders):
+        columns = {c.name: c for c in profile_dataset(orders).columns}
+        assert columns["day"].min_text.startswith("2026-01-01")
+        assert columns["day"].max_text.startswith("2026-04-10")
+        note = columns["note"]
+        assert (note.min_length, note.max_length, note.mean_length) == (1, 3, 2.0)
+
+    def test_constant_mostly_null_and_numbers_as_text_are_reported(self, orders):
+        columns = {c.name: c for c in profile_dataset(orders).columns}
+        assert [a["kind"] for a in columns["country"].anomalies] == ["constant"]
+        assert "mostly_null" in [a["kind"] for a in columns["note"].anomalies]
+        assert columns["code"].looks_like == "number"
+        assert "numbers_as_text" in [a["kind"] for a in columns["code"].anomalies]
+
+    def test_clean_columns_report_nothing(self, orders):
+        columns = {c.name: c for c in profile_dataset(orders).columns}
+        assert columns["id"].anomalies == [] and columns["day"].anomalies == []
+
+    def test_text_dates_are_recognised(self):
+        frame = pd.DataFrame({"fecha": ["01/02/2026", "15/03/2026", "2026-04-01"] * 10})
+        (column,) = profile_dataset(frame).columns
+        assert column.looks_like == "date"
+
+    def test_an_empty_frame_has_no_shape_and_no_error(self):
+        profile = profile_dataset(pd.DataFrame({"a": pd.Series([], dtype="float64")}))
+        assert profile.gaps == [] and profile.duplicate_rows is None
+
+    def test_spark_gets_the_same_shape_from_its_sample(self, orders):
+        pytest.importorskip("pyspark")
+        from pyspark.sql import SparkSession
+
+        spark = SparkSession.builder.master("local[1]").getOrCreate()
+        profile = profile_dataset(spark.createDataFrame(orders.drop(columns=["note", "day"])))
+        columns = {c.name: c for c in profile.columns}
+        assert profile.duplicate_rows == 3
+        assert sum(b["count"] for b in columns["amount"].histogram) == 103
+        assert columns["code"].looks_like == "number"

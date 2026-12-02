@@ -177,7 +177,7 @@ def _governance_problems() -> list:
     that protects nothing): advice, never a reason to fail. Empty when the project in the
     working directory does not load as a v2 project."""
     try:
-        from ducta.project_store.governance import governance_problems
+        from ducta.setting.governance import governance_problems
         from ducta.setting.project.loader import validate_project
 
         return governance_problems(validate_project(Path.cwd()))

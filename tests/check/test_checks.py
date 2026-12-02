@@ -47,25 +47,15 @@ class TestDuplicates:
 class TestRange:
     def test_within_range(self):
         df = pd.DataFrame({"v": [1, 2, 3]})
-        assert run_check("range", df, column="v", min_val=0, max_val=10).passed
+        assert run_check("range", df, column="v", min=0, max=10).passed
 
     def test_out_of_range_fails(self):
         df = pd.DataFrame({"v": [1, 2, 3]})
-        assert not run_check("range", df, column="v", min_val=0, max_val=2).passed
+        assert not run_check("range", df, column="v", min=0, max=2).passed
 
     def test_missing_column_param_fails(self):
         df = pd.DataFrame({"v": [1, 2, 3]})
         assert not run_check("range", df).passed
-
-    def test_within_range_min_max_keys(self):
-        # Regression: README.md / docs/quality.rst document 'min'/'max' (matching
-        # RowCountCheck's convention) — these must work, not just 'min_val'/'max_val'.
-        df = pd.DataFrame({"v": [1, 2, 3]})
-        assert run_check("range", df, column="v", min=0, max=10).passed
-
-    def test_out_of_range_fails_min_max_keys(self):
-        df = pd.DataFrame({"v": [1, 2, 3]})
-        assert not run_check("range", df, column="v", min=0, max=2).passed
 
 
 class TestNullRate:

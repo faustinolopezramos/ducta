@@ -48,9 +48,7 @@ from ducta.redaction import redact_text
 # registered), each only when set.
 # 1.11: ``started_by`` — who started the run: ``{"via": "server", "user_id": ...}`` (the
 # API server's user; no id when auth is off) or ``{"via": "cli", "user": <OS user>}``.
-# 1.12: ``compiled_from`` — for a pipeline compiled from an intent (ADR-0002): the
-# intent and lock hashes, the model, who edited the code last, what was verified
-# before it was applied, and whether the code that ran matches the lock. Only when set.
+# 1.12: ``compiled_from``, written by Ducta 0.4 development builds; no longer written.
 SCHEMA_VERSION = "1.12"
 _HASH_PREFIX = "sha256:"
 _SIG_PREFIX = "hmac-sha256:"
@@ -69,9 +67,15 @@ def signed_by_server() -> bool:
 
 
 def resolve_signing_key(context: Any) -> Optional[bytes]:
-    """Optional HMAC signing key from ``DUCTA_CERTIFICATE_KEY`` or config; None if unset."""
+    """The key certificates are signed with: an Ed25519 private key PEM when
+    ``DUCTA_CERTIFICATE_PRIVATE_KEY`` names one (:mod:`ducta.core.signing`), else the
+    HMAC key from ``DUCTA_CERTIFICATE_KEY`` or config; None if neither is set."""
     from ducta.core.settings import CoreSettings
+    from ducta.core.signing import private_key_from_env
 
+    private = private_key_from_env()
+    if private is not None:
+        return private
     key = os.environ.get(_SIGNING_KEY_ENV)
     if not key:
         key = CoreSettings.from_context(context).certificate_signing_key
@@ -208,7 +212,6 @@ class RunCertificate:
     reproduction_of: Optional[str] = None
     triggered_by: Optional[Dict[str, Any]] = None
     started_by: Optional[Dict[str, Any]] = None
-    compiled_from: Optional[Dict[str, Any]] = None
     evidence_complete: bool = True
     evidence_gaps: List[str] = field(default_factory=list)
     signed: bool = False
@@ -254,8 +257,6 @@ class RunCertificate:
             data["triggered_by"] = self.triggered_by
         if self.started_by:
             data["started_by"] = self.started_by
-        if self.compiled_from:
-            data["compiled_from"] = self.compiled_from
         return data
 
     def compute_hash(self) -> str:
@@ -263,8 +264,14 @@ class RunCertificate:
         return _sha256(_canonical_json(self.content()))
 
     def sign(self, key: bytes) -> None:
-        """Attach an HMAC-SHA256 signature over the certificate hash (attribution)."""
+        """Attach a signature over the certificate hash: Ed25519 when *key* is a private
+        key PEM, HMAC-SHA256 otherwise (attribution)."""
+        from ducta.core.signing import ed25519_sign, is_pem
+
         self.signed = True
+        if is_pem(key):
+            self.signature, self.key_id = ed25519_sign(key, self.compute_hash())
+            return
         digest = hmac.new(key, self.compute_hash().encode("utf-8"), hashlib.sha256).hexdigest()
         self.signature = _SIG_PREFIX + digest
         self.key_id = key_id_of(key)
@@ -307,12 +314,6 @@ def _reproduction_of(context: Any) -> Optional[str]:
     """The run id a ``--reproduce`` run re-runs (set by ``core.scratch``), else None."""
     value = getattr(context, "reproduction_of", None)
     return value if isinstance(value, str) and value else None
-
-
-def _compiled_from(context: Any) -> Optional[Dict[str, Any]]:
-    """The intent a pipeline was compiled from (set by ``ducta.intent.guard``), else None."""
-    value = getattr(context, "compiled_from", None)
-    return dict(value) if isinstance(value, dict) and value else None
 
 
 def _triggered_by(context: Any) -> Optional[Dict[str, Any]]:
@@ -388,7 +389,6 @@ def build_certificate(
         reproduction_of=_reproduction_of(context),
         triggered_by=_triggered_by(context),
         started_by=_started_by(context),
-        compiled_from=_compiled_from(context),
         evidence_complete=ledger.evidence_complete,
         evidence_gaps=ledger.record_failures,
         evidence_level=_evidence_level(context),
@@ -679,6 +679,33 @@ def verify_certificate_data(
             signature="present (no key)",
             level=LEVEL_INTEGRITY,
             policy_satisfied=not policy_signed,
+        )
+    from ducta.core.signing import ED25519_PREFIX, ed25519_verify, is_pem
+
+    if str(stored_sig).startswith(ED25519_PREFIX) or is_pem(signing_key):
+        if not (str(stored_sig).startswith(ED25519_PREFIX) and is_pem(signing_key)):
+            return VerifyResult(
+                ok=False,
+                run_id=run_id,
+                reason=(
+                    "the signature and the key are of different kinds (Ed25519 needs the "
+                    "public key PEM: --public-key; HMAC needs DUCTA_CERTIFICATE_KEY)"
+                ),
+                signature="invalid",
+            )
+        if ed25519_verify(signing_key, stored, str(stored_sig)):
+            return VerifyResult(
+                ok=True,
+                run_id=run_id,
+                reason="hash matches and Ed25519 signature valid — untampered, verified with a public key",
+                signature="valid (ed25519)",
+                level=LEVEL_AUTHENTICATED,
+            )
+        return VerifyResult(
+            ok=False,
+            run_id=run_id,
+            reason="Ed25519 signature does not match — certificate or signature was altered",
+            signature="invalid",
         )
     expected = (
         _SIG_PREFIX + hmac.new(signing_key, stored.encode("utf-8"), hashlib.sha256).hexdigest()

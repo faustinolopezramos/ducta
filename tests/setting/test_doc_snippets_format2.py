@@ -27,7 +27,7 @@ DOCS = [
     *sorted((ROOT / "docs").glob("*.rst")),
     *sorted((ROOT / "docs" / "tutorials").glob("*.rst")),
     *sorted((ROOT / "src" / "ducta").glob("*/README.md")),
-    *sorted((ROOT / "src" / "ducta" / "skills" / "ducta" / "references").glob("*.md")),
+    *sorted((ROOT / "src" / "ducta" / "console" / "skills" / "ducta" / "references").glob("*.md")),
 ]
 _HEADER = re.compile(
     r"^#\s*(ducta\.yaml|catalog\.yaml|catalog/[\w.-]+\.yaml|quality/profiles\.yaml"
@@ -102,12 +102,6 @@ def test_snippet_validates(where, kind, block):
 
         for search in data.values():
             HyperparamConfig.from_dict(search)
-    elif kind.startswith("intents/"):
-        from ducta.intent.spec import parse_intent
-
-        name = kind.split("/", 1)[1].split(".", 1)[0]
-        intent, problems = parse_intent(name, data)
-        assert intent is not None, problems
     else:
         PipelineFile.model_validate(data)
 

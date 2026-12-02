@@ -136,6 +136,7 @@ _TRANSFORM_KEYS = {
 }
 _INGEST_KEYS = ("source", "sources", "table", "query", "columns", "where", "incremental", "options")
 _HANDLED = {
+    "stages",
     "module",
     "function",
     "input",
@@ -221,9 +222,12 @@ def decompile_node(
         handled = set(node)  # the stream block carries everything else
     else:
         module, function = node.get("module"), node.get("function")
-        if not isinstance(module, str) or not isinstance(function, str):
-            problems.append(f"{where}: needs 'module' and 'function' strings to become 'run'")
-        out["run"] = f"{module}:{function}"
+        if isinstance(node.get("stages"), list):
+            out["steps"] = [dict(step) for step in node["stages"]]
+        else:
+            if not isinstance(module, str) or not isinstance(function, str):
+                problems.append(f"{where}: needs 'module' and 'function' strings to become 'run'")
+            out["run"] = f"{module}:{function}"
         raw_input = node.get("input")
         out["inputs"] = dict(raw_input) if isinstance(raw_input, dict) else _as_list(raw_input)
         handled = _HANDLED | set(_TRANSFORM_KEYS)

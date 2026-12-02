@@ -744,6 +744,9 @@ class NodeExecutor:
 
     def _set_scheduler_pool(self, node_name: str) -> None:
         """Bind the current worker thread to a per-node FAIR scheduler pool."""
+        started = getattr(self.context, "has_spark_session", None)
+        if callable(started) and not started():
+            return  # never start Spark just to name a pool (a pandas pipeline has none)
         spark = getattr(self.context, "spark", None)
         if spark is None:
             return

@@ -45,6 +45,7 @@ Ducta Check is the validation layer, implementing:
 *   **Two-phase runners**: `SanityPhaseRunner` (pre-execution, fail-fast) and `ValidationPhaseRunner` (post-execution, gate-aware) orchestrate check execution and reporting (`engine.py`).
 *   **Quality Gates**: `QualityGateEvaluator` computes a weighted score and evaluates `max_errors`, `max_warnings`, `min_pass_rate`, `score_threshold`, and `required_checks`, producing a `GateResult` with a `behavior` (`skip_downstream` | `stop_all` | `warn_only`) (`gate.py`).
 *   **Profiles & auto-tuning**: reusable named check bundles and `ThresholdAdvisor`/`apply_auto_tune` for data-driven thresholds (`profiles.py`, `advisor.py`).
+*   **Profiling** (public: `ducta.profile_dataset`): rows, columns, duplicate rows, nulls, distinct values, key candidates, ranges, histograms, text lengths and anomalies of a frame; `infer_spec` proposes the checks it already satisfies (`profiling.py`, `ducta profile`).
 *   **Persistence**: `QualityOutputManager` + pluggable `StorageBackend`s persist reports (parquet/delta/json/csv) with a `QualityService` facade (`output_manager.py`, `storage.py`, `service.py`).
 
 ### Built-in checks

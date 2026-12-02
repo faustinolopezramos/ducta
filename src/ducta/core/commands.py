@@ -204,11 +204,18 @@ class NodeCommand(Command):
                 inputs = _guarded_to_pandas(self.input_dfs, self.node_name, max_rows)
 
             args, input_kwargs = self._bind_inputs(inputs)
-            result = self.function(
-                *args,
-                **input_kwargs,
-                **_date_kwargs(self.function, self.start_date, self.end_date),
-            )
+            steps = node_config.get("stages")
+            if steps is not None:
+                # Declarative steps (ducta.core.stages): the runner gets them, and the inputs
+                # by name; no user code runs.
+                runner: Any = self.function
+                result = runner(stages=steps, inputs=input_kwargs, node_name=self.node_name)
+            else:
+                result = self.function(
+                    *args,
+                    **input_kwargs,
+                    **_date_kwargs(self.function, self.start_date, self.end_date),
+                )
 
             result = _maybe_convert_vectorized_result(
                 result, is_vectorized, getattr(self, "spark", None), self.input_dfs, self.node_name

@@ -98,10 +98,10 @@ class TestQualitySummary:
         executor = _executor(
             context=SimpleNamespace(quality_output_paths=self.OUTPUTS),
             settings=SimpleNamespace(
-                random_seed=None,
-                quality={"global_summary": {"enabled": True, "output_path": str(target)}},
+                random_seed=None, quality={"output": {"global_summary": True}}
             ),
         )
+        executor._default_summary_path = lambda: str(target)
         executor._aggregate_and_persist_quality_summary()
         summary = json.loads((tmp_path / "summary" / "global.json").read_text())
         assert summary["total_outputs"] == 3
@@ -160,9 +160,9 @@ class TestQualitySummary:
     def test_a_write_failure_never_fails_the_run(self, tmp_path, logs):
         blocker = tmp_path / "file"
         blocker.write_text("x")
-        _executor()._persist_global_quality_summary(
-            {"validation": self.OUTPUTS[:1]}, {}, {"output_path": str(blocker / "sub" / "s")}
-        )
+        executor = _executor()
+        executor._default_summary_path = lambda: str(blocker / "sub" / "s")
+        executor._persist_global_quality_summary({"validation": self.OUTPUTS[:1]}, {})
         assert any("Failed to persist global quality summary" in line for line in logs)
 
 

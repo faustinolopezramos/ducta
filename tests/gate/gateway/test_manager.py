@@ -164,7 +164,6 @@ class TestCircuitBreakerIntegration:
         mock_create.return_value = MagicMock()
         conn = cm.get("db")
         assert conn._breaker is None
-        assert cm.is_circuit_open("db") is False
 
     @patch("ducta.gate.gateway.manager.ConnectionManager._create_connector")
     def test_breaker_enabled_via_sources_yaml(self, mock_create, temp_dir):
@@ -183,7 +182,7 @@ class TestCircuitBreakerIntegration:
         assert conn._breaker is not None
         conn.test_connection()
         conn.test_connection()
-        assert cm.is_circuit_open("db") is True
+        assert conn._breaker.is_open() is True
 
     @patch("ducta.gate.gateway.manager.ConnectionManager._create_connector")
     def test_test_connection_raises_when_circuit_open(self, mock_create, temp_dir):
@@ -222,7 +221,7 @@ class TestCircuitBreakerIntegration:
         conn = cm.get("db")
         for _ in range(5):
             conn.test_connection()
-        assert cm.is_circuit_open("db") is False
+        assert conn._breaker.is_open() is False
 
 
 class TestPrefetchDrivers:

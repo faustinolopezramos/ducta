@@ -53,6 +53,7 @@ class InputLoader(BaseIO):
         """Initialize the InputLoader (a Context or a dict: gate reads either)."""
         super().__init__(context)
         self.reader_factory = ReaderFactory(context)
+        self._factories: Dict[str, ReaderFactory] = {}  # engine -> factory, besides Spark's
         self._verify_format_dependencies()
 
     def load_inputs(
@@ -100,6 +101,18 @@ class InputLoader(BaseIO):
             # A sample run: the node sees the first N rows of each input.
             loaded = [sample(df, int(sample_rows)) for df in loaded]
         return loaded
+
+    def _reader_factory(self, config: Dict[str, Any]) -> ReaderFactory:
+        """The factory of this dataset's engine (``engine``, else ``settings.engine``)."""
+        from ducta.gate.factories import engine_for
+
+        engine = engine_for(config, self.context_manager)
+        if engine == "spark":
+            return self.reader_factory
+        factories = self.__dict__.setdefault("_factories", {})
+        if engine not in factories:
+            factories[engine] = ReaderFactory(self.context, engine=engine)
+        return cast(ReaderFactory, factories[engine])
 
     @staticmethod
     def _is_query_format(config: Dict[str, Any]) -> bool:
@@ -209,7 +222,7 @@ class InputLoader(BaseIO):
         if not format_name:
             raise ReadOperationError(f"Format not specified for dataset '{input_key}'")
 
-        reader = self.reader_factory.get_reader(format_name)
+        reader = self._reader_factory(config).get_reader(format_name)
 
         if self._is_query_format(config):
             return reader.read("", config)

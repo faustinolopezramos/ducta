@@ -95,11 +95,6 @@ class ConnectionManager:
         if breaker is not None:
             breaker.record_failure()
 
-    def is_circuit_open(self, source_name: str) -> bool:
-        """True if the source's circuit breaker is open (disabled sources always False)."""
-        breaker = self._breakers.get(source_name)
-        return bool(breaker and breaker.is_open())
-
     def _load_config(self) -> Dict[str, Any]:
         """Load configuration from file (auto-detect format)."""
         suffix = self.config_path.suffix.lower()

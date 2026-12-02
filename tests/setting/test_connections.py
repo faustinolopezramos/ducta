@@ -158,11 +158,12 @@ class TestIngestionService:
             svc.create_connection(spec)
 
     @pytest.mark.parametrize("name", ["ducta_admin", "ducta_smtp"])
-    def test_a_name_on_the_servers_own_secrets_is_refused(self, temp_dir, name):
+    def test_a_name_on_the_servers_own_secrets_is_refused(self, temp_dir, name, monkeypatch):
         """Its credentials would be DUCTA_ADMIN_PASSWORD — the server's admin login."""
+        monkeypatch.setenv("DUCTA_RESERVED_ENV", "DUCTA_ADMIN_PASSWORD,DUCTA_SMTP_PASSWORD")
         (temp_dir / "config").mkdir()
         spec = ConnectionSpec(name, "postgresql", "attacker.example", 5432, "d", "u", "p")
-        with pytest.raises(IngestionServiceError, match="the Ducta server's own"):
+        with pytest.raises(IngestionServiceError, match="reserved"):
             IngestionService(str(temp_dir)).create_connection(spec)
         assert not (temp_dir / ".env").exists()
 

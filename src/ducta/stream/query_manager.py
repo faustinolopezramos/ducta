@@ -936,15 +936,6 @@ class StreamingQueryManager:
         """Sanitize a user-supplied path component to prevent directory traversal."""
         return CheckpointManager.sanitize_path_component(component)
 
-    @staticmethod
-    def _build_checkpoint_path(
-        checkpoint_base: str,
-        pipeline_name: str,
-        node_name: str,
-    ) -> str:
-        """Build the full checkpoint path from base and identifiers."""
-        return CheckpointManager.build_checkpoint_path(checkpoint_base, pipeline_name, node_name)
-
     def _determine_checkpoint_base(self, base_checkpoint: Optional[str]) -> str:
         """Determine the base directory for checkpoints."""
         return self.checkpoint_manager.determine_checkpoint_base(base_checkpoint)

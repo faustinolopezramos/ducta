@@ -197,13 +197,13 @@ class IngestionService:
             raise IngestionServiceError(
                 f"Connection '{spec.name}' already exists (use overwrite to replace)"
             )
-        from ducta.server_secrets import is_server_secret
+        from ducta.reserved_env import is_reserved as is_server_secret
 
         prefix = spec.name.upper()
         if is_server_secret(f"{prefix}_USER") or is_server_secret(f"{prefix}_PASSWORD"):
             raise IngestionServiceError(
                 f"Connection '{spec.name}' would keep its credentials under "
-                f"{prefix}_USER / {prefix}_PASSWORD, which are the Ducta server's own. "
+                f"{prefix}_USER / {prefix}_PASSWORD, which are reserved (the server's own). "
                 "Pick another name."
             )
         # Credentials live under NAME.upper(): names that differ only in case would
@@ -239,6 +239,50 @@ class IngestionService:
 
         logger.info("Ingestion connection '{}' saved to {}", spec.name, self.config_path)
         return self.get_connection(spec.name)
+
+    def declare_source(
+        self,
+        name: str,
+        source_type: str,
+        host: str,
+        port: int,
+        database: str,
+        *,
+        description: Optional[str] = None,
+        overwrite: bool = True,
+    ) -> Dict[str, Any]:
+        """Write a source's entry in the sources file **without credentials**: whoever starts
+        the run gives them in the environment (``<NAME>_USER`` / ``<NAME>_PASSWORD``, read
+        first by :func:`ducta.gate.gateway.credentials.resolve_credentials`). Nothing is
+        written to ``.env``: the platform that owns the secret injects it per run."""
+        spec = ConnectionSpec(name, source_type, host, int(port), database, "-", "-", description)
+        spec.validate()
+        config = self._load_sources()
+        if name in config["sources"] and not overwrite:
+            raise IngestionServiceError(f"Connection '{name}' already exists")
+        entry: Dict[str, Any] = {
+            "type": source_type,
+            "host": host,
+            "port": int(port),
+            "database": database,
+        }
+        if description:
+            entry["description"] = description
+        config["sources"][name] = entry
+        self._save_sources(config)
+        return self.get_connection(name)
+
+    def credentials_from_dotenv(self, name: str) -> Optional[Dict[str, str]]:
+        """The login a source keeps in the project's ``.env`` (``None`` when it has none)."""
+        from ducta.gate.gateway.credentials import read_dotenv
+
+        values = read_dotenv(self.env_path) if self.env_path.exists() else {}
+        user, password = values.get(f"{name.upper()}_USER"), values.get(f"{name.upper()}_PASSWORD")
+        return {"username": user, "password": password} if user and password else None
+
+    def forget_dotenv_credentials(self, name: str) -> None:
+        """Remove a source's login from the project's ``.env`` (after it moved elsewhere)."""
+        self._drop_credentials(name)
 
     def delete_connection(self, name: str) -> None:
         """Remove a connection from sources.yaml, and its login from the project's .env."""

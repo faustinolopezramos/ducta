@@ -24,7 +24,7 @@ import os
 import threading
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, List, Optional, cast
+from typing import Any, Optional, cast
 
 from loguru import logger
 
@@ -55,11 +55,6 @@ class StorageBackend(ABC):
     @abstractmethod
     def exists(self, key: str) -> bool:
         """Return True if object key exists."""
-        pass
-
-    @abstractmethod
-    def list_objects(self, prefix: str = "") -> List[str]:
-        """List all object keys under prefix."""
         pass
 
 
@@ -100,25 +95,6 @@ class LocalStorageBackend(StorageBackend):
     def exists(self, key: str) -> bool:
         target = self._resolve_path(key)
         return target.is_file()
-
-    def list_objects(self, prefix: str = "") -> List[str]:
-        """List object keys starting with *prefix*."""
-        clean_prefix = prefix.lstrip("/")
-
-        base = self._resolve_path(clean_prefix) if clean_prefix else self.root_dir
-        if not base.is_dir():
-            base = base.parent
-        if not base.is_dir() or (base != self.root_dir and self.root_dir not in base.parents):
-            return []
-
-        results: List[str] = []
-        for p in base.rglob("*"):
-            if not p.is_file():
-                continue
-            rel = str(p.relative_to(self.root_dir))
-            if rel.startswith(clean_prefix):
-                results.append(rel)
-        return sorted(results)
 
 
 class S3StorageBackend(StorageBackend):
@@ -196,18 +172,6 @@ class S3StorageBackend(StorageBackend):
                 return False
             logger.error("S3 head_object failed for '{}' (not a 404): {}", full, exc)
             raise
-
-    def list_objects(self, prefix: str = "") -> List[str]:
-        full_prefix = self._full_key(prefix)
-        paginator = self._get_client().get_paginator("list_objects_v2")
-        keys: List[str] = []
-        for page in paginator.paginate(Bucket=self.bucket, Prefix=full_prefix):
-            for obj in page.get("Contents", []):
-                k = obj["Key"]
-                if self.prefix and k.startswith(self.prefix + "/"):
-                    k = k[len(self.prefix) + 1 :]
-                keys.append(k)
-        return sorted(keys)
 
 
 _storage_instance: Optional[StorageBackend] = None

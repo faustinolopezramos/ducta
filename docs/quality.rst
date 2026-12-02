@@ -720,6 +720,32 @@ silently check nothing. ``ducta quality validate-config --node NAME`` checks a
 node's checks and profiles without reading data, and
 ``ducta profile --input FILE`` proposes the checks a dataset already satisfies.
 
+.. _profiling-a-dataset:
+
+Profiling a dataset
+-------------------
+
+``ducta.profile_dataset(df, dataset_name=..., sample_rows=...)`` describes a
+pandas, Spark or polars frame and returns a ``DatasetProfile``;
+``profile.to_dict()`` is plain JSON:
+
+- per dataset: ``row_count`` (always the full count), ``column_count``,
+  ``duplicate_rows``, ``sampled``/``sample_rows``, and ``gaps`` (what could not
+  be measured, and why);
+- per column: type, nulls, distinct values (``None`` past the scan cap),
+  ``is_key_candidate`` (unique and complete), the 10 most frequent values;
+  numbers: min, max, p01, p99, mean, standard deviation and a 10-bin
+  ``histogram``; dates: ``min_text``/``max_text``; text: ``min_length``,
+  ``max_length``, ``mean_length`` and ``looks_like`` (``number`` or ``date``
+  when 95 % of the values have that shape);
+- ``anomalies``, findings rather than verdicts: ``constant``, ``mostly_null``
+  (95 % or more missing), ``outliers`` (beyond 3 × the interquartile range),
+  ``numbers_as_text``, ``dates_as_text``.
+
+With ``sample_rows``, only ``row_count`` is exact. On Spark the histogram,
+lengths, duplicates and anomalies are measured on a pandas sample of at most
+100 000 rows.
+
 Custom checks
 -------------
 

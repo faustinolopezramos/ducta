@@ -722,13 +722,6 @@ class ExperimentTracker:
         logger.info(f"Run {run_id}: Logged artifact to {full_destination}")
         return artifact_metadata.path
 
-    def set_tag(self, run_id: str, key: str, value: str) -> None:
-        """Set tag on run."""
-        with self._runs_lock:
-            run = self._get_active_run(run_id)
-            run.tags[key] = value
-        logger.debug(f"Run {run_id}: Set tag {key}={value}")
-
     def end_run(self, run_id: str, status: RunStatus = RunStatus.COMPLETED) -> Run:
         """
         End run and persist to storage.
@@ -1020,31 +1013,6 @@ class ExperimentTracker:
                 continue
 
         return matching_runs
-
-    def download_artifact(
-        self,
-        run_id: str,
-        artifact_path: str,
-        local_destination: str,
-    ) -> None:
-        """
-        Download artifact from run.
-        Verifies that the artifact path belongs to this run before downloading.
-        """
-        expected_prefix = f"{self.tracking_path}/artifacts/{run_id}"
-        if not artifact_path.startswith(expected_prefix):
-            try:
-                run = self.get_run(run_id)
-                if artifact_path not in run.artifacts:
-                    logger.warning(
-                        f"Artifact '{artifact_path}' is not registered under run '{run_id}'. "
-                        f"Proceeding with download but ownership could not be verified."
-                    )
-            except Exception:  # noqa: BLE001 — ignored: tracking must never fail the run
-                pass  # If run cannot be loaded, proceed with best-effort download
-
-        self.storage.read_artifact(artifact_path, local_destination)
-        logger.info(f"Downloaded artifact from run {run_id} to {local_destination}")
 
     def _flush_metrics(self, run_id: str) -> bool:
         """

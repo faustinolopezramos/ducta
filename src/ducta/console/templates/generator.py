@@ -299,7 +299,7 @@ def transform(
         # to catch. Each cleaning step should only remove the defect it owns.
         cleaned = (
             cleaned.filter(f"{VALUE_COLUMN} IS NULL OR {VALUE_COLUMN} >= 0")
-            if hasattr(cleaned, "filter")
+            if hasattr(cleaned, "rdd")  # Spark (a pandas frame has .filter too: columns)
             else cleaned[cleaned[VALUE_COLUMN].isna() | (cleaned[VALUE_COLUMN] >= 0)]
         )
     after = _row_count(cleaned)

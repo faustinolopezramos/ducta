@@ -84,6 +84,14 @@ class TestConfigValidation:
         assert "unknown parameter 'colums' (did you mean 'columns'?)" in text
         assert "pipelines/p.yaml:" in text
 
+    def test_the_old_range_and_freshness_aliases_are_unknown(self, tmp_path):
+        quality = "{range: {column: v, min_val: 0}, freshness: {timestamp_column: t}}"
+        with pytest.raises(ProjectConfigError) as exc:
+            validate_project(_project(tmp_path, quality))
+        text = str(exc.value)
+        assert "unknown parameter 'min_val' (did you mean 'min'?)" in text
+        assert "unknown parameter 'timestamp_column'" in text
+
     def test_a_wrong_type_is_reported_where_it_is_written(self, tmp_path):
         with pytest.raises(ProjectConfigError) as exc:
             validate_project(_project(tmp_path, "{null_rate: {threshold: 5}}"))
