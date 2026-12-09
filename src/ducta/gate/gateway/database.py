@@ -41,10 +41,10 @@ from ducta.gate.gateway.source_errors import LandError, SourceUnreachable
 
 #: kind -> (SQLAlchemy driver, default port, Python module the driver needs, extra to install).
 DRIVERS: Dict[str, Dict[str, Any]] = {
-    "postgresql": {"driver": "postgresql+psycopg2", "port": 5432, "module": "psycopg2", "extra": None},
+    "postgresql": {"driver": "postgresql+psycopg2", "port": 5432, "module": "psycopg2", "extra": "ingest"},
     "mysql": {"driver": "mysql+pymysql", "port": 3306, "module": "pymysql", "extra": "mysql"},
     "sqlserver": {"driver": "mssql+pymssql", "port": 1433, "module": "pymssql", "extra": "sqlserver"},
-    "sqlite": {"driver": "sqlite", "port": None, "module": "sqlite3", "extra": None},
+    "sqlite": {"driver": "sqlite", "port": None, "module": "sqlite3", "extra": "ingest"},
     # Unity Catalog through a SQL warehouse (personal access token or service principal).
     "databricks": {"driver": "databricks", "port": 443, "module": "databricks.sqlalchemy",
                    "extra": "databricks-sql"},
@@ -78,13 +78,23 @@ class DatabaseSpec:
         return {k: v for k, v in vars(self).items() if k not in hidden and v is not None}
 
 
+def _installed(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:  # the parent package of a dotted name is missing
+        return False
+
+
 def check_spec(spec: DatabaseSpec, workspace: Path) -> DatabaseSpec:
     """Validate *spec* (and fill the default port); refuse what CONNECT will not reach."""
     if spec.kind not in DRIVERS:
         raise LandError(f"Unsupported database '{spec.kind}': choose {', '.join(DRIVERS)}.")
     info = DRIVERS[spec.kind]
-    if importlib.util.find_spec(info["module"]) is None:
-        raise LandError(f"{spec.kind} needs its driver: pip install \"ducta[{info['extra']}]\".")
+    missing = [m for m in ("sqlalchemy", info["module"]) if not _installed(m)]
+    if missing:
+        raise LandError(
+            f"{spec.kind} needs {' and '.join(missing)}: pip install \"ducta[{info['extra']}]\"."
+        )
     if spec.kind == "sqlite":
         spec.path = str(_sqlite_file(spec.path, workspace))
         return spec
@@ -199,7 +209,7 @@ class Connector:
             connect_args = {
                 "connect_timeout": 10,
                 "options": f"-c default_transaction_read_only=on -c statement_timeout={ms}",
-                "application_name": "ducta-ai",
+                "application_name": "ducta-server",
             }
             if spec.address:
                 connect_args["hostaddr"] = spec.address

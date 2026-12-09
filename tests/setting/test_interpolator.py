@@ -70,6 +70,31 @@ class TestInterpolate:
             with pytest.raises(ConfigLoadError, match="Refusing to interpolate"):
                 VariableInterpolator.interpolate("${" + var_name + "}", {})
 
+    @pytest.mark.parametrize(
+        "var_name",
+        [
+            "DATABASE_URL",
+            "MLFLOW_TRACKING_URI",
+            "PG_DSN",
+            "AZURE_STORAGE_CONNECTION_STRING",
+            "SLACK_WEBHOOK_URL",
+            "GITHUB_PAT",
+            "PGPASS",
+            "BASIC_AUTH",
+            "azureConnectionString",
+        ],
+    )
+    def test_values_that_carry_a_login_are_rejected(self, var_name):
+        # A URL or connection string holds the password inside it (postgres://u:p@h).
+        with patch.dict(os.environ, {var_name: "postgres://u:S3cr3t@db/x"}, clear=True):
+            with pytest.raises(ConfigLoadError, match="Refusing to interpolate"):
+                VariableInterpolator.interpolate("${" + var_name + "}", {})
+
+    @pytest.mark.parametrize("var_name", ["DATA_ROOT", "TOKENIZER_PATH", "PATH", "SPATIAL_DIR"])
+    def test_names_that_only_look_alike_still_interpolate(self, var_name):
+        with patch.dict(os.environ, {var_name: "/data"}, clear=True):
+            assert VariableInterpolator.interpolate("${" + var_name + "}", {}) == "/data"
+
     def test_ordinary_var_names_still_interpolate(self):
         # Must not false-positive on ordinary path/config variable names.
         with patch.dict(os.environ, {"DATA_ROOT": "/data"}, clear=True):

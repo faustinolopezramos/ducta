@@ -3,7 +3,7 @@
   * No two packages import each other at module level. ``setting`` ↔ ``mlrun`` did
     (``setting.contexts`` → ``mlrun.hyperparams``; ``mlrun.config`` → ``setting``):
     it worked only for as long as the import order happened to.
-  * Nothing in ``ducta`` imports ducta-ai (the AI layer and the web server): it is a
+  * Nothing in ``ducta`` imports ducta-server (the AI layer and the web server): it is a
     separate distribution that depends on this one, never the other way round.
   * The engine does not depend on the layers built on it. ``core`` and ``check``
     imported the CLI's presentation (``console.ux``) to print progress; they now
@@ -164,15 +164,15 @@ def _all_imports(root: Path) -> Iterator[Tuple[str, str]]:
                 yield str(path.relative_to(root.parent)), node.module or ""
 
 
-def test_ducta_never_imports_ducta_ai():
-    # The AI layer and the web server are the separate ducta-ai package, which
+def test_ducta_never_imports_ducta_server():
+    # The AI layer and the web server are the separate ducta-server package, which
     # depends on this one (0.4.0); `ducta ai|ui|server` only say where they went.
     offending = sorted(
         f"{file} -> {module}"
         for file, module in _all_imports(SRC)
-        if module.split(".")[0] == "ducta_ai" or module.startswith(("ducta.api", "ducta.ai"))
+        if module.split(".")[0] == "ducta_server" or module.startswith(("ducta.api", "ducta.ai"))
     )
-    assert offending == [], "ducta-ai is a separate package:\n" + "\n".join(offending)
+    assert offending == [], "ducta-server is a separate package:\n" + "\n".join(offending)
 
 
 def test_no_interface_beyond_the_cli_lives_in_the_engine_tree():

@@ -119,7 +119,9 @@ class TestMLBasic:
     def test_it_installs_the_mlops_extra_and_ignores_models(self, tmp_path):
         root = _generate(tmp_path, TemplateType.ML_BASIC)
         assert "ducta[spark,mlops]" in (root / "requirements.txt").read_text()
-        assert "mlops_data/" in (root / ".gitignore").read_text()
+        ignored = (root / ".gitignore").read_text()
+        # Each environment's registry is under data/<env>/; staging and prod share one.
+        assert "models/" in ignored and "data/shared/" in ignored
 
     def test_the_catalog_contract_matches_the_seed_columns(self, tmp_path):
         root = _generate(tmp_path, TemplateType.ML_BASIC)

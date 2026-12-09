@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes `ducta` (engine + CLI). The web app, its API and the AI layer are the
-# separate ducta-ai package, released from its own repository.
+# separate ducta-server package, released from its own repository.
 on:
   push:
     tags: ["v*"]
@@ -57,7 +57,7 @@ jobs:
           import glob, sys, zipfile
           engine = glob.glob("dist/ducta-[0-9]*.whl")[0]
           leaked = [n for n in zipfile.ZipFile(engine).namelist()
-                    if n.startswith(("ducta/api/", "ducta/ui/", "ducta/ai/", "ducta_ai/"))]
+                    if n.startswith(("ducta/api/", "ducta/ui/", "ducta/ai/", "ducta_server/"))]
           if leaked:
               sys.exit(f"{engine} ships server or AI files — refusing to publish: {leaked[:5]}")
           print(f"{engine}: engine and CLI")

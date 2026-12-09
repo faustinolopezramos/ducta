@@ -75,6 +75,8 @@ class ExitCode(Enum):
     #: Another run holds the lock on an output of this pipeline. Nothing ran;
     #: safe to retry later.
     LOCKED = 7
+    #: Ctrl+C (128 + SIGINT, the shell's convention): told apart from a failure.
+    INTERRUPTED = 130
 
 
 class DuctaError(EngineError):

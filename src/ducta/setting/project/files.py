@@ -38,7 +38,7 @@ import json
 import re
 import tomllib
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Set, Tuple
 
 import yaml  # type: ignore[import-untyped]
 
@@ -76,12 +76,55 @@ def with_a_suffix(root: Path, reference: str) -> Path:
 # ── parsing ──────────────────────────────────────────────────────────────────
 
 
+#: The spellings of ``on`` YAML 1.1 resolves to ``true``.
+_ON_SPELLINGS = frozenset({"on", "On", "ON"})
+
+
+#: The most values one document may hold once its aliases are expanded. A few nested
+#: anchors multiply: nine aliases of nine aliases of… — 441 bytes became 48 million values
+#: and took 6 GB before anything could read them. Real projects stay far below this.
+MAX_YAML_VALUES = 100_000
+
+
+def _expanded_size(node: Any, sizes: Dict[int, int]) -> int:
+    """How many values ``node`` holds with every alias written out (memoized per node)."""
+    known = sizes.get(id(node))
+    if known is not None:
+        return known
+    total = 1
+    if isinstance(node, yaml.MappingNode):
+        for key_node, value_node in node.value:
+            total += _expanded_size(key_node, sizes) + _expanded_size(value_node, sizes)
+    elif isinstance(node, yaml.SequenceNode):
+        for item in node.value:
+            total += _expanded_size(item, sizes)
+    sizes[id(node)] = total
+    return total
+
+
 class _UniqueKeyLoader(yaml.SafeLoader):
-    """``SafeLoader`` that refuses a key written twice in one mapping.
+    """``SafeLoader`` that refuses a key written twice in one mapping, and reads the key
+    ``on`` as that text.
 
     PyYAML keeps the last value, so a second ``quality:`` under ``settings`` silently
     replaced the first one. (TOML already refuses it; JSON is checked below.)
+
+    YAML 1.1 reads a plain ``on`` (also ``On``, ``ON``) as ``true``, so a join written
+    ``on: {id: id}`` had a key ``True`` and no ``on``. Such a key reads as its text (``On``
+    stays ``On``, which validation then names); a value ``on`` stays a boolean.
     """
+
+    def get_single_node(self) -> Any:
+        node = super().get_single_node()
+        if node is not None and _expanded_size(node, {}) > MAX_YAML_VALUES:
+            raise yaml.composer.ComposerError(
+                None,
+                None,
+                f"its anchors and aliases expand to more than {MAX_YAML_VALUES:,} values; "
+                "write the values out, or share them with `defaults:`",
+                node.start_mark,
+            )
+        return node
 
     def construct_mapping(self, node: Any, deep: bool = False) -> Any:
         if isinstance(node, yaml.MappingNode):
@@ -89,6 +132,8 @@ class _UniqueKeyLoader(yaml.SafeLoader):
             for key_node, _ in node.value:
                 if key_node.tag == "tag:yaml.org,2002:merge":
                     continue  # `<<:` merges are meant to be overridden
+                if key_node.tag == "tag:yaml.org,2002:bool" and key_node.value in _ON_SPELLINGS:
+                    key_node.tag = "tag:yaml.org,2002:str"
                 key = self.construct_object(key_node, deep=deep)
                 try:
                     hash(key)
@@ -167,9 +212,9 @@ def index(path: Path, text: str, prefix: Tuple[str, ...], where: Where, rel: str
     """Record ``rel:line`` in ``where`` for the document's keys and list items, under ``prefix``."""
     kind = format_of(path)
     if kind == "YAML":
-        node = yaml.compose(text)
+        node = yaml.compose(text, Loader=_UniqueKeyLoader)  # noqa: S506 — a SafeLoader
         if node is not None:
-            _index_yaml(node, prefix, where, rel)
+            _index_yaml(node, prefix, where, rel, set())
     elif kind == "JSON":
         _JsonIndex(text, where, rel).value(prefix)
     else:
@@ -179,16 +224,20 @@ def index(path: Path, text: str, prefix: Tuple[str, ...], where: Where, rel: str
 # ── YAML ─────────────────────────────────────────────────────────────────────
 
 
-def _index_yaml(node: Any, prefix: Tuple[str, ...], where: Where, rel: str) -> None:
+def _index_yaml(node: Any, prefix: Tuple[str, ...], where: Where, rel: str, seen: Set[int]) -> None:
     where.setdefault(prefix, f"{rel}:{node.start_mark.line + 1}")
+    # An alias is the anchored node itself: its keys were indexed where it was written.
+    if id(node) in seen:
+        return
+    seen.add(id(node))
     if isinstance(node, yaml.MappingNode):
         for key_node, value_node in node.value:
             key = (*prefix, str(key_node.value))
             where[key] = f"{rel}:{key_node.start_mark.line + 1}"
-            _index_yaml(value_node, key, where, rel)
+            _index_yaml(value_node, key, where, rel, seen)
     elif isinstance(node, yaml.SequenceNode):
         for i, item in enumerate(node.value):
-            _index_yaml(item, (*prefix, str(i)), where, rel)
+            _index_yaml(item, (*prefix, str(i)), where, rel, seen)
 
 
 # ── JSON ─────────────────────────────────────────────────────────────────────

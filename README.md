@@ -105,10 +105,9 @@ pip install "ducta[delta]"        # + Delta Lake (time travel, MERGE, streaming 
 pip install "ducta[all]"          # everything above
 ```
 
-**The web app and the AI tools are a separate product.** Since 0.4.0 the web app,
-its REST API and drafting pipelines with a model (Architect, Sentinel) are
-**ducta-ai**, which uses Ducta as its engine: `pip install ducta-ai` (it installs
-`ducta` too). Ducta never needs it.
+**The web app and the AI tools are a separate product, ducta-server**, which runs its
+pipelines with Ducta. Ducta never needs it, and everything in this README works
+without it.
 
 **`databricks` is a separate, mutually exclusive extra.** Use
 `pip install "ducta[databricks]"` *instead of* `[spark]`, never alongside it:
@@ -250,10 +249,17 @@ YAML keeps comments, TOML suits flat settings, JSON suits files written by tools
 `ducta check` reports errors with file and line in all three. Examples in each:
 [File formats](https://ducta.readthedocs.io/en/stable/configuration.html#file-formats).
 
+### Transformations without Python
+
+A node can list declarative `steps` instead of naming a function (`filter`, `derive`,
+`join`, `aggregate`, `deduplicate`… 18 operations), run on Spark or, with
+`ducta[steps]`, on pandas. See
+[Declarative steps](https://ducta.readthedocs.io/en/stable/configuration.html#declarative-steps).
+
 ### Prefer a visual workspace?
 
-The web app is part of ducta-ai (`pip install ducta-ai`, then `ducta-ai ui`): browse
-pipelines, edit configuration, launch runs, and watch logs stream live.
+ducta-server is a separate application with a web interface over Ducta projects:
+browse pipelines, edit configuration, launch runs and watch logs.
 
 ### Working with an AI coding assistant?
 
@@ -386,7 +392,7 @@ it ran correctly.** An honest comparison:
 
 | Instead of Ducta, use… | …when | Ducta's difference |
 |---|---|---|
-| **Airflow / Dagster / Prefect** | You need scheduling, backfills across many pipelines, a multi-team DAG estate. | Ducta has **no scheduler** and does not want one. It is the thing your Airflow task *calls* — see the [Airflow tutorial](https://ducta.readthedocs.io/en/stable/tutorials/airflow_integration.html). It does retry nodes and send alerts (failures, quality gates, slow runs, missed SLAs, stream incidents) for the runs it executes. Dagster overlaps most (assets, checks); it is far more mature and far larger. |
+| **Airflow / Dagster / Prefect** | You need scheduling, backfills across many pipelines, a multi-team DAG estate. | Ducta has **no scheduler** and does not want one. It is the thing your Airflow task *calls* — see the [Airflow tutorial](https://ducta.readthedocs.io/en/stable/tutorials/airflow_integration.html). It does retry nodes; alerts are the job of what runs it (your orchestrator, or ducta-server). Dagster overlaps most (assets, checks); it is far more mature and far larger. |
 | **dbt** | Your transformations are SQL inside a warehouse. | dbt is excellent and Ducta does not compete with it in-warehouse. Ducta is for Spark/Python work — non-SQL transforms, ML steps, streaming — where dbt does not reach. |
 | **Great Expectations / Soda / Pandera** | You want data quality as a standalone, deeply featured product with its own docs and catalog. | Ducta's checks are simpler and fewer, but they live *inside* execution: a gate can stop a run mid-DAG, and the results land in the run certificate automatically rather than in a separate report. |
 | **MLflow / Weights & Biases** | Experiment tracking is your primary need. | Ducta's `mlrun` is self-contained tracking + a model registry wired to pipeline runs, with an optional MLflow bridge. If you already run MLflow, use the bridge rather than switching. |
@@ -489,7 +495,7 @@ Direction, not commitments — Ducta is alpha and priorities move. The
 
 **Shipped in `0.4.0`** (see the CHANGELOG)
 
-- The web app, its API and the AI tools moved to a separate package, ducta-ai.
+- The web app, its API and the AI tools moved to a separate package, ducta-server.
 - Streams read and write catalog datasets by name, and join static tables through
   `lookups`.
 - Stricter configuration: `settings` blocks, `hyperparams.yaml` and quality files

@@ -21,7 +21,7 @@ Where Ducta must never connect on anyone's behalf: a cloud's metadata service
 (link-local addresses, ``metadata.google.internal``…), which hands out the machine's own
 credentials. Every connection Ducta opens goes through here: JDBC sources at run time
 (:class:`ducta.gate.gateway.connector.JDBCConnector`), and the platforms built on Ducta
-(ducta-ai's database connectors and AI providers) use it too.
+(ducta-server's database connectors and AI providers) use it too.
 
 ``DUCTA_PRIVATE_NETWORKS=deny`` also refuses loopback, private and unique-local
 addresses: a shared server then cannot be used to reach, or probe, its own network. The
@@ -46,7 +46,7 @@ _METADATA_ADDRESSES = {
 }
 
 PRIVATE_NETWORKS_ENV = "DUCTA_PRIVATE_NETWORKS"
-#: The name ducta-ai used before the guard moved here; still honoured.
+#: The name ducta-server used before the guard moved here; still honoured.
 LEGACY_PRIVATE_NETWORKS_ENV = "DUCTA_CONNECT_PRIVATE_NETWORKS"
 
 _Address = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
@@ -108,7 +108,8 @@ def reaches_metadata(host: str) -> bool:
 
 
 def private_networks_denied() -> bool:
-    """Whether ``DUCTA_PRIVATE_NETWORKS=deny`` (or ``DUCTA_PRIVATE_NETWORKS=deny``) is set."""
+    """Whether ``DUCTA_PRIVATE_NETWORKS=deny`` (or the older
+    ``DUCTA_CONNECT_PRIVATE_NETWORKS=deny``) is set."""
     value = os.environ.get(PRIVATE_NETWORKS_ENV) or os.environ.get(LEGACY_PRIVATE_NETWORKS_ENV)
     return (value or "allow").strip().lower() == "deny"
 

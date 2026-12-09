@@ -34,6 +34,8 @@ HEADER = """\
 
 Every command and option of the `ducta` CLI. For the full text of one command,
 run `ducta <command> --help`. Options marked *(required)* must be given.
+Every command also takes `-v`/`--verbose` (debug lines too) and `-q`/`--quiet` (errors
+only), before or after the command name.
 
 ## Contents
 """
@@ -67,6 +69,10 @@ def _clean(text: str) -> str:
     return text.replace("|", "\\|")
 
 
+#: Options every command takes (see the header), left out of each command's table.
+_GLOBAL_DESTS = {"verbose", "quiet"}
+
+
 def _options(parser: argparse.ArgumentParser) -> List[str]:
     rows = []
     for action in parser._actions:
@@ -74,6 +80,8 @@ def _options(parser: argparse.ArgumentParser) -> List[str]:
             continue
         if action.help == argparse.SUPPRESS:
             continue
+        if action.dest in _GLOBAL_DESTS:
+            continue  # stated once in the header: every command takes them
         if action.option_strings:
             name = ", ".join(f"`{o}`" for o in action.option_strings)
         else:

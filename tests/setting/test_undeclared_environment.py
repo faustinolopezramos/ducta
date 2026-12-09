@@ -1,7 +1,8 @@
 """``--env`` naming no declared environment runs the base project, and says so as a warning.
 
 ``-e prodx`` (a typo of ``prod``) ran the base configuration and wrote under ``prodx/`` with
-only an INFO line; ``config validate -e prodx`` passed.
+only an INFO line; ``config validate -e prodx`` passed. A name that looks like a typo of a
+declared environment is now refused (exit 3); any other undeclared name warns.
 """
 
 from __future__ import annotations
@@ -63,12 +64,13 @@ def _undeclared(seen):
     return [m for m in seen if "is not declared in ducta.yaml" in m]
 
 
-def test_a_typo_warns_and_suggests_the_close_name(project, warnings):
-    validate_project(project, "prodx")
-    found = _undeclared(warnings)
-    assert len(found) == 1
-    assert "'prodx'" in found[0] and "prod, sandbox" in found[0]
-    assert "Did you mean 'prod'?" in found[0]
+def test_a_typo_is_refused_and_suggests_the_close_name(project, warnings):
+    with pytest.raises(overlay.EnvironmentTypoError) as caught:
+        validate_project(project, "prodx")
+    message = str(caught.value)
+    assert "'prodx'" in message and "prod, sandbox" in message
+    assert "Did you mean 'prod'?" in message
+    assert caught.value.exit_code == 3
 
 
 def test_an_environment_without_a_block_warns_without_a_guess(project, warnings):
@@ -78,8 +80,8 @@ def test_an_environment_without_a_block_warns_without_a_guess(project, warnings)
 
 
 def test_the_warning_is_said_once_per_project_and_environment(project, warnings):
-    validate_project(project, "prodx")
-    validate_project(project, "prodx")
+    validate_project(project, "qa")
+    validate_project(project, "qa")
     assert len(_undeclared(warnings)) == 1
 
 
@@ -90,5 +92,5 @@ def test_declared_or_base_environments_are_quiet(project, warnings, env):
 
 
 def test_the_base_project_still_runs(project, warnings):
-    """Behaviour unchanged: the warning is the only difference."""
-    assert validate_project(project, "prodx") is not None
+    """A name like no declared one: the warning is the only difference."""
+    assert validate_project(project, "qa") is not None

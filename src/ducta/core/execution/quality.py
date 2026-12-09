@@ -334,11 +334,18 @@ class QualityCheckExecutor:
             reporter.render_report(report)
 
             if not report.passed:
-                failed_count = sum(1 for r in report.results if not r.passed)
+                # Reached only when nothing failed the node: errors with no gate raise in
+                # the runner, so what failed here is warnings, or errors a gate let through.
+                failed = [r for r in report.results if not r.passed]
+                errors = sum(1 for r in failed if r.is_error)
+                why = (
+                    f"{errors} of them error(s) the quality gate lets through"
+                    if errors
+                    else "warning severity only"
+                )
                 logger.warning(
-                    f"Data quality: {failed_count} failed check(s) for '{dataset_name}' "
-                    f"(run {report.run_id}); continuing. Set data_quality.fail_fast=true "
-                    "to abort on error-severity failures."
+                    f"Data quality: {len(failed)} failed check(s) for '{dataset_name}' "
+                    f"(run {report.run_id}), {why}; continuing."
                 )
 
             self._deposit_quality_summary(node_name, "data_quality", report)

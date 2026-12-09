@@ -49,7 +49,7 @@ class MLScoringTemplate(BaseTemplate):
     DEFAULT_PIPELINE = "train"
     # The release that generated it: the nodes use persist_model(promote=...).
     REQUIREMENTS = f"ducta[spark,mlops]>={BaseTemplate.this_release()}\n"
-    GITIGNORE_EXTRA = "\n# Models and experiment tracking\nmodels/\nmlops_data/\n"
+    GITIGNORE_EXTRA = "\n# Models and experiment tracking (each environment's are under data/<env>/)\nmodels/\ndata/shared/\n"
 
     def quick_start(self) -> List[str]:
         return [
@@ -87,7 +87,8 @@ settings:
 @@SPARK@@  # Experiments, runs and the model registry the score pipeline reads from.
   mlops_enabled: true
   mlops_required: false
-  mlops_path: mlops_data
+  # One registry per environment: a model trained in dev is not seen, or promoted, in prod.
+  mlops_path: ${paths.output}/${env}/mlops
   mlops:
     # The gate a new model passes to reach production: train's persist_model
     # promotes through it, and so does `ducta model promote`.
@@ -101,10 +102,12 @@ environments:
   dev:
     settings: {log_level: DEBUG}
   staging:
-    # What CI runs (.github/workflows/ml.yml): tracked, like production.
-    settings: {mlops_required: true}
+    # What CI runs (.github/workflows/ml.yml): tracked, like production. It shares
+    # production's registry, so a new model is promoted against the real production one.
+    # On a CI runner, point both at storage they share (a bucket, a volume).
+    settings: {mlops_required: true, mlops_path: "${paths.output}/shared/mlops"}
   prod:
-    settings: {mlops_required: true}
+    settings: {mlops_required: true, mlops_path: "${paths.output}/shared/mlops"}
 """
             + self._sandbox_note()
             + """

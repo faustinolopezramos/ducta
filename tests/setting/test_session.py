@@ -94,8 +94,17 @@ class TestSparkSessionFactory:
             SparkSessionFactory.get_session("unknown")
 
     def test_protected_configs(self):
-        assert "spark.sql.shuffle.partitions" in SparkSessionFactory.PROTECTED_CONFIGS
         assert "spark.executor.memory" in SparkSessionFactory.PROTECTED_CONFIGS
+        assert "spark.sql.variable.substitute" in SparkSessionFactory.PROTECTED_CONFIGS
+
+    def test_shuffle_partitions_is_the_projects_own_setting(self):
+        # It was protected, so `spark_config: {spark.sql.shuffle.partitions: 8}` was
+        # dropped with a warning and every local run used 2.
+        assert "spark.sql.shuffle.partitions" not in SparkSessionFactory.PROTECTED_CONFIGS
+        mock_builder = MagicMock()
+        mock_builder.config.return_value = mock_builder
+        SparkSessionFactory._apply_ml_configs(mock_builder, {"spark.sql.shuffle.partitions": "8"})
+        mock_builder.config.assert_called_once_with("spark.sql.shuffle.partitions", "8")
 
     @patch("ducta.setting.session.SparkSessionFactory._create_local_session")
     def test_get_session_local_with_ml_config(self, mock_create):
@@ -112,7 +121,7 @@ class TestSparkSessionFactory:
     def test_apply_ml_configs_skips_protected(self):
         mock_builder = MagicMock()
         result = SparkSessionFactory._apply_ml_configs(
-            mock_builder, {"spark.sql.shuffle.partitions": "100"}
+            mock_builder, {"spark.executor.memory": "100g"}
         )
         result.config.assert_not_called()
 
@@ -120,12 +129,9 @@ class TestSparkSessionFactory:
         assert SparkSessionFactory.LOCAL_DEFAULT_CONFIGS["spark.sql.shuffle.partitions"] == "2"
 
     def test_apply_local_defaults_not_filtered_by_protected_configs(self):
-        # spark.sql.shuffle.partitions is in PROTECTED_CONFIGS (blocks caller
-        # overrides via ml_config, see test_apply_ml_configs_skips_protected
-        # above), but the framework's own local-mode default must still be
-        # applied — regression test for the local-session shuffle-partitions
-        # bug (local_defaults used to be merged into ml_config and silently
-        # dropped by _apply_ml_configs's protected-config filter).
+        # The framework's own local-mode defaults are applied on their own, not through
+        # _apply_ml_configs and its protected-config filter (they used to be merged into
+        # ml_config and silently dropped).
         mock_builder = MagicMock()
         mock_builder.config.return_value = mock_builder
         result = SparkSessionFactory._apply_configs(

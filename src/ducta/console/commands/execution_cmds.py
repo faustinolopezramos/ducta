@@ -444,7 +444,22 @@ class ExecutionCommands:
                 exec_obj, self.config.pipeline, execution_id, self.config.env
             )
             streams_code = streams_code or code
+        if exec_obj.open_stream_runs():
+            # The process ends here, and the queries with it: a run still waiting for
+            # its stream is stopped now, which seals its certificate. Left open, it
+            # ended with no certificate at all.
+            for execution_id in result.streaming_execution_ids:
+                exec_obj.stop_streaming_pipeline(execution_id, graceful=True)
         sys.stdout.flush()  # the stream's tables (print) before the run's summary
+        if streams_code:
+            # The batch phase succeeded, the stream phase did not: the run did not.
+            # Its summary below used to say "EXECUTION COMPLETED ... successfully".
+            logger.error(
+                "Pipeline '{}' did not complete: its stream phase ended with exit code {}.",
+                self.config.pipeline,
+                streams_code,
+            )
+            return streams_code
         outcome = report_run_outcome(
             result, pipeline=self.config.pipeline, elapsed=time.monotonic() - started
         )
@@ -910,6 +925,14 @@ class ExecutionCommands:
             logger.success(
                 "Best {}={:.6f} with {}", metric, outcome.best_score, outcome.best_params
             )
+            if self.config.quiet:
+                # `-q` hid every line of a search, the best trial included; `start -q`
+                # keeps one line, and so does a search.
+                print(
+                    f"✓ search {search_id} · best {metric}={outcome.best_score:.6f} · "
+                    f"{outcome.succeeded}/{len(outcome.trials)} trial(s) scored",
+                    file=sys.stderr,
+                )
         else:
             logger.error(
                 "No trial produced a usable '{}' value — nothing to select. Check that the "

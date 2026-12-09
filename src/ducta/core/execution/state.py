@@ -88,6 +88,11 @@ class ThreadSafeExecutionState:
         with self._lock:
             self.skipped[node_name] = reason
 
+    def get_skipped_copy(self) -> Dict[str, str]:
+        """Thread-safe copy of the skipped nodes and why."""
+        with self._lock:
+            return dict(self.skipped)
+
     def is_completed(self, node_name: str) -> bool:
         """Thread-safe check if node is completed."""
         with self._lock:

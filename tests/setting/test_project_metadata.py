@@ -60,7 +60,7 @@ def test_the_demo_projects_still_validate(name):
 
 
 def test_the_platform_sections_are_kept_and_not_interpreted():
-    """alerts, sentinel and ai are the platform's (ducta-ai validates them): the engine
+    """alerts, sentinel and ai are the platform's (ducta-server validates them): the engine
     keeps them as written, whatever they say."""
     from ducta.setting.project.schema import ProjectFile
 

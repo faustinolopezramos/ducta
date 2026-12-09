@@ -30,6 +30,7 @@ from ducta.check.core import (
     CheckResult,
     CheckSeverity,
     DFAdapter,
+    NonNumericColumn,
     register_check,
 )
 
@@ -289,6 +290,9 @@ class DuplicateCheck(BaseQualityCheck):
 
         if not columns:
             return self._create_result(True, "No columns specified for duplicate check", {})
+        missing = self._missing_columns_result(list(columns), adapter)
+        if missing is not None:
+            return missing
 
         # Count duplicates
         if adapter.engine == "spark":
@@ -369,7 +373,22 @@ class RangeCheck(BaseQualityCheck):
         if not column:
             return self._create_result(False, "Range check requires 'column' parameter", {})
 
-        actual_min, actual_max = adapter.min_max(column)
+        missing = self._missing_columns_result([column], adapter)
+        if missing is not None:
+            return missing
+        try:
+            actual_min, actual_max = adapter.numeric_min_max(column)
+        except NonNumericColumn as e:
+            return self._create_result(
+                False, str(e), {"column": column, "non_numeric_count": e.bad_count}
+            )
+        if actual_min is None and actual_max is None:
+            # Used to say "values within range" having compared nothing.
+            return self._create_result(
+                True,
+                f"Column '{column}' has no non-null values: nothing to check",
+                {"actual_min": None, "actual_max": None},
+            )
 
         if min_val is not None and actual_min is not None and actual_min < min_val:
             return self._create_result(

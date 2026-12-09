@@ -194,7 +194,16 @@ class RunLedger:
             record["ml"] = ml
         if stream is not None:
             record["stream"] = stream
-        self._append(NODE_DETAILS_ATTR, record, what=f"node trace for '{name}'")
+        with self._lock:
+            # One entry per node, the first one. A node cut off by a timeout or an
+            # interrupt is recorded by the coordinator when it is cut; its thread
+            # can still finish afterwards and record again ("cancelled").
+            if any(
+                isinstance(r, dict) and r.get("name") == name
+                for r in self._get(NODE_DETAILS_ATTR, []) or []
+            ):
+                return
+            self._append(NODE_DETAILS_ATTR, record, what=f"node trace for '{name}'")
 
     @property
     def node_details(self) -> List[Dict[str, Any]]:

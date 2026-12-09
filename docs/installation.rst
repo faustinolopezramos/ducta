@@ -8,11 +8,9 @@ with optional extras.
 
    pip install "ducta[spark]"      # then: ducta start, ducta check, ducta config validate…
 
-The web app, its API and the AI tools (drafting pipelines with a model, Architect,
-Sentinel) are a separate package since 0.4.0, **ducta-ai**, which uses Ducta as
-its engine: ``pip install ducta-ai`` (it installs ``ducta`` too), then
-``ducta-ai ui``. Ducta never needs it. The extras below (Spark, MLOps…) are the
-engine's: add them to ``ducta`` either way.
+Ducta is the engine, and works on its own. The web app and the AI tools are a separate
+package, **ducta-server**, which runs its pipelines with Ducta; Ducta never needs it.
+The extras below (Spark, MLOps…) are the engine's.
 
 Requirements
 ------------
@@ -88,6 +86,14 @@ Ducta follows a "pay-for-what-you-use" approach with its dependencies. You can i
        pipeline with no JVM.
    * - ``ducta[excel]``
      - python-calamine: reading Excel files (``.xlsx``, ``.xls``) on the pandas engine.
+   * - ``ducta[steps]``
+     - DuckDB: :ref:`declarative steps <declarative-steps>` on pandas frames.
+   * - ``ducta[ingest]``
+     - SQLAlchemy and psycopg2: ``kind: ingest`` from PostgreSQL on the pandas engine.
+   * - ``ducta[mysql]``, ``ducta[sqlserver]``, ``ducta[databricks-sql]``
+     - The reader plus that database's driver.
+   * - ``ducta[signing]``
+     - cryptography: Ed25519 certificate signatures.
    * - ``ducta[delta]``
      - Delta Lake for local Spark (``delta-spark``): Delta reads, writes and ``merge``.
    * - ``ducta[mlops]``

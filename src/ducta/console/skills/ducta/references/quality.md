@@ -58,9 +58,15 @@ the reports (default: the node's name).
 | Business | `business_rules` — SQL predicates every row must satisfy (`rule_type: python`: lambdas on the driver, refused above `max_rows`, default 5,000,000) |
 | Model output | `prediction_contract`, `prediction_rate`, `prediction_drift` |
 
+A `${...}` in a SQL rule is refused: Spark would replace it with an environment
+variable or a session setting. Write the value, or use `${params.<name>}`.
+
 Parameters are validated when the project loads (unknown parameter, wrong type, out of
 range, near-miss names). `threshold` for `null_rate` is a share between 0 and 1. A
-check naming a column the data does not have **fails**. Checks that compare with
+check naming a column the data does not have **fails**. `range` and
+`prediction_contract` measure numbers stored as text (`"100"`) as numbers, and fail on a
+column holding values that are not numbers; on an all-null column `range` passes with
+"nothing to check". Checks that compare with
 another dataset (`reference_dataset`, `reference`) need it in the catalog.
 
 ## Gates

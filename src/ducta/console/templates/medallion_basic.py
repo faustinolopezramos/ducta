@@ -301,7 +301,7 @@ environments:
 ducta config list-pipelines                  # what is defined here
 ducta check                                  # config check, no Spark
 ducta config schema --out .                  # refresh the editor schemas
-ducta-ai ui --port 8000                      # web UI (pip install ducta-ai)
+ducta-server ui --port 8000                      # web UI (pip install ducta-server)
 ```
 
 Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}

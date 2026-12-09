@@ -18,8 +18,6 @@
 ```mermaid
 flowchart TD
     console["console · CLI"] --> core
-    api["api · REST / WebSocket"] --> core
-    ui["ui · Web UI"] --> api
     setting["setting · Config foundation"] --> core["core · Orchestration"]
     core --> gate["gate · Data I/O"]
     core --> stream["stream · Streaming"]

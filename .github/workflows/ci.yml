@@ -98,9 +98,38 @@ jobs:
           name: coverage
           path: coverage.xml
 
+  # Databricks is reached through Spark Connect, which behaves differently from the
+  # classic session the suite above uses (temp views are resolved when a result runs).
+  # A job of its own: grpc and friends stay out of the other tests' environment.
+  spark-connect:
+    name: Spark Connect
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Set up JDK (Spark)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Poetry
+        run: pipx install "poetry==$POETRY_VERSION"
+      - name: Install dependencies
+        run: poetry install --extras all
+      - name: Add the Connect client and server packages
+        run: |
+          version="$(poetry run python -c 'import pyspark; print(pyspark.__version__)')"
+          poetry run pip install "pyspark[connect]==$version"
+      - name: Run the Connect tests
+        env:
+          DUCTA_REQUIRE_CONNECT: "1"
+        run: poetry run pytest tests/stages/test_stages_connect.py
+
   # Proves the published artifact installs from a clean environment on every
   # supported Python. Plain imports and commands, so any dependency used but not
-  # declared fails here. (The web server and the AI layer are ducta-ai's.)
+  # declared fails here. (The web server and the AI layer are ducta-server's.)
   install-matrix:
     name: Clean install (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -127,7 +156,7 @@ jobs:
           names = zipfile.ZipFile(wheel).namelist()
           leaked = [
               n for n in names
-              if n.startswith(("ducta/api/", "ducta/ui/", "ducta/ai/", "ducta_ai/"))
+              if n.startswith(("ducta/api/", "ducta/ui/", "ducta/ai/", "ducta_server/"))
           ]
           if leaked:
               sys.exit(f"{wheel} ships server files: {leaked[:5]}")
@@ -147,12 +176,12 @@ jobs:
           import ducta, ducta.core.certificate, ducta.core.stages
           from ducta.core.executors import PipelineExecutor
           from ducta.stream.query_manager import StreamingQueryManager
-          for name in ("fastapi", "uvicorn", "sqlalchemy", "ducta_ai", "anthropic"):
+          for name in ("fastapi", "uvicorn", "sqlalchemy", "ducta_server", "anthropic"):
               if importlib.util.find_spec(name) is not None:
                   sys.exit(f"the CLI install brought {name} in")
           print("CLI OK", ducta.__version__)
           PY
-          # `ducta ui` moved to ducta-ai: says what to install, exit 5 (dependency).
+          # `ducta ui` moved to ducta-server: says what to install, exit 5 (dependency).
           set +e; /tmp/cli/bin/ducta ui --no-browser; code=$?; set -e
           test "$code" = 5
 
@@ -181,7 +210,7 @@ jobs:
           docker run --rm ducta:ci --version
           docker run --rm --entrypoint python ducta:ci -c "
           import importlib.util
-          assert importlib.util.find_spec('ducta_ai') is None, 'the CLI image ships the server'
+          assert importlib.util.find_spec('ducta_server') is None, 'the CLI image ships the server'
           from pyspark.sql import SparkSession
           spark = SparkSession.builder.master('local[1]').getOrCreate()
           assert spark.range(3).count() == 3
@@ -204,7 +233,7 @@ jobs:
       - name: Build docs
         run: poetry run sphinx-build -W --keep-going docs docs/_build/html
 
-  # Dependency vulnerability audit (the web app's npm packages are audited by ducta-ai).
+  # Dependency vulnerability audit (the web app's npm packages are audited by ducta-server).
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest

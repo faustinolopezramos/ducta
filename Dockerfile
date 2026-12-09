@@ -4,7 +4,7 @@
 #
 #   docker build --target cli -t ducta:latest .   # `ducta`: engine + CLI
 #
-# The web app and its API (the server image) are built from the ducta-ai repository.
+# The web app and its API (the server image) are built from the ducta-server repository.
 
 # Base image for the Python stages. continuumio/miniconda3 stopped at 26.7; this is
 # its successor. Debian 13 underneath: JDK 21 (Spark 3.5 and 4 both run on it).

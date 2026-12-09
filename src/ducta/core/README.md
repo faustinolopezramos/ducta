@@ -9,7 +9,7 @@
 | **Purpose** | Orchestrate pipeline execution: DAG resolution, parallel node runs, gates, certificates |
 | **Layer** | Orchestration / Execution engine |
 | **Depends on** | `setting` (`Context`, settings), `gate` (reads and writes), `check` (quality phases), `mlrun` (ML runs, preflight), `stream` (streaming and hybrid executors); prints progress through `ducta.reporting` |
-| **Used by** | `console`, `api`; lazily `gate` (`core.ledger`), `mlrun` (`core.certificate`), `setting` (`core.ml_contract`), `stream` (`core.ml_context`), `ai` (`DuctaError`) |
+| **Used by** | `console`; lazily `gate` (`core.ledger`), `mlrun` (`core.certificate`), `setting` (`core.ml_contract`), `stream` (`core.ml_context`) |
 | **Key entry points** | `PipelineExecutor`, `BatchExecutor` / `StreamingExecutor` / `HybridExecutor`, `NodeExecutor` |
 | **Install** | Bundled with the core engine (`pip install ducta`) |
 
@@ -18,8 +18,6 @@
 ```mermaid
 flowchart TD
     console["console · CLI"] --> core
-    api["api · REST / WebSocket"] --> core
-    ui["ui · Web UI"] --> api
     setting["setting · Config foundation"] --> core["core · Orchestration"]
     core --> gate["gate · Data I/O"]
     core --> stream["stream · Streaming"]

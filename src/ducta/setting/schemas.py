@@ -1056,21 +1056,39 @@ class ConfigSchema(BaseModel):
     )
 
     def to_dicts(self) -> Dict[str, Any]:
-        """Convert validated schema back to plain dictionaries."""
-        return {
-            "global_config": self.global_config.model_dump(exclude_none=True),
-            "pipelines_config": {
-                k: v.model_dump(exclude_none=True) for k, v in self.pipelines_config.items()
-            },
-            "nodes_config": {
-                k: v.model_dump(exclude_none=True) for k, v in self.nodes_config.items()
-            },
-            "input_config": {
-                k: v.model_dump(by_alias=True, exclude_none=True)
-                for k, v in self.input_config.items()
-            },
-            "output_config": {
-                k: v.model_dump(by_alias=True, exclude_none=True)
-                for k, v in self.output_config.items()
-            },
-        }
+        """Convert validated schema back to plain dictionaries.
+
+        Enum values become their text: the engine reads these dicts as configuration, and
+        ``str(InputFormat.QUERY)`` is ``'InputFormat.QUERY'``, not ``'query'``.
+        """
+        plain: Dict[str, Any] = _plain(
+            {
+                "global_config": self.global_config.model_dump(exclude_none=True),
+                "pipelines_config": {
+                    k: v.model_dump(exclude_none=True) for k, v in self.pipelines_config.items()
+                },
+                "nodes_config": {
+                    k: v.model_dump(exclude_none=True) for k, v in self.nodes_config.items()
+                },
+                "input_config": {
+                    k: v.model_dump(by_alias=True, exclude_none=True)
+                    for k, v in self.input_config.items()
+                },
+                "output_config": {
+                    k: v.model_dump(by_alias=True, exclude_none=True)
+                    for k, v in self.output_config.items()
+                },
+            }
+        )
+        return plain
+
+
+def _plain(value: Any) -> Any:
+    """``value`` with every Enum replaced by its value, in nested dicts, lists and tuples."""
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_plain(item) for item in value)
+    return value

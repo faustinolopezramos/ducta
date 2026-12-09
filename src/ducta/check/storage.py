@@ -774,7 +774,13 @@ class ContextAwareStorageBackend(StorageBackend):
         )
         if not path.exists():
             return False
-        path.unlink()
+        if path.is_dir():
+            # Spark writes parquet/csv/delta as a directory: unlink() refused it.
+            import shutil
+
+            shutil.rmtree(path)
+        else:
+            path.unlink()
         return True
 
     def _list_datasets_in(self, pipeline_dir: Path) -> List[str]:

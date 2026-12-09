@@ -44,7 +44,7 @@ nodes:
         format: delta
         path: ${paths.output}/${env}/silver/events
       streaming:
-        checkpoint_location: ${paths.output}/${env}/_ckpt/clean_events
+        checkpoint_location: ${paths.output}/${env}/_ckpt
         output_mode: append                 # append | update | complete
         trigger: {type: processing_time, interval: 10 seconds}
         watermark: {column: event_time, delay: 10 minutes}
@@ -150,14 +150,18 @@ ducta stream plan --pipeline events --env dev  # what it would do, no Spark; non
 ducta stream run --pipeline events --env dev   # runs until the queries end, or Ctrl+C
 ```
 
-The queries live in the command's process, so it keeps running while they do; Ctrl+C
-stops them gracefully. `ducta start --pipeline events` behaves the same.
+The queries live in the command's process, so it keeps running while they do (also while
+a node waits to be restarted); Ctrl+C stops them gracefully. `ducta start --pipeline events`
+behaves the same. Stopping ends a stream normally: Ctrl+C exits 0, SIGTERM 143, and the
+certificate says `success` — unless a node had failed for good (exit 4, certificate
+`failed`). A stream holds the run lock on its sinks until it ends: running the same stream
+twice exits 7.
 While it runs, `stream run` prints a small table (node, state, rows/s, batch) every 30 s
 (`DUCTA_STREAM_REPORT_SECONDS`) and when a node changes state, and a summary when it ends; `idle` is a quiet source, `stalled` a query reporting nothing, `restarting` a query that
 failed and is started again from its checkpoint (`streaming_restart_max_attempts`, default
 3, backoff `streaming_restart_backoff_seconds` 10 s doubling; 0 attempts = off).
 `ducta stream status` / `stop` only see streams of their own process. A stream that
-must outlive a terminal is started from the web server of ducta-ai (`ducta-ai ui`, or
+must outlive a terminal is started from the web server of ducta-server (`ducta-server ui`, or
 `POST .../pipelines/{name}/execute`): `GET /api/executions/{id}/streaming` shows it,
 `POST /api/executions/{id}/cancel` stops it.
 
@@ -177,7 +181,7 @@ environments:
 | "checkpoint already in use" | another *running* query uses that checkpoint: give each node (and environment) its own |
 | node `failed` with "gave up after N restart(s): ValueError: …" | the same input fails every time (a record the transform cannot handle): make the transform handle it (`quarantine.reject_when` runs after the transform, so it cannot catch it); the next run resumes from the checkpoint |
 | `stream plan`: "sink does not support output_mode" | see "Aggregations and joins": use merge into delta for `update` |
-| run ends `partial_failure` / exit code 1 | a node did not start or was skipped behind a failed one: see `failed_nodes` / `skipped_nodes` in the status |
+| run ends `partial_failure` / exit code 4 | a node did not start or was skipped behind a failed one: see `failed_nodes` / `skipped_nodes` in the status |
 | transform not found | the module is not imported or does not call `registry.register` with that key |
 | `trigger` / `checkpoint_location` "not allowed here" | move it under `stream.streaming` |
 | `ducta stream status` lists nothing | it only sees its own process: check the terminal running `ducta stream run`, or the server's `GET /api/executions/{id}/streaming` |

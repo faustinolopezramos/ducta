@@ -155,6 +155,45 @@ signed" from "signature removed" for them: given a key, it reports them as
 *unverifiable* rather than passing them. Verify them without a key to check
 their integrity alone.
 
+Signing with a public and a private key (Ed25519)
+-------------------------------------------------
+
+With ``DUCTA_CERTIFICATE_KEY`` one secret both signs and verifies, so whoever verifies
+could also sign. With an Ed25519 key pair, an auditor verifies with the public key and
+cannot forge a certificate. Install ``ducta[signing]`` and create the pair once:
+
+.. code-block:: python
+
+   import ducta
+
+   private, public = ducta.generate_ed25519_pair()
+   open("key.pem", "wb").write(private)       # keep it secret, outside the project
+   open("key.pub.pem", "wb").write(public)    # hand it to whoever verifies
+
+.. code-block:: bash
+
+   export DUCTA_CERTIFICATE_PRIVATE_KEY=/secure/key.pem
+   ducta start --env dev --pipeline etl
+   ducta certify verify --run-id <id> --env dev --public-key key.pub.pem
+
+``verify`` then reports ``[signature: valid (ed25519)]``.
+
+Require the signature in CI
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default ``verify`` also passes (exit 0, with a warning) a certificate that has no
+signature, or a signed one when no key is given: it then only checks that the content
+matches its own hash. Someone who can edit the file can remove the signature, change
+the content and recompute that hash. Where the exit code decides something, ask for
+authentication:
+
+.. code-block:: bash
+
+   ducta certify verify --run-id <id> --env prod --require-signature
+
+It exits 3 unless the signature was checked with a key
+(``DUCTA_CERTIFICATE_KEY`` or ``--public-key``).
+
 Configuring certification
 ---------------------------
 
@@ -243,7 +282,7 @@ do — a key in a config file is usually committed to version control, and a
 short, human-chosen value is brute-forceable from the certificate's public
 ``key_id``. Prefer the environment variable.
 
-On the API server of ducta-ai (``RUN_ISOLATION=process``, the default
+On the API server of ducta-server (``RUN_ISOLATION=process``, the default
 once authentication is on), set the key in the server's environment. The run's
 own process never gets it: the run writes its certificate unsigned and the
 server signs it when that process ends, after checking that it is the
@@ -479,7 +518,8 @@ Checklist before you rely on a certificate
 - **Signing key set?** Check the ``Signed`` row in ``certify show``, or run
   ``certify verify`` and read the ``[signature: ...]`` suffix. ``present (no
   key)`` means the certificate is signed but *you* have no way to check it
-  right now — get the key before treating it as verified.
+  right now — get the key before treating it as verified. In a script, use
+  ``--require-signature`` instead of reading the output.
 - **Fingerprint mode?** ``certify show`` and ``certify verify`` both flag
   anything other than ``exact`` now. Know why a project chose ``sample`` or
   ``schema`` before trusting the certificate's data claim at face value.

@@ -9,6 +9,7 @@ itself down before returning, i.e. it IS a terminating run like batch/ml/hybrid.
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock
 
 from ducta.core.executors.facade import PipelineExecutor
@@ -33,6 +34,9 @@ def _executor(pipeline_type: str, execution_id: str = "exec-1") -> PipelineExecu
     fake_streaming.execute.return_value = execution_id
     executor._streaming_executor = fake_streaming
     executor._async_stream_runs = {}
+    # A stream run holds its run lock until it ends (see _hold_stream_lock).
+    executor._hybrid_lock = threading.Lock()
+    executor._stream_locks = {}
 
     # `_emit_run_certificate` returns (path, reason_not_written); the caller
     # unpacks it, so a bare MagicMock would fail to iterate.

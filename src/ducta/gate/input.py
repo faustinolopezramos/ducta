@@ -30,9 +30,14 @@ from ducta.gate.exceptions import ConfigurationError, MissingDependencyError, Re
 from ducta.gate.factories import ReaderFactory
 from ducta.gate.fingerprinting import check_fingerprint_policy
 from ducta.gate.input_paths import resolve_local_path
-from ducta.gate.readers import spark_xml_available
+from ducta.gate.readers import apply_partition_filter, spark_xml_available
 
 _ON_MISSING_INPUT = frozenset({"skip", "fail"})
+
+
+def _format_name(value: Any) -> str:
+    """A dataset's ``format`` as lower-case text, whether written as text or as the enum."""
+    return str(getattr(value, "value", value) or "").strip().lower()
 
 
 def sample(df: Any, rows: int) -> Any:
@@ -117,7 +122,7 @@ class InputLoader(BaseIO):
     @staticmethod
     def _is_query_format(config: Dict[str, Any]) -> bool:
         """True when the dataset's format is 'query' (no filepath to resolve)."""
-        return str(config.get("format") or "").lower() == "query"
+        return _format_name(config.get("format")) == "query"
 
     def _inputs_available(self, node: Dict[str, Any]) -> "tuple[bool, List[str]]":
         """Check whether every declared input for *node* currently resolves."""
@@ -217,7 +222,7 @@ class InputLoader(BaseIO):
     ) -> Any:
         """Load a single dataset with proper error handling."""
         config = self._get_dataset_config(input_key)
-        format_name = config.get("format", "").lower()
+        format_name = _format_name(config.get("format"))
 
         if not format_name:
             raise ReadOperationError(f"Format not specified for dataset '{input_key}'")
@@ -230,18 +235,23 @@ class InputLoader(BaseIO):
 
         from ducta.gate import handoff
 
-        cached = handoff.take(self.context, filepath)
-        if cached is not None:
-            return cached
-
-        dataframe = reader.read(filepath, config)
+        # A frame an upstream node just wrote is served from memory, and then goes the way
+        # a read from disk goes: the dataset's partition_filter, the run's window and the
+        # fingerprint apply to it too, or the node would see more rows than a read gives it
+        # and the certificate would not show the input at all.
+        dataframe = handoff.take(self.context, filepath)
+        from_memory = dataframe is not None
+        if from_memory:
+            dataframe = apply_partition_filter(dataframe, config)
+        else:
+            dataframe = reader.read(filepath, config)
 
         window = self._incremental_window(config, input_key, start_date, end_date)
         if window is not None:
             dataframe = self._apply_window(dataframe, window)
 
         delta = None
-        if format_name == "delta":
+        if format_name == "delta" and not from_memory:
             from ducta.gate.fingerprinting import delta_identity
 
             pinned = config.get("versionAsOf", config.get("version"))
@@ -398,7 +408,7 @@ class InputLoader(BaseIO):
         for key, cfg in input_cfg.items():
             try:
                 if isinstance(cfg, dict):
-                    fmt = str(cfg.get("format", "")).lower().strip()
+                    fmt = _format_name(cfg.get("format"))
                     if fmt:
                         formats.add(fmt)
             except Exception:  # noqa: BLE001 — logged: I/O bookkeeping is best-effort

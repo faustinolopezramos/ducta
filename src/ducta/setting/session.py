@@ -413,17 +413,29 @@ class SparkSessionFactory:
         """
         return SparkSessionManager.get_or_create_session(mode=mode, ml_config=ml_config)
 
+    #: Settings a project's ``spark_config`` cannot change: the cluster's sizing, which
+    #: belongs to whoever runs the cluster, and the security settings. (The number of
+    #: shuffle partitions is a project's own tuning: a local session starts at 2 and a
+    #: ``spark_config`` value replaces it.)
     PROTECTED_CONFIGS: frozenset = frozenset(
         [
-            "spark.sql.shuffle.partitions",
             "spark.executor.memory",
             "spark.driver.memory",
             "spark.master",
             "spark.submit.deployMode",
             "spark.dynamicAllocation.enabled",
             "spark.executor.instances",
+            # SECURITY_CONFIGS: a project's spark_config cannot turn them back.
+            "spark.sql.variable.substitute",
         ]
     )
+
+    #: Settings a local session always gets, applied last. With substitution on, Spark
+    #: itself replaces ``${env:NAME}`` in any SQL text with the process's environment (a
+    #: signing key, a database URL). Ducta resolves its own ``${...}`` when the project
+    #: loads and refuses any left over (:func:`ducta.gate.sql.spark_variable_problem`);
+    #: this is the second barrier. Remote (Databricks) sessions rely on the first.
+    SECURITY_CONFIGS: Dict[str, str] = {"spark.sql.variable.substitute": "false"}
 
     _JAVA_ADD_OPENS = (
         "--add-opens=java.base/java.nio=ALL-UNNAMED "
@@ -580,6 +592,9 @@ class SparkSessionFactory:
 
             if ml_config and isinstance(ml_config, dict):
                 builder = SparkSessionFactory._apply_ml_configs(builder, ml_config)
+            builder = SparkSessionFactory._apply_configs(
+                builder, SparkSessionFactory.SECURITY_CONFIGS
+            )
 
             _mute_pyspark_error_echo()
             return builder.getOrCreate()

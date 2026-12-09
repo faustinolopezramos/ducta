@@ -80,7 +80,7 @@ def test_certificate_error_is_masked():
 
 def test_the_engine_masks_secrets_without_loading_the_ai_layer():
     """The engine masks what outlives a run (certificate, log, result); it must not need
-    the AI layer (ducta-ai) for that."""
+    the AI layer (ducta-server) for that."""
     import subprocess
     import sys
     from pathlib import Path
@@ -88,7 +88,7 @@ def test_the_engine_masks_secrets_without_loading_the_ai_layer():
     code = (
         "import sys; from ducta.redaction import redact_text; "
         "assert redact_text('password=hunter2') == 'password=***'; "
-        "assert not any(m == 'ducta_ai' or m.startswith('ducta_ai.') for m in sys.modules)"
+        "assert not any(m == 'ducta_server' or m.startswith('ducta_server.') for m in sys.modules)"
     )
     src = str(Path(__file__).resolve().parents[2] / "src")
     done = subprocess.run(

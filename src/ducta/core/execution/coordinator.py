@@ -121,6 +121,8 @@ class ParallelCoordinator:
         self._cleanup_futures(execution_state.get_running_items_snapshot())
 
         if execution_state.is_failed():
+            # Which nodes did finish is part of what a failure means.
+            self._print_summary(execution_state)
             raise self._build_failure_error(execution_state)
 
         unexecuted = execution_state.get_unaccounted_nodes()
@@ -134,21 +136,29 @@ class ParallelCoordinator:
         if self.is_ml_layer:
             self._log_ml_pipeline_summary(execution_state.execution_results, ml_info)
 
-        try:
-            # The compact view prints its own summary: the reporter skips the banner.
-            total_nodes = execution_state.get_completed_count()
-            get_reporter().section(
-                "summary",
-                "EXECUTION SUMMARY",
-                f"{total_nodes} node{'' if total_nodes == 1 else 's'}",
-            )
-            get_reporter().run_summary(self._summary_rows(execution_state))
-        except Exception:  # noqa: BLE001 — ignored: one node's failure is recorded, the others go on
-            pass
+        self._print_summary(execution_state)
 
         logger.debug(
             f"Pipeline execution completed. Processed {execution_state.get_completed_count()} nodes."
         )
+
+    def _print_summary(self, execution_state: ThreadSafeExecutionState) -> None:
+        """The EXECUTION SUMMARY: one row per node with an outcome, counted in the banner.
+
+        The banner counted completed nodes only ("1 node" for a three-node run whose gate
+        blocked), and a skipped node had no row.
+        """
+        try:
+            # The compact view prints its own summary: the reporter skips the banner.
+            rows = self._summary_rows(execution_state)
+            get_reporter().section(
+                "summary",
+                "EXECUTION SUMMARY",
+                f"{len(rows)} node{'' if len(rows) == 1 else 's'}",
+            )
+            get_reporter().run_summary(rows)
+        except Exception:  # noqa: BLE001 — the summary is a courtesy: it never changes the outcome
+            logger.debug("Could not print the execution summary", exc_info=True)
 
     def _summary_rows(
         self, execution_state: ThreadSafeExecutionState
@@ -164,6 +174,10 @@ class ParallelCoordinator:
             seconds = (end - start) if start and end else 0.0
             outputs = self._output_rows(result) if result.get("status") == "success" else []
             rows.append((name, str(result.get("status") or "unknown"), seconds, outputs))
+        # Skipped nodes never ran, so they have no result: listed last.
+        for name in sorted(execution_state.get_skipped_copy()):
+            if name not in results:
+                rows.append((name, "skipped", 0.0, []))
         return rows
 
     @staticmethod
@@ -217,6 +231,19 @@ class ParallelCoordinator:
                     cancel_node(self.context, node_name)
                 except Exception as e:  # noqa: BLE001 — stopping the others matters more
                     logger.debug("Could not hard-cancel node '{}': {}", node_name, e)
+                # Recorded now: the node's own record comes when its thread ends,
+                # after the certificate is sealed, and the node was missing from it.
+                self._record_trace(
+                    node_name,
+                    "failed",
+                    "run interrupted while the node was running",
+                    duration=time.time() - node_info.get("start_time", time.time()),
+                )
+                self._ledger.note_gap(
+                    f"node '{node_name}' was running when the run was interrupted; its "
+                    "Spark jobs were cancelled and its writes refused, but work already "
+                    "committed before the interrupt is not rolled back"
+                )
 
     def _submit_ready_nodes(
         self,
@@ -295,7 +322,7 @@ class ParallelCoordinator:
 
         except TimeoutError:
             logger.warning(
-                "Timeout ({}s) waiting for node completion. {} nodes still running.",
+                "Timeout ({:.1f}s) waiting for node completion. {} nodes still running.",
                 processing_timeout,
                 execution_state.get_running_count(),
             )
@@ -380,6 +407,12 @@ class ParallelCoordinator:
                 exception=timeout_error,
             )
             execution_state.remove_running_future(future)
+            self._record_trace(
+                node_name,
+                "failed",
+                f"Node execution timeout exceeded ({limit}s)",
+                duration=elapsed,
+            )
             self._cancel_timed_out(node_name, f"exceeded its timeout of {limit}s")
             try:
                 future.cancel()
@@ -433,6 +466,12 @@ class ParallelCoordinator:
                 exception=NodeTimeoutError(node_name, limit),
             )
             execution_state.remove_running_future(future)
+            self._record_trace(
+                node_name,
+                "failed",
+                f"Pipeline execution timeout exceeded ({limit}s)",
+                duration=time.time() - node_info["start_time"],
+            )
             self._cancel_timed_out(node_name, f"was running when the pipeline exceeded {limit}s")
         execution_state.set_failed()
 
@@ -564,7 +603,9 @@ class ParallelCoordinator:
         logger.warning(log_message, node_name, len(descendants), sorted(descendants))
         return descendants
 
-    def _record_trace(self, node_name: str, status: str, error: Optional[str]) -> None:
+    def _record_trace(
+        self, node_name: str, status: str, error: Optional[str], duration: float = 0.0
+    ) -> None:
         """Append a node outcome to ``context._run_node_details`` (for the certificate).
 
         Runs in the single coordinate loop; ``list.append`` is atomic under the GIL.
@@ -575,6 +616,7 @@ class ParallelCoordinator:
         self._ledger.record_node(
             name=node_name,
             status=status,
+            duration_seconds=max(0.0, duration),
             outputs=outputs,
             error=error,
             node_type=node_config.get("type", "batch"),

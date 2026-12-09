@@ -25,9 +25,9 @@ set/reset in runner.py.
 
 These live in ``core`` rather than in the web server on purpose. The executor tags
 its log lines with the current node so the server can stream them per node, but
-``ducta`` never imports the web server (``ducta_ai.server``, in the separate ducta-ai
+``ducta`` never imports the web server (``ducta_server.server``, in the separate ducta-server
 package, which pulls in the whole FastAPI surface), and ``core`` is the layer the CLI runs on. Two ContextVars
-with no dependencies are the right thing to share; ``ducta_ai.server.execution.context``
+with no dependencies are the right thing to share; ``ducta_server.server.execution.context``
 re-exports them for the API side.
 """
 

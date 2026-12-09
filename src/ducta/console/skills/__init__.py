@@ -24,5 +24,5 @@ as data — nothing here runs inside Ducta:
   ``references/``, ``scripts/``, ``assets/``).
 
 ``ducta skill install`` copies it where an assistant looks for it. Ducta's own
-agents (Architect, Sentinel) and their subagent definitions are in ducta-ai.
+agents (Architect, Sentinel) and their subagent definitions are in ducta-server.
 """

@@ -24,11 +24,25 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from loguru import logger  # type: ignore
 
 from ducta.console.core import ExitCode
+
+#: File extensions ``--format`` is deduced from when it is not given.
+_FORMAT_BY_SUFFIX = {".csv": "csv", ".json": "json", ".parquet": "parquet", ".pq": "parquet"}
+
+
+def input_file_format(path: str, explicit: Optional[str] = None) -> str:
+    """The format to read *path* with: ``--format`` when given, else its extension
+    (``.csv``, ``.json``, ``.parquet``/``.pq``), else parquet (a parquet directory).
+
+    A CSV read as parquet failed with "Parquet magic bytes not found".
+    """
+    if explicit:
+        return explicit
+    return _FORMAT_BY_SUFFIX.get(Path(path).suffix.lower(), "parquet")
 
 
 class ProfileCommands:
@@ -46,7 +60,7 @@ class ProfileCommands:
         try:
             result = QualityService.profile(
                 input_path=str(input_path),
-                format=getattr(parsed_args, "format", "parquet"),
+                format=input_file_format(str(input_path), getattr(parsed_args, "format", None)),
                 strictness=getattr(parsed_args, "strictness", "balanced"),
                 sample_rows=getattr(parsed_args, "sample_rows", None),
                 dataset_name=getattr(parsed_args, "dataset_name", None),

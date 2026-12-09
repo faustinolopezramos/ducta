@@ -289,6 +289,10 @@ def _split_spark(
             fraction = _hash_fraction(F.col(group_col))
         elif method == "stratified":
             stratify_col = _require_column(df, cfg.get("stratify_col"), method, "stratify_col")
+            unlabeled = F.col(stratify_col).isNull()
+            if dict(df.dtypes)[stratify_col] in ("double", "float"):
+                unlabeled = unlabeled | F.isnan(F.col(stratify_col))  # pandas counts NaN too
+            _refuse_unlabeled_rows(df.filter(unlabeled).count(), stratify_col)
             small = df.groupBy(stratify_col).count().filter(F.col("count") < 2).limit(10).collect()
             if small:
                 shown = {str(r[stratify_col]): int(r["count"]) for r in small}
@@ -326,6 +330,16 @@ def _refuse_undated_rows(count: int, time_col: str) -> None:
         raise SplitError(
             f"split.method='temporal': {count} row(s) have no '{time_col}' (null or not a "
             "time). Filter or fill them in the node before the split."
+        )
+
+
+def _refuse_unlabeled_rows(count: int, stratify_col: str) -> None:
+    """A stratified split cannot place a row without a class: pandas sent them all to
+    train and Spark made null a class of its own, so the engines disagreed."""
+    if count:
+        raise SplitError(
+            f"split.method='stratified': {count} row(s) have no '{stratify_col}' (null). "
+            "Drop or fill them in the node before the split."
         )
 
 
@@ -398,6 +412,7 @@ def _compute_fractions(
 
     if method == "stratified":
         stratify_col = _require_column(df, cfg.get("stratify_col"), method, "stratify_col")
+        _refuse_unlabeled_rows(int(df[stratify_col].isna().sum()), stratify_col)
         class_counts = df[stratify_col].value_counts()
         too_small = class_counts[class_counts < min_rows_per_class]
         if not too_small.empty:

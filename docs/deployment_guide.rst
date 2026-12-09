@@ -3,8 +3,8 @@ Deployment
 
 Ducta runs where your pipelines run: a scheduler calls ``ducta start`` and reads
 its exit code. There is no long-running Ducta process to deploy. The web app, its
-API and the AI tools are the separate **ducta-ai** package, deployed on its own
-(``pip install ducta-ai``; its repository has the server's deployment guide).
+API and the AI tools are the separate **ducta-server** package, deployed on its own
+(``pip install ducta-server``; its repository has the server's deployment guide).
 
 Run it from a scheduler
 -----------------------

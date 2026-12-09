@@ -60,16 +60,16 @@ def project_summary(start: Optional[Path] = None) -> Optional[ProjectSummary]:
 
 
 def _web_app_hint() -> tuple[str, str]:
-    """``ducta-ai ui`` when ducta-ai (the web app) is installed, else how to get it."""
+    """``ducta-server ui`` when ducta-server (the web app) is installed, else how to get it."""
     import importlib.util
 
     try:
-        installed = importlib.util.find_spec("ducta_ai") is not None
+        installed = importlib.util.find_spec("ducta_server") is not None
     except (ImportError, ValueError):  # a broken install counts as absent
         installed = False
     if installed:
-        return ("ducta-ai ui", "open the web app")
-    return ("pip install ducta-ai", "add the web app (ducta-ai ui)")
+        return ("ducta-server ui", "open the web app")
+    return ("pip install ducta-server", "add the web app (ducta-server ui)")
 
 
 def print_home() -> None:

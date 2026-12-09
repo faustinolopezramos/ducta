@@ -29,7 +29,11 @@ READERS: Dict[str, Tuple[List[str], List[str]]] = {
             "src/ducta/mlrun/model_registry.py",
             "src/ducta/console/mlops_commands.py",
         ],
-        [r'mlops(?:_section|_cfg)?\.get\("(\w+)"', r'mlops\.get\("(\w+)"\)'],
+        [
+            r'mlops(?:_section|_cfg)?\.get\("(\w+)"',
+            r'mlops\.get\("(\w+)"\)',
+            r'_project_mlops_settings\(env\) or \{\}\)\.get\("(\w+)"',
+        ],
     ),
     "mlflow": (
         ["src/ducta/core/settings.py", "src/ducta/mlrun/mlflow.py", "src/ducta/mlrun/serving.py"],

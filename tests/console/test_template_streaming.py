@@ -102,14 +102,16 @@ class TestShapesTheEngineActuallyReads:
             assert "schema" not in input_config["options"]
             assert "format" not in input_config["options"]
 
-    def test_each_node_has_its_own_checkpoint(self, docs):
-        """Two nodes sharing a checkpoint corrupt each other's offsets."""
+    def test_the_nodes_share_one_checkpoint_base_under_the_environment(self, docs):
+        """``checkpoint_location`` is a base: each node checkpoints in
+        ``<base>/<pipeline>/<node>`` (proven live), so one base serves every node."""
         locations = [
             node["streaming"]["checkpoint_location"] for node in docs["nodes_config"].values()
         ]
 
         assert all(locations), "every streaming node needs a checkpoint_location"
-        assert len(set(locations)) == len(locations), "checkpoints must not be shared"
+        assert len(set(locations)) == 1
+        assert "${environment}" in locations[0]  # never shared between environments
 
     def test_ordering_uses_dependencies_like_batch_nodes(self, docs):
         clean = docs["nodes_config"]["clean_events"]

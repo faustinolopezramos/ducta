@@ -5,6 +5,8 @@
 
 Every command and option of the `ducta` CLI. For the full text of one command,
 run `ducta <command> --help`. Options marked *(required)* must be given.
+Every command also takes `-v`/`--verbose` (debug lines too) and `-q`/`--quiet` (errors
+only), before or after the command name.
 
 ## Contents
 
@@ -76,8 +78,6 @@ Run a pipeline, and the pipelines it depends on, directly and without orchestrat
 | `--max-sweep-size` | Largest grid a --sweep or --search may expand to (default: 50) |
 | `--log-level` | Logging level — one of `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`; default `INFO` |
 | `--log-file` | Custom log file path |
-| `-v`, `--verbose` | Debug log lines too |
-| `-q`, `--quiet` | Errors only |
 
 ## ducta stream
 
@@ -243,7 +243,7 @@ Measure a dataset and emit a reviewable spec derived from what is actually in it
 | Option | What it does |
 |---|---|
 | `--input`, `-i` | Path to the data file — *(required)* |
-| `--format`, `-f` | Input file format (default: parquet) — one of `parquet`, `csv`, `json`; default `parquet` |
+| `--format`, `-f` | Input file format (default: from the file's extension, else parquet) — one of `parquet`, `csv`, `json` |
 | `--output`, `-o` | Write the proposed spec here (default: print it to stdout) |
 | `--force` | Replace --output if it already exists (default: refuse) |
 | `--strictness` | How close the proposed bounds sit to what was observed (default: balanced) — one of `strict`, `balanced`, `lax`; default `balanced` |
@@ -266,7 +266,7 @@ Run quality checks standalone on a data file
 | Option | What it does |
 |---|---|
 | `--input`, `-i` | Path to input data file — *(required)* |
-| `--format`, `-f` | Input file format (default: parquet) — one of `parquet`, `csv`, `json`; default `parquet` |
+| `--format`, `-f` | Input file format (default: from the file's extension, else parquet) — one of `parquet`, `csv`, `json` |
 | `--config`, `-c` | Path to a TOML/YAML file with check config (checks table) — *(required)* |
 | `--fail-fast` | Stop on first failing check |
 | `--output-format` | Report output format (default: rich) — one of `rich`, `json`; default `rich` |
@@ -504,6 +504,7 @@ Verify a certificate (tamper check, optionally re-run to prove reproducibility)
 | Option | What it does |
 |---|---|
 | `--public-key` | Ed25519 public key (PEM) to verify the signature with; it cannot sign |
+| `--require-signature` | Fail unless the signature was checked with a key (for CI): an unsigned certificate, or no key, is refused |
 | `--run-id` | Run id (or a unique prefix) — *(required)* |
 | `--dir` | Runs directory (default: resolved per environment from config) |
 | `-e`, `--env` | Environment to scope the search to (default: search all environments) |
@@ -526,15 +527,15 @@ Compare two run certificates (config, outputs, quality)
 
 ## ducta ai
 
-`ducta ai` moved to ducta-ai: pip install ducta-ai, then `ducta-ai <command>`.
+`ducta ai` moved to ducta-server: pip install ducta-server, then `ducta-server <command>`.
 
 ## ducta ui
 
-`ducta ui` moved to ducta-ai: pip install ducta-ai, then `ducta-ai ui`.
+`ducta ui` moved to ducta-server: pip install ducta-server, then `ducta-server ui`.
 
 ## ducta server
 
-`ducta server` moved to ducta-ai: pip install ducta-ai, then `ducta-ai server`.
+`ducta server` moved to ducta-server: pip install ducta-server, then `ducta-server server`.
 
 ## ducta skill
 

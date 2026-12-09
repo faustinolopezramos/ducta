@@ -44,9 +44,13 @@ Core CLI Commands
        (``--output-format json`` for scripts).
    * - ``ducta model promote|gc``
      - Moves a registered model version to a stage, or removes old versions.
+   * - ``ducta certify verify --public-key``
+     - Verifies an Ed25519 signature with the public key.
+   * - ``ducta certify verify --require-signature``
+     - Fails unless the signature was checked with a key (for CI).
    * - ``ducta ai|ui|server``
-     - Moved to the separate ducta-ai package (``pip install ducta-ai``, then
-       ``ducta-ai …``): these commands only say so, with exit code 5.
+     - Moved to the separate ducta-server package (``pip install ducta-server``, then
+       ``ducta-server …``): these commands only say so, with exit code 5.
    * - ``ducta --version``
      - Displays the installed version.
 

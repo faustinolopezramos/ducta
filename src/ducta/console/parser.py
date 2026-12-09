@@ -115,11 +115,11 @@ COMMAND_GROUPS = (
         (("skill", "Install Ducta's skill for AI assistants"),),
     ),
     (
-        "Moved to ducta-ai",
+        "Moved to ducta-server",
         (
-            ("ai", "Drafting with a model: ducta-ai (pip install ducta-ai)"),
-            ("ui", "The web app: ducta-ai ui"),
-            ("server", "The API server: ducta-ai server"),
+            ("ai", "Drafting with a model: ducta-server (pip install ducta-server)"),
+            ("ui", "The web app: ducta-server ui"),
+            ("server", "The API server: ducta-server server"),
         ),
     ),
 )
@@ -133,7 +133,7 @@ GROUP_EXAMPLES = {
     "Inspect": "ducta config show -e dev",
     "MLOps": "ducta experiment list -e dev",
     "AI assistants": "ducta skill install",
-    "Moved to ducta-ai": "ducta ui",
+    "Moved to ducta-server": "ducta ui",
 }
 
 
@@ -174,7 +174,7 @@ def _add_short_aliases(parser: argparse.ArgumentParser) -> None:
                 parser._option_string_actions[short] = action
 
 
-#: Commands that moved to ducta-ai (0.4.0): they take anything and say where they went.
+#: Commands that moved to ducta-server (0.4.0): they take anything and say where they went.
 MOVED_SUBCOMMANDS = ("ai", "ui", "server")
 
 
@@ -216,6 +216,39 @@ class _DuctaParser(_SuggestingParser):
             "",
         ]
         return "\n".join(lines)
+
+
+def _add_verbosity_to_every_command(parser: argparse.ArgumentParser) -> None:
+    """Accept ``-v``/``-q`` after any command too (``ducta check -e dev -q``).
+
+    Only ``start`` took them there; every other command answered "unrecognized
+    arguments: -q". ``SUPPRESS`` keeps an absent flag from overwriting one given
+    before the command (``ducta -q check``). A command that already uses one of the
+    letters for something else keeps it.
+    """
+    seen: set = set()
+
+    def visit(current: argparse.ArgumentParser) -> None:
+        if id(current) in seen:
+            return
+        seen.add(id(current))
+        nested = [a for a in current._actions if isinstance(a, argparse._SubParsersAction)]
+        if current is not parser:
+            flags = current._option_string_actions
+            for short, long, text in (
+                ("-v", "--verbose", "Debug log lines too"),
+                ("-q", "--quiet", "Errors only"),
+            ):
+                if short in flags or long in flags:
+                    continue
+                current.add_argument(
+                    short, long, action="store_true", default=argparse.SUPPRESS, help=text
+                )
+        for action in nested:
+            for child in action.choices.values():
+                visit(child)
+
+    visit(parser)
 
 
 class UnifiedArgumentParser:
@@ -261,6 +294,7 @@ class UnifiedArgumentParser:
         for action in subparsers._choices_actions:
             action.help = summaries.get(action.dest, action.help)
         _add_short_aliases(parser)
+        _add_verbosity_to_every_command(parser)
 
         return parser
 
@@ -781,9 +815,8 @@ class UnifiedArgumentParser:
         profile_parser.add_argument(
             "--format",
             "-f",
-            default="parquet",
             choices=["parquet", "csv", "json"],
-            help="Input file format (default: parquet)",
+            help="Input file format (default: from the file's extension, else parquet)",
         )
         profile_parser.add_argument(
             "--output",
@@ -834,9 +867,8 @@ class UnifiedArgumentParser:
         run_qp.add_argument(
             "--format",
             "-f",
-            default="parquet",
             choices=["parquet", "csv", "json"],
-            help="Input file format (default: parquet)",
+            help="Input file format (default: from the file's extension, else parquet)",
         )
         run_qp.add_argument(
             "--config",
@@ -1212,6 +1244,12 @@ class UnifiedArgumentParser:
             "--public-key",
             help="Ed25519 public key (PEM) to verify the signature with; it cannot sign",
         )
+        verify_parser.add_argument(
+            "--require-signature",
+            action="store_true",
+            help="Fail unless the signature was checked with a key (for CI): an unsigned "
+            "certificate, or no key, is refused",
+        )
         verify_parser.add_argument("--run-id", required=True, help="Run id (or a unique prefix)")
         verify_parser.add_argument(
             "--dir", help="Runs directory (default: resolved per environment from config)"
@@ -1244,15 +1282,15 @@ class UnifiedArgumentParser:
 
     @staticmethod
     def _add_moved_subcommands(subparsers):
-        """``ducta ai``, ``ducta ui`` and ``ducta server`` moved to ducta-ai (0.4.0): each
+        """``ducta ai``, ``ducta ui`` and ``ducta server`` moved to ducta-server (0.4.0): each
         takes any arguments and says where it went."""
         for name in ("ai", "ui", "server"):
             moved = subparsers.add_parser(
                 name,
                 add_help=False,
-                help=f"Moved to ducta-ai: ducta-ai {name}",
-                description=f"`ducta {name}` moved to ducta-ai: pip install ducta-ai, then "
-                f"`ducta-ai {name if name != 'ai' else '<command>'}`.",
+                help=f"Moved to ducta-server: ducta-server {name}",
+                description=f"`ducta {name}` moved to ducta-server: pip install ducta-server, then "
+                f"`ducta-server {name if name != 'ai' else '<command>'}`.",
             )
             moved.set_defaults(moved_args=[])
 

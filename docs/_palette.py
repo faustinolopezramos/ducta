@@ -1,8 +1,8 @@
 """Ducta's palette for the docs, read from the theme file.
 
 ``docs/_theme/ducta-theme.css`` holds Ducta's colours: a copy of the web app's
-theme (ducta-ai's ``ui/src/theme/ducta-theme.css``) since the web app moved to
-ducta-ai in 0.4.0; copy it again when the brand changes there. This module reads its two blocks (``:root`` for light,
+theme (ducta-server's ``ui/src/theme/ducta-theme.css``) since the web app moved to
+ducta-server in 0.4.0; copy it again when the brand changes there. This module reads its two blocks (``:root`` for light,
 ``[data-theme="dark"]`` for dark) and maps them onto Furo's CSS variables, so
 the documentation can never drift from the UI: change a colour there and the
 next docs build picks it up.

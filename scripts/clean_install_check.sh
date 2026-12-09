@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What a user sees on a clean machine: a brand-new venv for each way Ducta is
 # installed and the README Quick Start word for word. (The web app and its API are
-# ducta-ai's, checked in that repository.)
+# ducta-server's, checked in that repository.)
 #
 #   scripts/clean_install_check.sh <python> <dist-dir | pypi> <work-dir>
 #
@@ -56,8 +56,8 @@ if [ -n "$RUN_ID" ]; then
 else
   bad "cli-certify-verify (the run printed no run_id)"
 fi
-run cli-has-no-ducta-ai "$V/python" -c \
-  "import importlib.util, sys; sys.exit(any(importlib.util.find_spec(m) for m in ('ducta_ai', 'fastapi')))"
+run cli-has-no-ducta-server "$V/python" -c \
+  "import importlib.util, sys; sys.exit(any(importlib.util.find_spec(m) for m in ('ducta_server', 'fastapi')))"
 
 # 2. Every extra: import what each extra brings, run Spark with Arrow.
 "$PY" -m venv "$W/all"; V="$W/all/bin"

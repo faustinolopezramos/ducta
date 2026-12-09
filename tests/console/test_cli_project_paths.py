@@ -197,7 +197,7 @@ class TestWrapperExtras:
         assert _identify_feature_for_module(module) == extra
 
     def test_the_web_server_and_the_ai_layer_are_not_extras(self):
-        # They moved to the ducta-ai package (0.4.0): no extra of ducta brings them.
+        # They moved to the ducta-server package (0.4.0): no extra of ducta brings them.
         from ducta.console.wrapper import (
             _get_missing_dependency_message,
             _identify_feature_for_module,

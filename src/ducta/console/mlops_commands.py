@@ -516,6 +516,16 @@ def _certificate_dir(env: Optional[str]) -> Optional[str]:
         return None
 
 
+def _pinned_model_versions(env: Optional[str]) -> Dict[tuple, list]:
+    """The versions the project's pipelines pin (``model: {version: N}``); none without a project."""
+    context = _discover_context(env or "base")
+    if context is None:
+        return {}
+    from ducta.mlrun.gc import pinned_versions
+
+    return pinned_versions(getattr(context, "nodes_config", None))
+
+
 def model_gc(
     storage_path: Optional[str],
     dry_run: bool = False,
@@ -546,14 +556,16 @@ def model_gc(
         if isinstance(gc_cfg, dict):
             mlops_config = mlops_config.with_overrides(gc_cfg)
         logger.info(
-            f"Keeping at most {mlops_config.max_versions_per_model} version(s) per model, "
-            f"none older than {mlops_config.model_retention_days} day(s)"
+            f"Keeping the newest {mlops_config.max_versions_per_model} version(s) per model, "
+            f"any younger than {mlops_config.model_retention_days} day(s), the one in "
+            "Production and any a pipeline pins"
         )
         gc = ModelGarbageCollector(
             storage_path=resolved_path,
             max_versions_per_model=mlops_config.max_versions_per_model,
             model_retention_days=mlops_config.model_retention_days,
             certificate_dir=_certificate_dir(env),
+            pinned=_pinned_model_versions(env),
         )
         stats = gc.run(dry_run=dry_run)
 
@@ -563,6 +575,10 @@ def model_gc(
         print(f"Models processed: {stats.get('models_processed', 0)}")
         print(f"Versions removed: {stats.get('versions_removed', 0)}")
         print(f"Space freed (bytes): {stats.get('bytes_freed', 0)}")
+        for v in stats.get("kept_pinned") or []:
+            print(
+                f"Kept (pinned by a pipeline): {v['name']} v{v['version']} ({', '.join(v['nodes'])})"
+            )
         unreproducible = [v for v in stats.get("versions") or [] if v.get("served_in")]
         if unreproducible:
             verb = "would no longer reproduce" if dry_run else "no longer reproduce"

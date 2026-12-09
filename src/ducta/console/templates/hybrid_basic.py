@@ -173,7 +173,7 @@ nodes:
         format: parquet
         path: ${paths.output}/${env}/gold/shop/orders_enriched
       streaming:
-        checkpoint_location: ${paths.output}/${env}/_ckpt/enrich_orders
+        checkpoint_location: ${paths.output}/${env}/_ckpt
         output_mode: append
         # Processes what is there and stops, so the whole pipeline finishes and
         # can run in CI. Use `10s` to keep the query running instead.

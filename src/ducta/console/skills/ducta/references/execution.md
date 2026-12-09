@@ -42,6 +42,8 @@ ML options (`--model-version`, `--hyperparams`, `--sweep`, `--search`…) are in
 | 5 | nodes were skipped: a dataset they read is missing (an upstream that has not run) | run the upstream first, or `--reuse-upstream`; `ducta config list-pipelines` |
 | 6 | a security check refused a path or module | keep `run:` inside the project's own modules |
 | 7 | **locked**: another run is writing one of its outputs; nothing ran | wait and retry; see `settings.run_lock` |
+| 130 | interrupted by Ctrl+C (a batch run; stopping a stream with Ctrl+C exits 0, or 4 if a node had failed) | re-run; the certificate says which node was cut off |
+| 143 | ended by SIGTERM (`docker stop`, Kubernetes); a stream stopped this way is certified `stopped`, unless a node had failed | |
 
 `ducta config validate` exits 0 (valid), 2 (does not load) or 3 (preflight problems).
 
@@ -67,6 +69,7 @@ Stored at `<paths.output>/<env>/.ducta/runs/<run_id>/certificate.json`.
 ducta certify list --env dev
 ducta certify show --run-id 3f9a            # a unique prefix is enough; --json for raw
 ducta certify verify --run-id 3f9a          # tamper check (and signature if signed)
+ducta certify verify --run-id 3f9a --require-signature  # CI: unsigned or no key fails
 ducta certify verify --run-id 3f9a --reproduce   # over the run's own dates; writes only
                                                 # to <output>/<env>/.ducta/reproduce/<id>
 ducta certify diff RUN_A RUN_B              # what changed: config, outputs, quality, models
@@ -78,7 +81,7 @@ certificate fails), `signed` (HMAC; needs `DUCTA_CERTIFICATE_KEY` in the environ
 ## Scheduling
 
 Ducta has no scheduler of its own in the CLI: call `ducta start` from cron, Airflow,
-Prefect, a CI job — or use schedules in the web server of ducta-ai. Process windows,
+Prefect, a CI job — or use schedules in the web server of ducta-server. Process windows,
 not everything:
 
 ```bash

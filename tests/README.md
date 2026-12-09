@@ -56,12 +56,12 @@ local working copy regardless of any editable install.
 | `tests/intent/` | `ducta.intent` | intents: format, rendering, the proof without a model, the lock, the run guard |
 | `tests/skill/` | `ducta.console.skills` | the agent skill and its evals |
 | `tests/integration/` | engine end to end | pipeline runs, Delta merge, fingerprints, I/O round trips (need Spark) |
-| `tests/test_*.py` | the package as a whole | architecture (import rules), public API, working without ducta-ai, packaging, runtime checks |
+| `tests/test_*.py` | the package as a whole | architecture (import rules), public API, working without ducta-server, packaging, runtime checks |
 
 ## Environment notes
 
 - Required test deps: `poetry install` (the dev group). The AI layer and the web
-  server, and their tests, are in the separate ducta-ai repository.
+  server, and their tests, are in the separate ducta-server repository.
 - Optional deps that gate some tests: `pyspark`, `delta-spark`, `polars`,
   `sqlglot`, `mlflow` (absent → the relevant paths are skipped or exercised via
   their pure-Python fallbacks).

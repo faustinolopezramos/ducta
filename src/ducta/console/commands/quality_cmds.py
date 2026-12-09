@@ -127,7 +127,9 @@ class QualityCommands:
         from ducta.check.service import QualityService
 
         input_path = parsed_args.input
-        file_format = getattr(parsed_args, "format", "parquet")
+        from ducta.console.commands.profile_cmds import input_file_format
+
+        file_format = input_file_format(input_path, getattr(parsed_args, "format", None))
         config_path = parsed_args.config
         fail_fast = getattr(parsed_args, "fail_fast", False)
         output_format = getattr(parsed_args, "output_format", "rich")

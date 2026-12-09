@@ -44,6 +44,11 @@ def _is_spark(frame: Any) -> bool:
     return hasattr(frame, "sparkSession") and hasattr(frame, "createOrReplaceTempView")
 
 
+def _is_connect(frame: Any) -> bool:
+    """Spark Connect (and so Databricks Connect): the client holds only the plan."""
+    return type(frame).__module__.startswith("pyspark.sql.connect")
+
+
 def _columns(frame: Any) -> List[str]:
     return [str(c) for c in frame.columns]
 
@@ -74,11 +79,18 @@ def run_on_pandas(
 def run_on_spark(
     steps: Sequence[Any], frames: Mapping[str, Any], main: Optional[str] = None
 ) -> Any:
-    """*steps* over Spark *frames* on their session, as Spark SQL."""
+    """*steps* over Spark *frames* on their session, as Spark SQL.
+
+    The inputs are read through temp views with a name of their own per run. Classic
+    Spark binds them when the query is parsed, so they are dropped here. Spark Connect
+    looks them up by name when the result runs, so there they stay until the session
+    ends: dropping them made every action fail with ``TABLE_OR_VIEW_NOT_FOUND``.
+    """
     compiled = compile_stages(
         steps, {k: _columns(v) for k, v in frames.items()}, dialects=("spark",), main=main
     )
     session = next(iter(frames.values())).sparkSession
+    keep_views = any(_is_connect(frame) for frame in frames.values())
     suffix = uuid.uuid4().hex[:10]
     names: Dict[str, str] = {}
     sql = compiled.sql["spark"]
@@ -91,7 +103,7 @@ def run_on_spark(
             sql = sql.replace(f"`{plain}`", f"`{unique}`")
         return session.sql(sql)
     finally:
-        for unique in names.values():
+        for unique in () if keep_views else names.values():
             try:
                 session.catalog.dropTempView(unique)
             except Exception:  # noqa: BLE001 — a view already gone is fine

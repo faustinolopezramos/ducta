@@ -51,9 +51,34 @@ from ducta.stream.constants import PipelineType
 T = TypeVar("T")
 
 
+def _failed_stream_nodes(event: Dict[str, Any]) -> Dict[str, str]:
+    """The nodes of a ``finished`` event that failed (start failure or gave up)."""
+    failed: Dict[str, str] = {}
+    for name, node in (event.get("nodes") or {}).items():
+        if isinstance(node, dict) and node.get("state") == "failed":
+            failed[str(name)] = str(node.get("error") or "failed")
+    return failed
+
+
 def _stream_succeeded(event: Dict[str, Any]) -> bool:
-    """Whether a stream's ``finished`` event is a success (it ended or was stopped)."""
-    return str(event.get("status") or "error") in ("completed", "stopped")
+    """Whether a stream's ``finished`` event is a success.
+
+    It ended or was stopped, and none of its nodes failed: a stop used to turn a
+    pipeline whose node had given up after its restarts into a "success".
+    """
+    if str(event.get("status") or "error") not in ("completed", "stopped"):
+        return False
+    return not _failed_stream_nodes(event)
+
+
+def _stream_error(event: Dict[str, Any]) -> Optional[str]:
+    """The error a stream's certificate carries: the event's, else its failed nodes'."""
+    if event.get("error"):
+        return str(event["error"])
+    failed = _failed_stream_nodes(event)
+    if not failed:
+        return None
+    return "; ".join(f"node '{name}' failed: {why}" for name, why in sorted(failed.items()))
 
 
 class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
@@ -84,6 +109,9 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
         #: Guarded by the lock: the stream's finished event comes from another thread.
         self._hybrid_runs: Dict[str, Dict[str, Any]] = {}
         self._hybrid_lock = threading.Lock()
+        #: Run locks held past run_pipeline: an asynchronous stream, or a hybrid run
+        #: whose stream phase is still writing. Released when its certificate is sealed.
+        self._stream_locks: Dict[str, RunLock] = {}
 
     @property
     def batch_executor(self) -> BatchExecutor:
@@ -158,14 +186,20 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
             # The run gets its id and ledger now; its certificate is sealed when the
             # stream ends (stopped, completed or failed) - see _seal_async_stream.
             run_id = uuid.uuid4().hex
-            RunLedger.start(self.context, run_id)
-            self._async_stream_runs[run_id] = (pipeline_name, datetime.now(timezone.utc))
+            # Held until the stream ends: a second run of the same stream would share
+            # its sinks (and checkpoints) while this one writes them.
+            self._hold_stream_lock(
+                run_id, self._acquire_run_lock(pipeline, pipeline_name, node_name, run_id)
+            )
             try:
+                RunLedger.start(self.context, run_id)
+                self._async_stream_runs[run_id] = (pipeline_name, datetime.now(timezone.utc))
                 execution_id = self.streaming_executor.execute(
                     pipeline_name, execution_mode, run_id=run_id
                 )
-            except Exception:
+            except BaseException:
                 self._async_stream_runs.pop(run_id, None)
+                self._release_stream_lock(run_id)
                 raise
             return PipelineRunResult(
                 pipeline=pipeline_name,
@@ -253,16 +287,18 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
                     "the run lock lease was lost during the run; another run may have "
                     "written the same outputs concurrently"
                 )
-            run_lock.release()
-            deferred, stream_event = self._hybrid_handover(run_id, result)
+            # A deferred run keeps its lock (the stream still writes its sinks): the
+            # handover stores it with the run, released when the certificate is sealed.
+            deferred, stream_event = self._hybrid_handover(run_id, result, run_lock)
             if deferred:
                 # The stream phase is still running: the certificate is sealed when
                 # it ends, with its nodes (see _on_hybrid_stream_finished).
                 result.certificate_error = "sealed when the stream ends"
             else:
+                run_lock.release()
                 status, error = result.status.value, result.primary_error
                 if stream_event is not None and not _stream_succeeded(stream_event):
-                    status, error = "failed", error or stream_event.get("error")
+                    status, error = "failed", error or _stream_error(stream_event)
                 cert_path, cert_error = self._emit_run_certificate(
                     pipeline_name=pipeline_name,
                     run_id=run_id,
@@ -378,7 +414,7 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
                 result.errors.append("hybrid pipeline failed")
 
     def _hybrid_handover(
-        self, run_id: str, result: PipelineRunResult
+        self, run_id: str, result: PipelineRunResult, run_lock: Optional[RunLock] = None
     ) -> Tuple[bool, Optional[Dict[str, Any]]]:
         """Whether an asynchronous hybrid run's certificate waits for its stream phase.
 
@@ -396,6 +432,9 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
             if result.ok and result.streaming_execution_ids and entry["event"] is None:
                 entry["state"] = "deferred"
                 entry["mlops_run_id"] = result.mlops_run_id
+                # Stored under the same lock the finished event takes: it cannot be
+                # sealed (and release it) before the lock is in place.
+                entry["run_lock"] = run_lock
                 return True, None
             self._hybrid_runs.pop(run_id, None)
             return False, entry["event"]
@@ -418,18 +457,44 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
                 return
             self._hybrid_runs.pop(run_id, None)
         ok = _stream_succeeded(event)
-        path, _error = self._emit_run_certificate(
-            pipeline_name=entry["pipeline"],
-            run_id=run_id,
-            started_at=entry["started_at"],
-            ended_at=datetime.now(timezone.utc),
-            status=RunStatus.SUCCESS.value if ok else "failed",
-            error=None if ok else event.get("error"),
-            mlops_run_id=entry.get("mlops_run_id"),
-            run_window=entry.get("run_window"),
-        )
+        try:
+            path, _error = self._emit_run_certificate(
+                pipeline_name=entry["pipeline"],
+                run_id=run_id,
+                started_at=entry["started_at"],
+                ended_at=datetime.now(timezone.utc),
+                status=RunStatus.SUCCESS.value if ok else "failed",
+                error=None if ok else _stream_error(event),
+                mlops_run_id=entry.get("mlops_run_id"),
+                run_window=entry.get("run_window"),
+            )
+        finally:
+            if entry.get("run_lock") is not None:
+                entry["run_lock"].release()
         if path:
             logger.info("Hybrid run {} ended; certificate: {}", run_id, path)
+
+    def _hold_stream_lock(self, run_id: str, run_lock: RunLock) -> None:
+        """Keep *run_lock* until the stream of *run_id* ends (see _release_stream_lock)."""
+        with self._hybrid_lock:
+            self._stream_locks[run_id] = run_lock
+
+    def _release_stream_lock(self, run_id: str) -> None:
+        locks = getattr(self, "_stream_locks", None)
+        if not locks:
+            return
+        with self._hybrid_lock:
+            run_lock = locks.pop(run_id, None)
+        if run_lock is not None:
+            run_lock.release()
+
+    def open_stream_runs(self) -> List[str]:
+        """Run ids whose certificate waits for a stream that has not ended."""
+        with self._hybrid_lock:
+            hybrid = [
+                rid for rid, entry in self._hybrid_runs.items() if entry.get("state") == "deferred"
+            ]
+        return list(self._async_stream_runs) + hybrid
 
     def _seal_async_stream(self, event: Dict[str, Any]) -> None:
         """Seal the certificate of an asynchronous streaming run that just ended.
@@ -439,20 +504,26 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
         """
         from datetime import datetime, timezone
 
-        run = self._async_stream_runs.pop(str(event.get("run_id")), None)
+        run_id = str(event.get("run_id"))
+        run = self._async_stream_runs.pop(run_id, None)
         if run is None:
             return
         pipeline_name, started_at = run
         final = str(event.get("status") or "error")
-        status = RunStatus.SUCCESS.value if final in ("completed", "stopped") else "failed"
-        path, error = self._emit_run_certificate(
-            pipeline_name=pipeline_name,
-            run_id=str(event.get("run_id")),
-            started_at=started_at,
-            ended_at=datetime.now(timezone.utc),
-            status=status,
-            error=event.get("error"),
-        )
+        # "stopped" with a node that failed for good is not a success: Ctrl+C on a
+        # pipeline one of whose nodes gave up used to seal "success".
+        status = RunStatus.SUCCESS.value if _stream_succeeded(event) else "failed"
+        try:
+            path, error = self._emit_run_certificate(
+                pipeline_name=pipeline_name,
+                run_id=run_id,
+                started_at=started_at,
+                ended_at=datetime.now(timezone.utc),
+                status=status,
+                error=_stream_error(event),
+            )
+        finally:
+            self._release_stream_lock(run_id)
         if path:
             logger.info(
                 "Streaming run {} ended ({}); certificate: {}", event.get("run_id"), final, path

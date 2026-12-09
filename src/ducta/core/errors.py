@@ -70,7 +70,7 @@ class DuctaError(Exception):
     """Base for every error ``ducta.core`` raises deliberately.
 
     ``exit_code`` is the CLI exit status for this class of failure. An API maps the
-    class to its own status (ducta-ai's ``server/error_status.py``): HTTP is not
+    class to its own status (ducta-server's ``server/error_status.py``): HTTP is not
     the engine's.
     """
 

@@ -28,9 +28,32 @@ from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from loguru import logger  # type: ignore
 
+from ducta.core.errors import ConfigurationError, PipelineNotFoundError
 from ducta.core.executors._executor_state import _ExecutorState
 
 T = TypeVar("T")
+
+#: The pipeline types the stream commands run: the others have no stream to start.
+STREAM_PIPELINE_TYPES = ("streaming", "hybrid")
+
+
+def require_streaming_pipeline(context: Any, pipeline_name: str) -> None:
+    """Refuse *pipeline_name* unless it is a streaming or hybrid pipeline.
+
+    ``ducta stream run`` on a batch pipeline went through the generic run: it wrote every
+    layer, sealed a success certificate, and only then said "started no queries".
+    """
+    pipelines = getattr(context, "pipelines_config", None) or {}
+    if pipeline_name not in pipelines:
+        raise PipelineNotFoundError(pipeline_name, list(pipelines))
+    raw = (pipelines[pipeline_name] or {}).get("type") or "batch"
+    kind = str(getattr(raw, "value", raw))  # the PipelineType enum, or its text
+    if kind not in STREAM_PIPELINE_TYPES:
+        raise ConfigurationError(
+            f"Pipeline '{pipeline_name}' is a {kind} pipeline: the stream commands are for "
+            f"streaming and hybrid pipelines. Run it with `ducta start -p {pipeline_name}`.",
+            pipeline=pipeline_name,
+        )
 
 
 class _StreamingControlMixin(_ExecutorState):
@@ -98,6 +121,22 @@ class _StreamingControlMixin(_ExecutorState):
             {},
         )
 
+    def wait_for_streaming_done(self, execution_id: str, timeout: Optional[float] = None) -> bool:
+        """Wait until the stream's execution has ended and told its listeners.
+
+        Its queries can all have ended a moment before the manager closes the
+        execution (and, through its ``finished`` event, seals the run certificate):
+        a caller that leaves in between leaves a run with no certificate.
+        """
+        return self._safe_streaming(
+            lambda: bool(
+                self._streaming_manager_for(execution_id).wait_for_pipeline_done(
+                    execution_id, timeout=timeout
+                )
+            ),
+            False,
+        )
+
     def streaming_snapshot(self) -> List[Dict[str, Any]]:
         """Status of every pipeline this engine has streamed, in whatever state — from
         the streaming executor and the hybrid one, each of which keeps its own
@@ -150,7 +189,9 @@ class _StreamingControlMixin(_ExecutorState):
         model_version: Optional[str] = None,
         hyperparams: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Execute a streaming pipeline (convenience wrapper for CLI)."""
+        """Execute a streaming pipeline (convenience wrapper for CLI); a batch or ML
+        pipeline is refused before anything runs."""
+        require_streaming_pipeline(self.context, pipeline_name)
         execution_mode = "sync" if mode == "sync" else "async"
         result = self.run_pipeline(
             pipeline_name=pipeline_name,

@@ -46,9 +46,33 @@ _SENSITIVE_NAME_PARTS = frozenset(
         "PRIVATEKEY",
         "ACCESSKEY",
         "SECRETKEY",
+        # Values that carry a login inside them: a database URL
+        # (postgres://user:password@host), a connection string (AccountKey=…), a
+        # webhook whose URL is the secret, a token by another name.
+        "URL",
+        "URI",
+        "DSN",
+        "CONN",
+        "CONNECTION",
+        "CONNSTR",
+        "WEBHOOK",
+        "PAT",
+        "JWT",
+        "AUTH",
+        "COOKIE",
+        "SAS",
+        "PGPASS",
     }
 )
-_TRAILING_WORD_TOKENS = ("PASSWORD", "PASSWD", "SECRET", "CREDENTIAL", "APIKEY")
+_TRAILING_WORD_TOKENS = (
+    "PASSWORD",
+    "PASSWD",
+    "SECRET",
+    "CREDENTIAL",
+    "APIKEY",
+    "CONNECTIONSTRING",
+    "WEBHOOK",
+)
 _TRAILING_WORD = re.compile(
     r"(?:%s)(?![A-Z])" % "|".join(_TRAILING_WORD_TOKENS),
 )
@@ -104,7 +128,8 @@ class VariableInterpolator:
             if _is_sensitive_var_name(var_name):
                 raise ConfigLoadError(
                     f"Refusing to interpolate '${{{var_name}}}': variable names matching "
-                    "KEY/SECRET/TOKEN/PASSWORD/CREDENTIAL are not allowed via ${VAR} "
+                    "KEY/SECRET/TOKEN/PASSWORD/CREDENTIAL or URL/DSN/CONNECTION/WEBHOOK "
+                    "are not allowed via ${VAR} "
                     "interpolation. ${VAR} is meant for paths/config, not secrets — a "
                     "config value can end up logged or persisted (e.g. alongside a run "
                     "certificate) far more widely than the environment itself."

@@ -120,8 +120,9 @@ Without ``mlops_path``, each pipeline keeps its tracking next to its data, in
 .. note::
 
    ``settings.mlops`` holds only ``enabled`` (the same switch as ``mlops_enabled``),
-   ``promotion_policy`` (see `Model Registry`_) and ``storage_path`` (where
-   ``ducta experiment``/``ducta model`` look when no ``mlops_path`` resolves). Any
+   ``promotion_policy`` (see `Model Registry`_), ``gc`` (what ``ducta model gc``
+   keeps: ``max_versions_per_model``, ``model_retention_days``) and ``storage_path``
+   (where ``ducta experiment``/``ducta model`` look when no ``mlops_path`` resolves). Any
    other key is an error that says where it goes — ``settings.mlops.required`` is
    ``settings.mlops_required``; the backend and its tuning are the environment
    variables below.
@@ -145,10 +146,10 @@ backend options of the MLOps module are read from environment variables by
      - Root of experiments, registry and artifacts for ``ducta experiment`` and ``ducta model``.
    * - ``DUCTA_MLOPS_MODEL_RETENTION_DAYS``
      - ``90``
-     - Days to keep archived model versions before GC.
+     - Versions younger than this are kept by GC (``settings.mlops.gc`` overrides it).
    * - ``DUCTA_MLOPS_MAX_VERSIONS``
      - ``100``
-     - Versions kept per model.
+     - Newest versions kept per model by GC (``settings.mlops.gc`` overrides it).
    * - ``DUCTA_MLOPS_METRIC_BUFFER_SIZE``
      - ``100``
      - Metrics buffered in memory before flushing to disk.
@@ -728,8 +729,8 @@ A pipeline of its own writes it as a dataset, so *you* choose where and how it i
 
 A column no run has a value for is left out. The pipeline that builds the table reads the
 tracking store of the others, so they must share ``settings.mlops_path`` (the template
-sets one). Outside a pipeline, pass the path itself:
-``run_summary(pipeline="churn_model", mlops_path="mlops_data")``.
+sets one per environment). Outside a pipeline, pass the path itself:
+``run_summary(pipeline="churn_model", mlops_path="data/dev/mlops")``.
 
 The same table is in the app, under **Models › Experiments › All runs**: every run in one
 sortable table, with its final metrics first, then the hyperparameters that differ between
@@ -776,7 +777,10 @@ error):
 
 ``compare_to`` is ``current_production`` (beat the model in production by ``min_delta``)
 or ``baseline`` (beat ``baseline_<metric>`` logged with the model);
-``higher_is_better`` and ``require_schema_match`` refine it.
+``higher_is_better`` and ``require_schema_match`` refine it. A candidate passes when
+its improvement is at least ``min_delta``: with the default ``0.0`` a retrain that only
+ties the model in production replaces it. Set ``min_delta`` above zero to require a
+real improvement.
 
 **Promotion from the training node:** ``persist_model(..., promote="production")`` (and
 ``train_with_search(..., promote="production")``) promotes through that policy. A
@@ -799,8 +803,16 @@ registered (``nodes[].ml.registered``).
 
 ``--env`` finds the registry of that environment (its ``settings.mlops_path``) and
 its promotion policy; without it, ``ducta model`` looks in ``./mlops_data`` and
-applies the base project's policy. ``gc`` keeps what ``settings.mlops.gc`` allows
-(``max_versions_per_model``, ``model_retention_days``).
+applies the base project's policy. ``gc`` keeps the newest ``max_versions_per_model``
+versions of each model, any younger than ``model_retention_days``, the one in
+Production, and any a pipeline pins (``model: {version: N}``: deleting it would stop
+that pipeline), as ``settings.mlops.gc`` sets them:
+
+.. code-block:: yaml
+
+   settings:
+     mlops:
+       gc: {max_versions_per_model: 10, model_retention_days: 180}
 
 Promotion to ``production`` is checked against your promotion policy; use
 ``--force`` to bypass it (the bypass is audit-logged). See :doc:`cli_usage` for
@@ -853,9 +865,13 @@ Continuous Integration
 never the training, so an unreviewed branch cannot promote its model. A push to
 ``main`` (or a manual run) also runs the training pipeline — whose model is promoted
 only through the policy — and the scoring pipeline, and keeps the run certificates as
-an artifact. Give ``staging`` an
-``mlops_path`` on storage the CI runner shares with production; otherwise every CI run
-starts from an empty registry and each model it trains is "the first".
+an artifact. The templates keep one registry per environment
+(``mlops_path: ${paths.output}/${env}/mlops``, so a model trained in ``dev`` is never
+seen or promoted in ``prod``), except that ``staging`` and ``prod`` share
+``${paths.output}/shared/mlops``: the promotion gate in CI compares against the real
+production model. On a CI runner, point that path at storage the runner shares with
+production; otherwise every CI run starts from an empty registry and each model it
+trains is "the first".
 
 Serving a Model
 ---------------
@@ -1029,7 +1045,9 @@ The methods keep their guarantees: ``random`` and ``group`` assign rows by a has
 of their content (or group) and the seed, so the assignment does not depend on
 partitioning and a group never spans two partitions; ``stratified`` takes exactly
 ``test_size`` of each class; ``temporal`` cuts at the time column's quantiles.
-They are the same proportions as the pandas path, not the same rows.
+They are the same proportions as the pandas path, not the same rows. On both
+engines a row with no time (``temporal``) or no class (``stratified``: a null
+``stratify_col``) is an error naming how many: filter or fill them before the split.
 ``kfold_splits`` still needs pandas.
 
 Register a ``pyspark.ml`` model with ``framework="spark-mllib"`` (the directory
@@ -1059,10 +1077,18 @@ Ducta MLOps captures essential metadata automatically to ensure reproducibility:
 Reliability
 -----------
 
-The registry is safe to use from concurrent runs: writes to metadata and
-artifacts are applied atomically, so a failure part-way through a promotion or
-registration rolls back cleanly instead of leaving a half-written model. Backend
-health (storage reachable, tracking server up) is checked when MLOps
+Registering, promoting and deleting a model write the models index once, and that
+write decides the outcome. If a registration fails before it, its files are
+removed; if a promotion fails, the versions keep the stage they had, so there are
+never two ``Production`` versions. A process that is killed mid-way (not an error
+it can handle) can still leave files that no version refers to.
+
+One lock file serialises these operations. With local storage it lives next to the
+registry, so every run that shares the folder waits its turn. With the Databricks
+backend it is a file on the machine running Ducta: it does **not** coordinate two
+machines or jobs, so register and promote from one place at a time.
+
+Backend health (storage reachable, tracking server up) is checked when MLOps
 initializes, and problems surface in the run logs.
 
 Next Steps

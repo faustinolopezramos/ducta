@@ -383,9 +383,10 @@ def test_check_env_covers_every_extra():
 
 
 def test_skill_md_names_every_exit_code():
+    from ducta.console.cli import EXIT_SIGTERM
     from ducta.console.core import ExitCode
 
     _, body = _frontmatter()
     line = body[body.index("Read the exit code") :].split("See [execution]")[0]
-    named = {int(n) for n in re.findall(r"\b(\d) ", line)}
-    assert named == {code.value for code in ExitCode}
+    named = {int(n) for n in re.findall(r"\b(\d+) ", line)}
+    assert named == {code.value for code in ExitCode} | {EXIT_SIGTERM}

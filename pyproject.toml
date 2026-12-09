@@ -120,6 +120,7 @@ duckdb = { version = ">=1.1.0,<3.0.0", optional = true }
 # --- Database ingestion on the pandas engine (extra: ingest) — `kind: ingest` without
 # Spark. MySQL and SQL Server drivers are extras of their own.
 sqlalchemy = { version = "^2.0.0", optional = true }
+psycopg2-binary = { version = "^2.9.0", optional = true }  # PostgreSQL's driver
 pymysql = { version = ">=1.1.0", optional = true }
 pymssql = { version = ">=2.3.0", optional = true }
 databricks-sqlalchemy = { version = ">=2.0.0", optional = true }
@@ -133,7 +134,7 @@ local = ["pyarrow"]
 excel = ["python-calamine"]
 steps = ["duckdb"]
 signing = ["cryptography"]
-ingest = ["sqlalchemy"]
+ingest = ["sqlalchemy", "psycopg2-binary"]
 mysql = ["sqlalchemy", "pymysql"]
 sqlserver = ["sqlalchemy", "pymssql"]
 databricks-sql = ["sqlalchemy", "databricks-sqlalchemy"]
@@ -145,7 +146,7 @@ all = [
     "pyspark", "pyarrow", "setuptools", "delta-spark",
     "mlflow", "scikit-learn", "numpy", "scipy", "optuna",
     "xgboost", "lightgbm",
-    "python-calamine", "duckdb", "sqlalchemy",
+    "python-calamine", "duckdb", "sqlalchemy", "psycopg2-binary",
 ]
 
 [tool.poetry.group.dev.dependencies]

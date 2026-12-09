@@ -33,6 +33,7 @@ from loguru import logger  # type: ignore
 from ducta.core.pipeline_validator import PipelineValidator
 from ducta.core.split_validator import SplitValidationError, validate_split_config
 from ducta.core.utils import extract_pipeline_nodes, get_node_dependencies
+from ducta.gate.sql import spark_variable_problem
 from ducta.gate.validators import ConfigValidator
 
 _INJECTED_KWARGS = ("start_date", "end_date", "ml_context")
@@ -414,6 +415,11 @@ def _check_node_function(
                 operation(step, i)
             except StageError as e:
                 report.error(f"Node '{node_name}': {e.message}")
+            # Known without the columns, so `ducta check` says it before a run does.
+            for _, _, placeholder in _unresolved_placeholders(step, ""):
+                problem = spark_variable_problem(placeholder)
+                if problem:
+                    report.error(f"Node '{node_name}': step {i + 1}: {problem}.")
         return
 
     node_with_name = {**node_config, "name": node_name}

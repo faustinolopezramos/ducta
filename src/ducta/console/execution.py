@@ -27,7 +27,7 @@ from loguru import logger  # type: ignore
 
 from ducta.console import stream_view
 from ducta.console.config import ConfigManager
-from ducta.console.core import ConfigurationError, ExitCode
+from ducta.console.core import ConfigurationError, ExitCode, ValidationError
 from ducta.console.ux.error_analyzer import try_format_error
 
 try:
@@ -36,11 +36,13 @@ try:
     _RICH_AVAILABLE = True
 except ImportError:
     _RICH_AVAILABLE = False
-from ducta.core import PipelineExecutor
+from ducta.core import DuctaError, PipelineExecutor
+from ducta.core.executors.streaming_control import require_streaming_pipeline
 from ducta.core.results import PipelineRunResult, RunStatus
 from ducta.setting.contexts import Context
 from ducta.setting.exceptions import ConfigurationError as SettingConfigurationError
 from ducta.setting.project.loader import load_project_v2
+from ducta.setting.project.overlay import EnvironmentTypoError
 
 
 def report_run_outcome(
@@ -208,6 +210,13 @@ class ContextInitializer:
             return load_project_v2(root, env)
         except ConfigurationError:
             raise
+        except EnvironmentTypoError as e:
+            # An argument, not the project, is wrong: exit 3, like an unknown pipeline.
+            raise ValidationError(
+                f"Environment '{e.environment}' is not declared in ducta.yaml. "
+                f"Did you mean '{e.suggestion}'?",
+                hints=[("environments", ", ".join(e.declared))],
+            ) from e
         except SettingConfigurationError as e:
             # Invalid format-2 files: the message already names file and line.
             raise ConfigurationError(str(e)) from e
@@ -234,7 +243,7 @@ def _load_streaming_context(config: Optional[Union[str, Path]], env: str = "base
 #: never see one started elsewhere. Say where to look instead of only "not found".
 _OTHER_PROCESS_HINT = (
     "A stream started with `ducta stream run` runs in that terminal: stop it there "
-    "with Ctrl+C. A stream started from the web app (`ducta-ai ui`): see it with "
+    "with Ctrl+C. A stream started from the web app (`ducta-server ui`): see it with "
     "GET /api/executions/<id>/streaming and stop it with POST /api/executions/<id>/cancel, "
     "or from the web app."
 )
@@ -243,6 +252,8 @@ _OTHER_PROCESS_HINT = (
 _FOREGROUND_POLL_SECONDS = 5.0
 #: Polls in a row without an answer before the foreground gives the pipeline up as lost.
 _FOREGROUND_MAX_UNANSWERED = 3
+#: How long to wait, once every query has ended, for the run to be closed (sealed).
+_FOREGROUND_CLOSE_SECONDS = 30.0
 
 
 def _print_closing_summary(executor: PipelineExecutor, execution_id: str) -> None:
@@ -256,7 +267,41 @@ def _print_closing_summary(executor: PipelineExecutor, execution_id: str) -> Non
         logger.debug("Could not print the closing summary: {}", e)
 
 
-def _stop_after_interrupt(executor: PipelineExecutor, pipeline: str) -> int:
+def _failed_stream_nodes(status: Any) -> Dict[str, str]:
+    """Nodes of a stream that failed for good: never started, or gave up restarting."""
+    if not isinstance(status, dict):
+        return {}
+    return {str(k): str(v) for k, v in (status.get("failed_nodes") or {}).items()}
+
+
+def _stopped_code(
+    executor: PipelineExecutor, execution_ids: Any, interrupt: BaseException, pipeline: str
+) -> int:
+    """The exit code of a stream stopped by Ctrl+C or SIGTERM.
+
+    Stopping is how a running stream ends, so a clean stop is not a failure, but:
+    a node that had failed for good still fails the run (4), and SIGTERM exits 143
+    like every other command. Both used to exit 0.
+    """
+    from ducta.console.cli import EXIT_SIGTERM, TerminationRequested
+
+    for execution_id in execution_ids:
+        failed = _failed_stream_nodes(executor.get_streaming_pipeline_status(execution_id))
+        for node, reason in sorted(failed.items()):
+            logger.error("Streaming node '{}' had failed: {}", node, reason)
+        if failed:
+            logger.error(
+                "Streaming pipeline '{}' stopped with {} failed node(s).", pipeline, len(failed)
+            )
+            return ExitCode.EXECUTION_ERROR.value
+    if isinstance(interrupt, TerminationRequested):
+        return EXIT_SIGTERM
+    return ExitCode.SUCCESS.value
+
+
+def _stop_after_interrupt(
+    executor: PipelineExecutor, pipeline: str, interrupt: Optional[BaseException] = None
+) -> int:
     """Ctrl+C while ``--mode sync`` waits inside the engine: stop what this process runs.
 
     Without it the interrupt reached the top of the CLI: "Interrupted", exit 1, the
@@ -280,7 +325,7 @@ def _stop_after_interrupt(executor: PipelineExecutor, pipeline: str) -> int:
     logger.info("Streaming pipeline '{}' stopped.", pipeline)
     for execution_id in execution_ids:
         _print_closing_summary(executor, execution_id)
-    return ExitCode.SUCCESS.value
+    return _stopped_code(executor, execution_ids, interrupt or KeyboardInterrupt(), pipeline)
 
 
 def _stay_in_foreground(
@@ -326,21 +371,25 @@ def _stay_in_foreground(
                 time.sleep(_FOREGROUND_POLL_SECONDS)
                 continue
             unanswered = 0
-            if int(status.get("active_queries") or 0) == 0:
+            # A node waiting out its restart backoff has no query yet: not finished.
+            if int(status.get("active_queries") or 0) == 0 and not status.get("restart_pending"):
                 break
             table = reporter.tick(status)
             if table:
                 print(table)
             time.sleep(_FOREGROUND_POLL_SECONDS)
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as interrupt:
         logger.info("Stopping streaming pipeline '{}'...", pipeline)
         if executor.stop_streaming_pipeline(execution_id, graceful=True):
             logger.info("Streaming pipeline '{}' stopped.", pipeline)
             _print_closing_summary(executor, execution_id)
-            return ExitCode.SUCCESS.value
+            return _stopped_code(executor, [execution_id], interrupt, pipeline)
         logger.error("Streaming pipeline '{}' did not stop cleanly.", pipeline)
         return ExitCode.EXECUTION_ERROR.value
 
+    # Its queries have ended; the manager closes the execution (and seals the run's
+    # certificate) on its next pass. Leaving before that left no certificate.
+    executor.wait_for_streaming_done(execution_id, timeout=_FOREGROUND_CLOSE_SECONDS)
     final = executor.get_streaming_pipeline_status(execution_id)
     final = final if isinstance(final, dict) else {}
     if final:
@@ -385,9 +434,9 @@ def run_streaming_pipeline_cli(
                 model_version=model_version,
                 hyperparams=parsed,
             )
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as interrupt:
             # --mode sync waits inside the engine, before the execution id is back.
-            return _stop_after_interrupt(executor, pipeline)
+            return _stop_after_interrupt(executor, pipeline, interrupt)
 
         # `run_streaming_pipeline` returns once the startup work is queued, not
         # once anything is running. Reporting success on that id alone meant a
@@ -429,6 +478,10 @@ def run_streaming_pipeline_cli(
     except json.JSONDecodeError as e:
         logger.error("Invalid hyperparams JSON: {}", e)
         return ExitCode.VALIDATION_ERROR.value
+    except DuctaError as e:
+        # A batch pipeline, an unknown one: the engine says why, with its own exit code.
+        logger.error(e.message)
+        return e.exit_code
     except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Error running streaming pipeline: {}", e)
         return ExitCode.GENERAL_ERROR.value
@@ -450,6 +503,11 @@ def plan_streaming_pipeline_cli(
             known = ", ".join(sorted(context.pipelines_config or {})) or "none"
             logger.error("Pipeline '{}' not found (pipelines: {})", pipeline, known)
             return ExitCode.VALIDATION_ERROR.value
+        try:
+            require_streaming_pipeline(context, pipeline)
+        except DuctaError as e:
+            logger.error(e.message)
+            return e.exit_code
         plan = plan_pipeline(context, pipeline, extra_transform_modules=transforms_modules or [])
         if format_type == "json":
             print(json.dumps(plan.to_dict(), indent=2, default=str))

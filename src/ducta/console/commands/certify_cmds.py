@@ -29,6 +29,7 @@ from loguru import logger
 from ducta.console.core import VALID_NAME_RE, ExitCode
 from ducta.console.ux.formatters import create_table, get_console, require_table
 from ducta.core.certificate import (
+    LEVEL_AUTHENTICATED,
     candidate_runs_dirs,
     diff_certificates,
     find_certificate_dir,
@@ -485,7 +486,7 @@ def _handle_verify(parsed_args) -> int:
     public_key = getattr(parsed_args, "public_key", None)
     signing_key: Optional[bytes]
     if public_key:
-        # Ed25519: the public key verifies, and cannot sign (ADR-0004 B of ducta-ai).
+        # Ed25519: the public key verifies, and cannot sign (ADR-0004 B of ducta-server).
         signing_key = Path(public_key).expanduser().read_bytes()
     else:
         signing_key = resolve_signing_key_from_dir(Path.cwd())
@@ -505,6 +506,17 @@ def _handle_verify(parsed_args) -> int:
             "✗ Certificate {} was issued under evidence_level=signed and could not be "
             "authenticated: set DUCTA_CERTIFICATE_KEY to the signing key and verify again.",
             result.run_id,
+        )
+        return ExitCode.VALIDATION_ERROR.value
+    # `ok` includes "unsigned" and "no key to check with": a certificate whose signature
+    # was removed and then edited looks like the former, so CI can ask for more.
+    if getattr(parsed_args, "require_signature", False) and result.level != LEVEL_AUTHENTICATED:
+        logger.error(
+            "✗ Certificate {} was not authenticated (--require-signature): [signature: {}]. "
+            "It needs a signature and the key to check it (DUCTA_CERTIFICATE_KEY, or "
+            "--public-key).",
+            result.run_id,
+            result.signature,
         )
         return ExitCode.VALIDATION_ERROR.value
     _warn_degraded_fingerprints(path)

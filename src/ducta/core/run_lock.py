@@ -612,7 +612,26 @@ def output_keys(
     keys: List[str] = []
     for name in names:
         outputs = (nodes_config.get(name) or {}).get("output") or []
+        if isinstance(outputs, dict):
+            # A stream node's inline sink. Iterating it locked its *keys*: every
+            # stream locked "format" and "path", so two pipelines that share nothing
+            # excluded each other while the sink itself went unprotected.
+            keys.append(_stream_sink_key(name, outputs))
+            continue
         if isinstance(outputs, str):
             outputs = [outputs]
         keys.extend(str(o) for o in outputs)
     return sorted(set(keys))
+
+
+def _stream_sink_key(node: str, output: Dict[str, Any]) -> str:
+    """What a stream sink writes to: its path, else its topic or table, else the node."""
+    path = output.get("path")
+    if path:
+        return str(path).rstrip("/")
+    options = output.get("options") or {}
+    for key in ("topic", "table", "tableName"):
+        target = output.get(key) or (options.get(key) if isinstance(options, dict) else None)
+        if target:
+            return f"{output.get('format') or 'sink'}:{target}"
+    return f"stream.{node}"

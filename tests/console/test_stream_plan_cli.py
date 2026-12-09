@@ -40,7 +40,7 @@ class TestStreamPlanCommand:
         out = capsys.readouterr().out
         assert code == ExitCode.SUCCESS.value
         assert "Plan" in out and "ingest_events" in out and "clean_events" in out
-        assert "data/dev/_ckpt/ingest_events/events_stream/ingest_events" in out
+        assert "data/dev/_ckpt/events_stream/ingest_events" in out
         assert out.rstrip().endswith("Ready: 2 nodes, no problems found.")
         assert not (project / "data" / "dev" / "_ckpt").exists()  # a plan creates nothing
 
@@ -82,6 +82,9 @@ class _Executor:
 
     def wait_for_streaming_startup(self, *a, **k):
         return {}
+
+    def wait_for_streaming_done(self, *a, **k):
+        return True
 
     def get_streaming_pipeline_status(self, _eid):
         self.calls += 1

@@ -189,6 +189,25 @@ def _none_if_nan(value: Any) -> Optional[float]:
     return None if number != number else number
 
 
+class NonNumericColumn(ValueError):
+    """A column a numeric check measures holds values that are not numbers."""
+
+    def __init__(self, column: str, bad_count: int, example: Any, dtype: str):
+        self.column, self.bad_count, self.example, self.dtype = column, bad_count, example, dtype
+        if example is None:
+            text = f"Column '{column}' is not numeric (type {dtype})"
+        else:
+            text = (
+                f"Column '{column}' is not numeric: {bad_count} value(s) are not numbers "
+                f"(like {str(example)[:40]!r})"
+            )
+        super().__init__(text)
+
+
+#: Spark types whose min/max is a number.
+_SPARK_NUMERIC_TYPES = ("tinyint", "smallint", "int", "bigint", "float", "double")
+
+
 class DFAdapter:
     def __init__(self, df: Any) -> None:
         self.df = df
@@ -283,6 +302,65 @@ class DFAdapter:
         except (ValueError, TypeError):
             # If column is not numeric (e.g., Timestamp, string), return as-is for comparison
             return min_val, max_val
+
+    def numeric_min_max(self, column: str) -> Tuple[Optional[float], Optional[float]]:
+        """``(min, max)`` of *column* as numbers, ``(None, None)`` when it has none.
+
+        Numbers stored as text (``"100"``, as JSON APIs and CSV-as-string send them)
+        are measured as numbers: ``min_max`` compared them as text, so ``"100"`` sat
+        below ``"7"`` and a 100 passed ``max: 50`` on pandas, while Spark raised.
+        A column with any value that is not a number raises :class:`NonNumericColumn`,
+        with the same message on both engines.
+        """
+        if self.engine == "spark":
+            return self._spark_numeric_min_max(column)
+        import pandas as pd
+
+        series = self.df[column]
+        if pd.api.types.is_bool_dtype(series) or not (
+            pd.api.types.is_numeric_dtype(series)
+            or pd.api.types.is_object_dtype(series)
+            or pd.api.types.is_string_dtype(series)
+        ):
+            raise NonNumericColumn(column, 0, None, str(series.dtype))
+        if not pd.api.types.is_numeric_dtype(series):
+            present = series[series.notna()]
+            if present.map(lambda v: isinstance(v, bool)).any():
+                raise NonNumericColumn(column, 0, None, str(series.dtype))
+            numbers = pd.to_numeric(present, errors="coerce")
+            bad = present[numbers.isna()]
+            if len(bad):
+                raise NonNumericColumn(column, len(bad), bad.iloc[0], str(series.dtype))
+            series = numbers
+        low, high = series.min(), series.max()
+        if pd.isna(low) or pd.isna(high):
+            return None, None
+        return float(low), float(high)
+
+    def _spark_numeric_min_max(self, column: str) -> Tuple[Optional[float], Optional[float]]:
+        F = self._spark()
+        dtype = dict(self.df.dtypes).get(column, "")
+        values = F.col(column)
+        if dtype == "string":
+            # try_cast: under ANSI mode (Spark 4's default) cast() raises on "abc".
+            quoted = column.replace("`", "``")
+            as_number = F.expr(f"try_cast(`{quoted}` AS DOUBLE)")
+            row = self.df.select(
+                F.min(as_number),
+                F.max(as_number),
+                F.sum(F.when(values.isNotNull() & as_number.isNull(), 1).otherwise(0)),
+                F.first(F.when(values.isNotNull() & as_number.isNull(), values), ignorenulls=True),
+            ).collect()[0]
+            if row[2]:
+                raise NonNumericColumn(column, int(row[2]), row[3], dtype)
+            low, high = row[0], row[1]
+        elif dtype in _SPARK_NUMERIC_TYPES or dtype.startswith("decimal"):
+            low, high = self.min_max(column)
+        else:
+            raise NonNumericColumn(column, 0, None, dtype)
+        if low is None or high is None:
+            return None, None
+        return float(low), float(high)
 
     def percentile(self, column: str, percentile: float) -> Optional[float]:
         if self.engine == "spark":

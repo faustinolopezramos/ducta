@@ -9,17 +9,15 @@
 | **Purpose** | Unified, secure DataFrame read/write across formats and engines, plus a JDBC gateway |
 | **Layer** | Physical I/O engine |
 | **Depends on** | `mlrun` (data fingerprinting); `core.ledger` (best-effort, to record evidence gaps); `setting` only lazily (`find_nearest_project`, for a sources file's `.env`) — it cannot import `setting` when it loads (see `constants.py`) |
-| **Used by** | `core` (node input loading and output persistence), `check` (reading datasets), `setting` (connections), `stream` (MERGE, predicates), `api` (`.env` reading) |
+| **Used by** | `core` (node input loading and output persistence), `check` (reading datasets), `setting` (connections), `stream` (MERGE, predicates) |
 | **Key entry points** | `InputLoader`, `DataOutputManager`, `ConnectionManager`, `handoff` |
-| **Install** | `pip install "ducta[spark]"` (add `database` for JDBC sources) |
+| **Install** | `pip install "ducta[spark]"` (`ingest`, `mysql`, `sqlserver` for `kind: ingest` on pandas) |
 
 ## Where it fits
 
 ```mermaid
 flowchart TD
     console["console · CLI"] --> core
-    api["api · REST / WebSocket"] --> core
-    ui["ui · Web UI"] --> api
     setting["setting · Config foundation"] --> core["core · Orchestration"]
     core --> gate["gate · Data I/O"]
     core --> stream["stream · Streaming"]

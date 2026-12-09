@@ -183,7 +183,7 @@ Orchestrators can act on the exit code of ``ducta start``:
        configuration, or a failed preflight.
    * - 3
      - Invalid command-line arguments — an unknown pipeline or node name, a
-       malformed date.
+       malformed date, an ``--env`` that looks like a typo of a declared one.
    * - 4
      - The pipeline ran and failed: a node raised, or a quality gate blocked one.
        With ``--sweep`` or ``--search``: at least one trial failed.
@@ -197,9 +197,14 @@ Orchestrators can act on the exit code of ``ducta start``:
    * - 7
      - **Locked**: another run is writing one of this pipeline's outputs.
        Nothing ran; retry later (see ``settings.run_lock``).
+   * - 130
+     - Interrupted by Ctrl+C. The run certificate says ``failed`` and lists the
+       nodes that were cut off. Stopping a **stream** with Ctrl+C is how it ends:
+       it exits ``0`` (``4`` if one of its nodes had failed).
    * - 143
-     - Ended by ``SIGTERM`` (``docker stop``, systemd, Kubernetes): the run is
-       never recorded as a success. Ctrl+C is handled the same way and exits ``1``.
+     - Ended by ``SIGTERM`` (``docker stop``, systemd, Kubernetes). A batch run is
+       never recorded as a success; a stream stopped this way is certified
+       ``stopped`` (a success), unless one of its nodes had failed.
 
 ``ducta init project`` — create a project
 -----------------------------------------
@@ -314,6 +319,9 @@ reads, what it writes, how often it fires and the checkpoint it will use, and
 what would stop it (a transform that is not registered, a source path that does
 not exist, an invalid node). It exits non-zero when there are errors.
 
+``plan`` and ``run`` take a ``streaming`` or ``hybrid`` pipeline; a batch or ML one is
+refused before anything runs (exit 2): run it with ``ducta start``.
+
 ``run`` keeps running while the queries do — they live in its process — and
 stops them on Ctrl+C; a terminating trigger (``available_now``) ends it on its
 own. It prints one header and a line per node (source → sink, trigger) and then, once a
@@ -343,6 +351,7 @@ and output fingerprints, quality outcomes — to
    ducta certify list [--env ENV]
    ducta certify show --run-id ID [--json]           # a unique prefix of the id is enough
    ducta certify verify --run-id ID                  # tamper check (and signature, if signed)
+   ducta certify verify --run-id ID --require-signature  # CI: only an authenticated one passes
    ducta certify verify --run-id ID --reproduce      # re-run (over the run's dates, into
                                                      # .ducta/reproduce/) and compare outputs
    ducta certify diff RUN_A RUN_B                    # what changed between two runs
@@ -369,6 +378,9 @@ See :doc:`tutorials/certificates`.
 - ``validate-config`` checks a node's checks and profiles as an environment
   configures them, without reading data.
 - ``run`` applies a checks file to a data file, outside any project.
+- ``run`` and ``profile`` read the file in the format its extension says (``.csv``,
+  ``.json``, ``.parquet``/``.pq``; anything else, such as a directory, as parquet);
+  ``--format`` overrides it.
 - ``profile`` reads a dataset and proposes the checks it already satisfies — a
   starting point for a contract. ``--sample-rows`` measures the columns on a sample
   (the row count stays exact); ``--fail-fast`` makes ``run`` stop at the first
@@ -415,8 +427,9 @@ Promotion to ``production`` goes through the promotion policy
 it); ``--force`` bypasses it and the bypass is audit-logged. A project whose policy
 cannot be read refuses the promotion (exit code 2) rather than skip the check.
 ``model gc`` keeps what ``settings.mlops.gc`` says (``max_versions_per_model``,
-``model_retention_days``), as the web app does; if the project cannot be read it
-deletes nothing. See :doc:`mlops`.
+``model_retention_days``), as the web app does, plus the version in Production and
+any version a pipeline pins (``model: {version: N}``); if the project cannot be read
+it deletes nothing. See :doc:`mlops`.
 
 ``ducta init ingestion`` — database connections
 -----------------------------------------------
@@ -435,17 +448,17 @@ run that uses it. ``setup`` asks before saving a connection that failed.
 
 ``kind: ingest`` nodes read from these connections — see :doc:`configuration`.
 
-``ducta ai``, ``ducta ui`` and ``ducta server`` — moved to ducta-ai
----------------------------------------------------------------------
+``ducta ai``, ``ducta ui`` and ``ducta server`` — moved to ducta-server
+-----------------------------------------------------------------------
 
 Drafting with a model, the agents (Architect, Sentinel), the web app and its API
 moved in 0.4.0 to a separate package that uses Ducta as its engine:
 
 .. code-block:: bash
 
-   pip install ducta-ai
-   ducta-ai setup --provider ollama     # was: ducta ai setup …
-   ducta-ai ui                          # was: ducta ui / ducta server start
+   pip install ducta-server
+   ducta-server setup --provider ollama     # was: ducta ai setup …
+   ducta-server ui                          # was: ducta ui / ducta server start
 
 ``ducta ai``, ``ducta ui`` and ``ducta server`` still exist, only to say the
 command to run instead, and exit with code 5.

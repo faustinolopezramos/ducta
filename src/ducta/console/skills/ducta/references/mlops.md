@@ -60,9 +60,10 @@ log → register in one call.
 A node with its own `split:`, or with `ml_stage: training|evaluation` under a pipeline
 `split:`, **must** call `split_dataframe` (or `kfold_splits`) with its `ml_context`, or
 it fails before its output is written. `settings.split_enforcement: warn` relaxes this.
-`ducta config validate` reports unknown split keys, a stratified split without
-`stratify_col`, an unknown `ml_stage`, a split no node applies, and a bound node
-without an `ml_context` parameter.
+A null `stratify_col` (stratified) or time (temporal) fails the split with the row
+count: drop or fill those rows first. `ducta config validate` reports unknown split
+keys, a stratified split without `stratify_col`, an unknown `ml_stage`, a split no node
+applies, and a bound node without an `ml_context` parameter.
 
 ```bash
 ducta config show --ml --pipeline ml.churn     # what each node will be given, and why
@@ -89,8 +90,9 @@ environments:
     settings: {mlops_enabled: false}
 ```
 
-Only `mlops_enabled`, `mlops_required`, `mlops_path` and `mlflow` are read from the
-project; other `settings.mlops` keys have no effect. Tuning knobs come from environment
+Only `mlops_enabled`, `mlops_required`, `mlops_path`, `mlflow` and `settings.mlops`
+(`enabled`, `promotion_policy`, `gc`, `storage_path`) are read from the project; any
+other `settings.mlops` key is an error. Tuning knobs come from environment
 variables (`DUCTA_MLOPS_PATH`, `DUCTA_MLOPS_BACKEND`, `DUCTA_MLOPS_MAX_VERSIONS`, …).
 MLflow 3 refuses a plain folder store by default: use a database or server URI.
 
@@ -145,7 +147,9 @@ pipeline — `param_*`, `metric_*`, the registered model, `code_hash`, `data_has
 catalog says (`format: parquet | delta | csv | json`, the user's choice).
 `ducta init project --type ml` scaffolds it as the `<project>_runs` pipeline and
 `gold.churn.runs`. Build it after training: `ducta start -e dev -p churn_runs`. The
-pipeline that builds it and the one it reads must share `settings.mlops_path`.
+pipeline that builds it and the one it reads must share `settings.mlops_path`. The ML
+templates set one registry per environment (`${paths.output}/${env}/mlops`); `staging` and
+`prod` share `${paths.output}/shared/mlops`, so CI promotes against the production model.
 The app shows it as Models › Experiments › All runs, and the server as
 `GET /api/mlops/run-table` (`sort_by`, `ascending`, `verify_certificates`).
 
@@ -163,7 +167,10 @@ ducta model gc --dry-run --env dev --pipeline ml.churn
 `ducta model list` / `ducta model show NAME [--version N]` read the registry (stages,
 metrics, schema, lineage). In code, `persist_model(..., promote="production")` promotes
 through `settings.mlops.promotion_policy` (validated at load); a refused candidate stays
-in staging (`promotion_refused` in the result). A scoring pipeline's
+in staging (`promotion_refused` in the result). A tie passes when `min_delta` is 0: set
+it above 0 to require an improvement. `ducta model gc` keeps the newest
+`settings.mlops.gc.max_versions_per_model`, any younger than `model_retention_days`, the
+Production version and any version a node pins (`model: {version: N}`). A scoring pipeline's
 `retrain: {run: train, when: [prediction_drift], cooldown: 1d}` makes Ducta run the
 training pipeline when those checks fail (not from a reproduction, a sample or a trial).
 

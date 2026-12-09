@@ -471,31 +471,39 @@ class ModelRegistry:
                 artifact_destination = str(
                     Path(self.registry_path) / "artifacts" / model_id / f"v{version}"
                 )
-                artifact_metadata = self.storage.write_artifact(
-                    str(artifact_file), artifact_destination, mode="overwrite"
-                )
-                from ducta.mlrun.serving import artifact_digest
-
-                artifact_sha256 = artifact_digest(artifact_file)
-
-                model_version = ModelVersion(
-                    model_id=model_id,
-                    version=version,
-                    metadata=metadata,
-                    artifact_uri=artifact_destination,
-                    artifact_type=artifact_type,
-                    created_at=now,
-                    updated_at=now,
-                    experiment_run_id=experiment_run_id,
-                    size_bytes=artifact_metadata.size_bytes,
-                    artifact_sha256=artifact_sha256,
-                )
-
                 metadata_path = self._metadata_path(model_id, version)
-                self.storage.write_json(model_version.to_dict(), metadata_path, mode="overwrite")
+                index_before = self._load_models_index()
+                try:
+                    artifact_metadata = self.storage.write_artifact(
+                        str(artifact_file), artifact_destination, mode="overwrite"
+                    )
+                    from ducta.mlrun.serving import artifact_digest
 
-                self._update_models_index(model_version)
-                self._save_counter(name, model_id, version)
+                    artifact_sha256 = artifact_digest(artifact_file)
+
+                    model_version = ModelVersion(
+                        model_id=model_id,
+                        version=version,
+                        metadata=metadata,
+                        artifact_uri=artifact_destination,
+                        artifact_type=artifact_type,
+                        created_at=now,
+                        updated_at=now,
+                        experiment_run_id=experiment_run_id,
+                        size_bytes=artifact_metadata.size_bytes,
+                        artifact_sha256=artifact_sha256,
+                    )
+
+                    self.storage.write_json(
+                        model_version.to_dict(), metadata_path, mode="overwrite"
+                    )
+                    self._save_counter(name, model_id, version)
+                    # Last: the version exists once the index names it.
+                    self._update_models_index(model_version)
+                except BaseException:
+                    self._restore_index(index_before)
+                    self._discard(artifact_destination, metadata_path)
+                    raise
 
                 logger.info(
                     f"Registered model '{name}' version {version} "
@@ -715,17 +723,63 @@ class ModelRegistry:
                         raise
 
             old_stage = model_version.metadata.stage
-            model_version.metadata.stage = stage
-            model_version.updated_at = datetime.now(tz=timezone.utc).isoformat()
+            others = (
+                self._other_production_versions(name, version)
+                if stage == ModelStage.PRODUCTION
+                else []
+            )
+            changed = [*others, model_version]
+            originals = [mv.to_dict() for mv in changed]
+            index_before = self._load_models_index()
 
-            metadata_path = self._metadata_path(model_version.model_id, version)
-            self.storage.write_json(model_version.to_dict(), metadata_path, mode="overwrite")
+            now = datetime.now(tz=timezone.utc).isoformat()
+            for other in others:
+                other.metadata.stage = ModelStage.ARCHIVED
+                other.updated_at = now
+            model_version.metadata.stage = stage
+            model_version.updated_at = now
+
+            written = 0
+            try:
+                for mv in changed:
+                    self._write_metadata(mv.to_dict())
+                    written += 1
+                # One write for all of them: the stage lookups read the index, so they
+                # see the promotion and its demotions together or not at all.
+                self._update_models_index(*changed)
+            except BaseException:
+                self._restore_index(index_before)
+                # A file whose write failed keeps its old content (writes are atomic).
+                for original in originals[:written]:
+                    try:
+                        self._write_metadata(original)
+                    except Exception as e:  # noqa: BLE001 — logged: the first error is the one to raise
+                        logger.error(
+                            "Could not restore {} v{} after a failed promotion: {}",
+                            name,
+                            original["version"],
+                            e,
+                        )
+                raise
 
             demoted_versions: List[int] = []
-            if stage == ModelStage.PRODUCTION:
-                demoted_versions = self._demote_other_production_versions(name, version, user=user)
-
-            self._update_models_index(model_version)
+            for other in others:
+                demoted_versions.append(other.version)
+                self._audit_log(
+                    "DEMOTE",
+                    name,
+                    other.version,
+                    user,
+                    f"superseded by v{version} promotion to Production",
+                    {
+                        "old_stage": ModelStage.PRODUCTION.value,
+                        "new_stage": ModelStage.ARCHIVED.value,
+                    },
+                )
+                logger.info(
+                    f"Model {name} v{other.version} demoted to Archived "
+                    f"(superseded by v{version} promotion)"
+                )
 
             logger.info(f"Model {name} v{version} promoted to {stage.value}")
 
@@ -749,10 +803,8 @@ class ModelRegistry:
 
             return model_version
 
-    def _demote_other_production_versions(
-        self, name: str, keep_version: int, user: Optional[str] = None
-    ) -> List[int]:
-        """Archive every other Production-staged version of ``name``."""
+    def _other_production_versions(self, name: str, keep_version: int) -> List[ModelVersion]:
+        """Every Production-staged version of ``name`` other than ``keep_version``."""
         models_df = self._load_models_index()
         if models_df.empty or "stage" not in models_df.columns:
             return []
@@ -763,36 +815,38 @@ class ModelRegistry:
             & (models_df["version"] != keep_version)
         ]
 
-        demoted: List[int] = []
+        found: List[ModelVersion] = []
         for _, row in rows.iterrows():
-            other_version = int(row["version"])
             try:
-                other = self.get_model_version(name, other_version)
+                other = self.get_model_version(name, int(row["version"]))
             except ModelNotFoundError:
                 continue
-            if other.metadata.stage != ModelStage.PRODUCTION:
-                # Index was stale relative to the metadata file; nothing to do.
-                continue
+            # Otherwise the index was stale relative to the metadata file: nothing to do.
+            if other.metadata.stage == ModelStage.PRODUCTION:
+                found.append(other)
+        return found
 
-            other.metadata.stage = ModelStage.ARCHIVED
-            other.updated_at = datetime.now(tz=timezone.utc).isoformat()
-            other_metadata_path = self._metadata_path(other.model_id, other_version)
-            self.storage.write_json(other.to_dict(), other_metadata_path, mode="overwrite")
-            self._update_models_index(other)
-            self._audit_log(
-                "DEMOTE",
-                name,
-                other_version,
-                user,
-                f"superseded by v{keep_version} promotion to Production",
-                {"old_stage": ModelStage.PRODUCTION.value, "new_stage": ModelStage.ARCHIVED.value},
-            )
-            logger.info(
-                f"Model {name} v{other_version} demoted to Archived (superseded by v{keep_version})"
-            )
-            demoted.append(other_version)
+    def _write_metadata(self, data: Dict[str, Any]) -> None:
+        path = self._metadata_path(data["model_id"], data["version"])
+        self.storage.write_json(data, path, mode="overwrite")
 
-        return demoted
+    def _restore_index(self, before: pd.DataFrame) -> None:
+        """Put the models index back to ``before`` if a failed operation changed it."""
+        try:
+            if not self._load_models_index().equals(before):
+                index_path = str(Path(self.registry_path) / "models" / self._INDEX_FILENAME)
+                self.storage.write_dataframe(before, index_path, mode="overwrite")
+        except Exception as e:  # noqa: BLE001 — logged: the first error is the one to raise
+            logger.error("Could not restore the models index: {}", e)
+
+    def _discard(self, *paths: str) -> None:
+        """Delete what a failed registration wrote, best effort."""
+        for path in paths:
+            try:
+                if self.storage.exists(path):
+                    self.storage.delete(path)
+            except Exception as e:  # noqa: BLE001 — logged: the first error is the one to raise
+                logger.warning("Could not remove {} after a failed registration: {}", path, e)
 
     def _check_schema_consistency(
         self,
@@ -966,6 +1020,14 @@ class ModelRegistry:
                 max([int(v) for v in issued] + [int(version)]),
             )
 
+            # The index first: once it stops naming the version, nobody reads its files.
+            # The other order left a listed version without them when this write failed.
+            df = self._load_models_index()
+            if not df.empty:
+                df = df[~((df["name"] == name) & (df["version"] == version))]
+                index_path = str(Path(self.registry_path) / "models" / self._INDEX_FILENAME)
+                self.storage.write_dataframe(df, index_path, mode="overwrite")
+
             # Delete artifact
             try:
                 self.storage.delete(model_version.artifact_uri)
@@ -978,12 +1040,6 @@ class ModelRegistry:
                 self.storage.delete(metadata_path)
             except Exception as e:  # noqa: BLE001 — logged: registry bookkeeping degrades, it does not fail
                 logger.warning(f"Could not delete metadata: {e}")
-
-            df = self._load_models_index()
-            if not df.empty:
-                df = df[~((df["name"] == name) & (df["version"] == version))]
-                index_path = str(Path(self.registry_path) / "models" / self._INDEX_FILENAME)
-                self.storage.write_dataframe(df, index_path, mode="overwrite")
 
             # A deletion left no trace: the history showed a version that was simply gone.
             self._audit_log(
@@ -1045,8 +1101,8 @@ class ModelRegistry:
                 columns=["model_id", "name", "version", "created_at", "stage", "size_bytes"]
             )
 
-    def _update_models_index(self, model_version: ModelVersion) -> None:
-        """Write *model_version*'s row (with its stage) into the models index.
+    def _update_models_index(self, *model_versions: ModelVersion) -> None:
+        """Write the rows (with their stage) of *model_versions* into the models index.
 
         The stage is there so that get_model_by_stage can filter without reading every
         JSON metadata file. Callers hold ``_registry_lock``: every write to the index
@@ -1055,20 +1111,21 @@ class ModelRegistry:
         """
         df = self._load_models_index()
 
-        new_row = pd.DataFrame(
+        new_rows = pd.DataFrame(
             [
                 {
-                    "model_id": model_version.model_id,
-                    "name": model_version.metadata.name,
-                    "version": model_version.version,
-                    "created_at": model_version.created_at,
-                    "stage": model_version.metadata.stage.value,
-                    "size_bytes": model_version.size_bytes,
+                    "model_id": mv.model_id,
+                    "name": mv.metadata.name,
+                    "version": mv.version,
+                    "created_at": mv.created_at,
+                    "stage": mv.metadata.stage.value,
+                    "size_bytes": mv.size_bytes,
                 }
+                for mv in model_versions
             ]
         )
 
-        df = pd.concat([df, new_row], ignore_index=True)
+        df = pd.concat([df, new_rows], ignore_index=True)
         df = df.drop_duplicates(subset=["model_id", "version"], keep="last")
 
         index_path = str(Path(self.registry_path) / "models" / self._INDEX_FILENAME)

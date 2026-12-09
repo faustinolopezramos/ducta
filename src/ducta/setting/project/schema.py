@@ -198,20 +198,20 @@ class ProjectFile(_Strict):
         default_factory=dict, description="Free-form project metadata; not read by Ducta"
     )
     governance: Governance = Field(default_factory=Governance)
-    # The platform's sections (ducta-ai validates and reads them); the engine ignores them,
+    # The platform's sections (ducta-server validates and reads them); the engine ignores them,
     # so a project file keeps them whatever runs it.
     alerts: List[Dict[str, Any]] = Field(
         default_factory=list,
-        description="Alert rules, read by the platform (ducta-ai); the engine ignores them",
+        description="Alert rules, read by the platform (ducta-server); the engine ignores them",
     )
     sentinel: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Ducta Sentinel's policy, read by the platform (ducta-ai); the engine "
+        description="Ducta Sentinel's policy, read by the platform (ducta-server); the engine "
         "ignores it",
     )
     ai: Dict[str, Any] = Field(
         default_factory=dict,
-        description="The AI features' policy, read by the platform (ducta-ai); the engine "
+        description="The AI features' policy, read by the platform (ducta-server); the engine "
         "ignores it",
     )
 
@@ -262,6 +262,9 @@ class ProjectFile(_Strict):
         policy = mlops.get("promotion_policy") if isinstance(mlops, dict) else None
         if policy is not None:
             PromotionPolicySpec.model_validate(policy)
+        gc = mlops.get("gc") if isinstance(mlops, dict) else None
+        if gc is not None:
+            GcRetentionSpec.model_validate(gc)
         return value
 
 
@@ -359,6 +362,23 @@ class PromotionPolicySpec(_Strict):
     higher_is_better: bool = True
     require_schema_match: bool = Field(
         default=False, description="Refuse a candidate whose feature contract differs"
+    )
+
+
+class GcRetentionSpec(_Strict):
+    """``settings.mlops.gc``: what ``ducta model gc`` keeps of each model.
+
+    A version is kept when it is among the newest ``max_versions_per_model``, younger
+    than ``model_retention_days``, in Production, or pinned by a pipeline's
+    ``model: {version: N}``. An unset value comes from ``DUCTA_MLOPS_MAX_VERSIONS`` or
+    ``DUCTA_MLOPS_MODEL_RETENTION_DAYS``.
+    """
+
+    max_versions_per_model: Optional[int] = Field(
+        default=None, ge=1, description="Newest versions kept per model"
+    )
+    model_retention_days: Optional[int] = Field(
+        default=None, ge=1, description="Versions younger than this are kept"
     )
 
 
@@ -1279,8 +1299,8 @@ def _check_split(value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 #: tests/setting/test_settings_blocks_are_read.py: add a key here when code reads it.
 SETTINGS_BLOCK_KEYS: Dict[str, frozenset] = {
     # core/settings.py (enabled), mlrun/model_registry.py (promotion_policy),
-    # console/mlops_commands.py and the server's mlops routes (storage_path)
-    "mlops": frozenset({"enabled", "promotion_policy", "storage_path"}),
+    # console/mlops_commands.py and the server's mlops routes (storage_path, gc)
+    "mlops": frozenset({"enabled", "promotion_policy", "storage_path", "gc"}),
     # core/settings.py (enabled), mlrun/mlflow.py, mlrun/serving.py (tracking_uri,
     # registry_uri: where a `source: mlflow` model is looked up)
     "mlflow": frozenset(

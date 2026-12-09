@@ -125,6 +125,39 @@ def _environment_block(environments: Dict[str, Any], active: str) -> Optional[st
     return None
 
 
+class EnvironmentTypoError(ProjectConfigError):
+    """``--env`` names no declared environment but looks like one (``prdo`` for ``prod``).
+
+    Running it ran the *base* project, writing under ``prdo/``, with one warning
+    line to show for it. A name that resembles none (``sandbox_ana``, ``ci``) still
+    runs that way.
+    """
+
+    exit_code = 3
+
+    def __init__(self, active: str, suggestion: str, declared: List[str]) -> None:
+        self.environment = active
+        self.suggestion = suggestion
+        self.declared = declared
+        super().__init__(
+            [
+                f"Environment '{active}' is not declared in ducta.yaml (declared: "
+                f"{', '.join(declared)}). Did you mean '{suggestion}'?"
+            ]
+        )
+
+
+def _typo_of_declared(active: str, environments: Dict[str, Any]) -> Optional[str]:
+    """The declared environment *active* looks like a typo of, if any."""
+    from ducta.setting.environments import is_sandbox_environment
+
+    if active == "base" or is_sandbox_environment(active):
+        return None
+    declared = sorted(str(k) for k, v in environments.items() if isinstance(v, dict))
+    close = difflib.get_close_matches(active, declared, n=1, cutoff=0.6)
+    return close[0] if close else None
+
+
 #: (project, environment) already warned about in this process: a run loads the project
 #: more than once, and one warning is enough.
 _WARNED_UNDECLARED: set = set()
@@ -167,6 +200,10 @@ def environment_overrides(
     active = normalize_environment(env) or env
     name = _environment_block(environments, active)
     if name is None:
+        typo_of = _typo_of_declared(active, environments)
+        if typo_of is not None:
+            declared = sorted(str(k) for k, v in environments.items() if isinstance(v, dict))
+            raise EnvironmentTypoError(active, typo_of, declared)
         if active != "base":
             _warn_undeclared(located.project.get("project"), active, environments)
         return None, {}

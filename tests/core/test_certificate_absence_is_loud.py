@@ -9,6 +9,7 @@ distinguishable outcomes and the opt-in escalation.
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -34,6 +35,9 @@ def _executor(global_config: dict) -> PipelineExecutor:
     executor._batch_executor = fake_batch
     executor._streaming_executor = MagicMock()
     executor._async_stream_runs = {}
+    # A stream run holds its run lock until it ends (see _hold_stream_lock).
+    executor._hybrid_lock = threading.Lock()
+    executor._stream_locks = {}
     executor._record_chain_state = MagicMock()
     executor._collect_batch_outcome = MagicMock()
     return executor

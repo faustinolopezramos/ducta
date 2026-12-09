@@ -3,7 +3,7 @@
 
    Furo aporta el layout. La paleta (petróleo + melón) NO vive aquí ni en
    conf.py: docs/_palette.py la lee de docs/_theme/ducta-theme.css, copia del
-   tema de la app web (ducta-ai). Claro y oscuro.
+   tema de la app web (ducta-server). Claro y oscuro.
 
    Tokens propios (los define conf.py a partir de ese CSS):
      --ducta-accent        petróleo: acción (enlaces, foco, firmas de API)

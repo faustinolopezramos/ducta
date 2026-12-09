@@ -17,7 +17,7 @@ under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
-Signatures over a certificate's hash (ADR-0003 of ducta-ai's 0004, part B):
+Signatures over a certificate's hash (ADR-0003 of ducta-server's 0004, part B):
 
 * **HMAC-SHA256** (``DUCTA_CERTIFICATE_KEY``): one shared key signs and verifies, so
   whoever verifies could also sign. The default, and every existing certificate.

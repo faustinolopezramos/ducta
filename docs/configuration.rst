@@ -98,7 +98,7 @@ nodes it is free-form except for the keys Ducta recognises and type-checks: ``ow
 freshness), ``criticality`` (``low``/``medium``/``high``), ``docs`` (a URL),
 ``pii`` and ``tags`` (lists of text). The web app shows them, and the API server
 masks the ``pii`` columns of a dataset's rows for roles without ``data.read.pii``
-(the web app and its API are the separate ducta-ai package).
+(the web app and its API are the separate ducta-server package).
 
 ducta.yaml
 ----------
@@ -223,7 +223,7 @@ ducta.yaml
        ``defaults.stream``. Precedence: project < pipeline < node < environment.
    * - ``governance``
      - ``protected_environments`` (default ``[prod, production]``): the platform
-       decides who may run there (in ducta-ai, the ``pipeline.execute.protected``
+       decides who may run there (in ducta-server, the ``pipeline.execute.protected``
        permission). It adds to the
        server's ``DUCTA_PROTECTED_ENVIRONMENTS`` (default ``prod,production``),
        which a project cannot lower. A name is compared as the configuration reads
@@ -249,8 +249,8 @@ The platform's sections: ``alerts``, ``sentinel``, ``ai``
 
 Who hears about a run (``alerts``), what Ducta Sentinel may do on its own
 (``sentinel``) and what the AI features may do with the project (``ai``) are decided
-by the platform that runs Ducta, ducta-ai, which validates and documents them
-(ducta-ai's ``docs/project_sections.md``). Ducta keeps the three sections as written
+by the platform that runs Ducta, ducta-server, which validates and documents them
+(ducta-server's ``docs/project_sections.md``). Ducta keeps the three sections as written
 and never reads them: ``ducta start`` sends no alert and calls no model.
 
 Settings
@@ -283,7 +283,13 @@ Settings
        (``DUCTA_STORAGE_BUCKET``, ``DUCTA_STORAGE_PREFIX``) set, a copy also goes
        to that store, which the web app reads back.
    * - ``spark_config``
-     - Spark session settings, e.g. ``{spark.sql.shuffle.partitions: 8}``.
+     - Spark session settings, e.g. ``{spark.sql.shuffle.partitions: 8}`` (a local
+       session starts at 2). A local session always runs with
+       ``spark.sql.variable.substitute: false`` (Spark would otherwise replace
+       ``${env:NAME}`` in SQL with the process's environment); this and the cluster
+       sizing keys (``spark.driver.memory``, ``spark.executor.memory``,
+       ``spark.executor.instances``, ``spark.master``…) are not taken from
+       ``spark_config``.
    * - ``log_level``
      - ``DEBUG``, ``INFO`` (default), ``WARNING``, ``ERROR``.
    * - ``mlops_enabled`` / ``mlflow``
@@ -315,7 +321,11 @@ Settings
        small), ``exact``, ``exact_crypto``, ``sample`` or ``schema``.
    * - ``in_memory_handoff``
      - Pass a node's output to its dependants in memory instead of re-reading
-       it (false).
+       it (false). Only an output that replaces the whole dataset is passed on: after
+       an append, a merge, ``partition_overwrite: dynamic`` or a ``replaceWhere`` the
+       dataset is more than what the node wrote, so the next node reads it. A frame
+       passed on still gets the dataset's ``partition_filter``, the run's window and a
+       fingerprint, as a read would.
    * - ``quality``
      - Reusable check profiles and custom check modules — see
        :ref:`quality-config`.
@@ -359,7 +369,8 @@ names them (``mlflow: {tracking_urii: …}`` — did you mean ``tracking_uri``?)
   ``wait_timeout_seconds``.
 - ``chain``: ``reuse_materialized``, ``staleness_check``, ``state_dir``, ``on_gate_blocked``.
 - ``quality``: ``profiles``, ``gate``, ``extensions``, ``enabled``, ``output``.
-- ``mlops``: ``enabled``, ``promotion_policy``, ``storage_path``.
+- ``mlops``: ``enabled``, ``promotion_policy``, ``gc`` (``max_versions_per_model``,
+  ``model_retention_days``), ``storage_path``.
 - ``ingestion``: ``sources_path``; ``format_policy``: the four keys above.
 
 ``ml_info`` is set by Ducta for each run and cannot be written in ``settings``.
@@ -574,6 +585,25 @@ Another format, or another engine for one, is a class with ``read(source, config
    from ducta import register_reader
 
    register_reader("feather", MyFeatherReader, engine="pandas")
+
+**Ingesting from a database without Spark.** ``kind: ingest`` also runs on the pandas
+engine, from PostgreSQL, MySQL or MariaDB, and SQL Server. Install the extra of your
+database:
+
+.. code-block:: bash
+
+   pip install "ducta[ingest]"                    # PostgreSQL
+   pip install "ducta[mysql]"                     # MySQL / MariaDB
+   pip install "ducta[sqlserver]"                 # SQL Server
+
+The session is read-only and statements time out. Other source types are read with
+Spark only.
+
+**Which hosts Ducta connects to.** A host that is, or resolves to, a cloud metadata
+address is always refused, for JDBC sources too. ``DUCTA_PRIVATE_NETWORKS=deny`` also
+refuses loopback and private addresses, for a shared machine. A program that runs
+Ducta can keep its own secrets out of source credentials by listing their variable
+names in ``DUCTA_RESERVED_ENV`` (comma separated).
 
 Where a dataset lives
 ~~~~~~~~~~~~~~~~~~~~~
@@ -1158,7 +1188,7 @@ the node reads everything.
          path = "${paths.output}/${env}/silver/events"
 
          [nodes.clean_events.stream.streaming]
-         checkpoint_location = "${paths.output}/${env}/_ckpt/clean_events"
+         checkpoint_location = "${paths.output}/${env}/_ckpt"
          output_mode = "append"
          trigger = "5s"
 
@@ -1187,7 +1217,7 @@ the node reads everything.
                  format: parquet
                  path: ${paths.output}/${env}/silver/events
                streaming:
-                 checkpoint_location: ${paths.output}/${env}/_ckpt/clean_events
+                 checkpoint_location: ${paths.output}/${env}/_ckpt
                  output_mode: append
                  trigger: 5s                       # or '5 minutes', available_now, once
 
@@ -1223,7 +1253,7 @@ the node reads everything.
                    "path": "${paths.output}/${env}/silver/events"
                  },
                  "streaming": {
-                   "checkpoint_location": "${paths.output}/${env}/_ckpt/clean_events",
+                   "checkpoint_location": "${paths.output}/${env}/_ckpt",
                    "output_mode": "append",
                    "trigger": "5s"
                  }
@@ -1237,10 +1267,98 @@ error. A stream node is closed too: how it runs (``checkpoint_location``,
 ``trigger``, ``output_mode``, ``query_name``, ``watermark``) goes in its
 ``streaming:`` block, and the same key placed beside ``input`` or inside
 ``output`` is an error that says so — the engine never read it there.
-``checkpoint_location`` and ``query_name`` have defaults; every node needs its
-own checkpoint. See :doc:`streaming` for stream nodes.
+``checkpoint_location`` and ``query_name`` have defaults; ``checkpoint_location``
+is a base under which each node gets its own ``<pipeline>/<node>`` directory, so
+the nodes of a project can share one. See :doc:`streaming` for stream nodes.
 
 .. _connecting-nodes:
+
+.. _declarative-steps:
+
+Declarative steps
+~~~~~~~~~~~~~~~~~
+
+A ``transform`` node can list ``steps`` instead of naming a Python function in
+``run``. Each step is one operation applied to the result of the one before; the first
+applies to the node's first input. Ducta compiles them to one SQL statement and runs it
+on Spark, or on DuckDB when the inputs are pandas frames (``pip install
+"ducta[steps]"``). No user code runs.
+
+.. code-block:: yaml
+
+   # pipelines/daily_sales.yaml
+   requires_dates: false
+   nodes:
+     daily_sales:
+       inputs: {orders: sources.erp.orders, customers: sources.erp.customers}
+       outputs: [gold.sales.daily]
+       steps:
+         - filter: "status = 'paid'"
+         - derive: {net: "amount - tax"}
+         - lookup: {with: customers, on: {customer_id: id}, columns: [region]}
+         - aggregate: {by: [region, day], measures: {total: "sum(net)", orders: "count(*)"}}
+
+``with`` and ``current`` name one of the node's inputs by its parameter name. A step that
+names a column the data does not have stops the run with the step number and the columns
+that exist.
+
+.. list-table::
+   :widths: 16 84
+   :header-rows: 1
+
+   * - Step
+     - Example
+   * - ``select``
+     - ``select: [id, customer_id, amount]``
+   * - ``drop``
+     - ``drop: [tax, code]``
+   * - ``rename``
+     - ``rename: {amount: total}``
+   * - ``cast``
+     - ``cast: {id: text, amount: "decimal(10,2)", day: date}``
+   * - ``filter``
+     - ``filter: "status = 'paid'"``, or a list of conditions that must all hold
+   * - ``derive``
+     - ``derive: {net: "amount - tax"}``
+   * - ``fill_nulls``
+     - ``fill_nulls: {amount: 0}``
+   * - ``join``
+     - ``join: {with: customers, on: {customer_id: id}, how: inner, columns: [region]}``
+       (``how``: ``inner``, ``left``, ``right``, ``full``)
+   * - ``lookup``
+     - ``lookup: {with: customers, on: {customer_id: id}, columns: {region: customer_region}}``
+       (a left join that brings the listed columns)
+   * - ``aggregate``
+     - ``aggregate: {by: [customer_id], measures: {total: "sum(amount)", n: "count(*)"}}``
+   * - ``deduplicate``
+     - ``deduplicate: {keys: [id], order_by: ["amount desc"]}``
+   * - ``union``
+     - ``union: {with: [more]}``
+   * - ``pivot``
+     - ``pivot: {index: [customer_id], column: status, values: [paid, void], value: "sum(amount)"}``
+   * - ``unpivot``
+     - ``unpivot: {index: [id], columns: [status, code], name: field, value: content}``
+   * - ``window``
+     - ``window: {column: running, function: "sum(amount)", partition_by: [customer_id], order_by: [day]}``
+   * - ``split``
+     - ``split: {column: code, into: [letter, number], separator: "-"}``
+   * - ``merge``
+     - ``merge: {columns: [first, last], into: full_name, separator: " "}``
+   * - ``scd2``
+     - ``scd2: {current: history, keys: [customer_id], tracked: [tier], effective_date: "2026-01-01"}``
+       (type-2 history: adds ``valid_from``, ``valid_to``, ``is_current``)
+
+Expressions are a restricted subset of Spark SQL: a function outside it is refused.
+
+.. _spark-variables:
+
+**No** ``${...}`` **reaches Spark.** Spark replaces ``${env:NAME}``,
+``${system:NAME}`` and ``${session.setting}`` in the SQL it parses, which would put
+secrets of the process into the data. Ducta refuses a ``${...}`` that is still there
+in ``steps``, a ``format: query`` dataset, a quality rule, ``reject_when``,
+``partition_filter``, ``replaceWhere`` or ``delete_when``. Ducta's own ``${VAR}`` and
+``${params.x}`` are not affected: they are resolved when the project loads. The query
+of a ``kind: ingest`` node runs in the source database, so Spark never sees it.
 
 Connecting nodes: one name per dataset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1990,7 +2108,10 @@ pipelines:
 - ``sandbox_alice`` uses its own block if there is one, otherwise ``sandbox``'s.
   There is no other inheritance: ``staging`` does not pick up ``prod``'s block —
   repeat the keys, or share them with a YAML anchor.
-- An environment without a block runs the base project (logged at INFO).
+- An environment without a block runs the base project, with a warning — unless its
+  name looks like a typo of a declared one (``prdo`` for ``prod``): that is refused
+  with "Did you mean 'prod'?" and exit code ``3``. ``base`` and ``sandbox_<you>``
+  are never refused.
 
 ``ducta config validate --env prod`` validates one environment;
 ``ducta config validate`` validates the base project.
@@ -2004,7 +2125,13 @@ Inside the catalog and settings:
 - ``${env}`` — the active environment (``dev``, ``prod``…);
 - ``${NAME}`` — the environment variable ``NAME`` of the process running Ducta,
   for values that differ per machine (``${DATA_ROOT}``, ``${WAREHOUSE_HOST}``).
-  An unset variable is left as written.
+  An unset variable is left as written. A name that holds a credential is refused,
+  set or not: any part of it ``KEY``, ``SECRET``, ``TOKEN``, ``PASSWORD``,
+  ``CREDENTIAL``…, or a value that carries a login inside it — ``URL``, ``URI``,
+  ``DSN``, ``CONNECTION``, ``WEBHOOK``, ``PAT``, ``JWT``, ``AUTH``, ``SAS``
+  (``${DATABASE_URL}`` is ``postgres://user:password@host``). A config value can be
+  logged or written next to a run's certificate; give credentials to a connection
+  instead (see below).
 
 .. tab-set::
    :sync-group: ducta-format

@@ -135,10 +135,15 @@ def resolve_model(
         else:
             mv = registry.get_model_by_stage(ref.name, _registry_stage(str(ref.stage)))
     except ModelNotFoundError as e:
-        wanted = f"version {ref.version}" if ref.version is not None else f"stage {ref.stage}"
+        if ref.version is not None:
+            raise ServingError(
+                f"model '{ref.name}' has no version {ref.version} in the registry (deleted "
+                "by `ducta model gc`?) — pin a version that exists (`ducta model list`), "
+                f"or serve a stage instead (stage: production) ({e})"
+            ) from e
         raise ServingError(
-            f"model '{ref.name}' has no {wanted} in the registry — register it, or "
-            f"promote a version to {ref.stage or 'that stage'} ({e})"
+            f"model '{ref.name}' has no stage {ref.stage} in the registry — register it, or "
+            f"promote a version to {ref.stage} ({e})"
         ) from e
     stage = getattr(mv.metadata.stage, "value", mv.metadata.stage)
     return ResolvedModel(

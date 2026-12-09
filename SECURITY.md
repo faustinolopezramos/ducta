@@ -42,9 +42,9 @@ nodes point at Python functions and business rules are evaluated expressions.
 Ducta does not sandbox any of that, and is not trying to. **Treat a Ducta project directory with exactly the trust you
 would give a repository of Python scripts** — because that is what it is.
 
-**The web app and its API** are the separate ducta-ai package since 0.4.0, and the
+**The web app and its API** are the separate ducta-server package since 0.4.0, and the
 security boundary that serves other people. Report their vulnerabilities to
-ducta-ai; its `SECURITY.md` has its threat model and production checklist.
+ducta-server; its `SECURITY.md` has its threat model and production checklist.
 
 ### In scope
 
@@ -54,7 +54,7 @@ ducta-ai; its `SECURITY.md` has its threat model and production checklist.
   expression validator (`ducta.check.checks.business`).
 - Certificate forgery against a *signed* certificate — see below.
 - Credentials leaking into logs, argv, certificates, or error messages.
-- Anything in the engine that ducta-ai relies on for a boundary (redaction,
+- Anything in the engine that ducta-server relies on for a boundary (redaction,
   governance helpers, the certificate signature).
 
 ### Out of scope

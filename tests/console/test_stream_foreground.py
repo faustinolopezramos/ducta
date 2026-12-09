@@ -30,6 +30,9 @@ class _Executor:
         self.waited = True
         return {}
 
+    def wait_for_streaming_done(self, execution_id, timeout=None):
+        return True
+
     def stop_streaming_pipeline(self, execution_id, graceful=True):
         self.stopped = (execution_id, graceful)
         return True

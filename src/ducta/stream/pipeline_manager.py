@@ -1670,6 +1670,13 @@ class StreamingPipelineManager:
                     status["restarts"] = {
                         node: dict(record) for node, record in pipeline_info["restarts"].items()
                     }
+                # A node waiting out its restart backoff has no query: without this,
+                # `active_queries == 0` read as "finished" and the CLI left, killing
+                # the restart and the run's certificate with it.
+                status["restart_pending"] = any(
+                    record.get("pending")
+                    for record in (pipeline_info.get("restarts") or {}).values()
+                )
                 queries_snapshot = dict(pipeline_info.get("queries", {}))
 
             query_statuses, active_queries, failed_queries = self._collect_query_statuses(

@@ -18,8 +18,8 @@ streaming, ML). A contributor typically touches:
 - **`tests/`** — the test suite.
 
 The web app, its API and the AI tools (drafting with a model, Architect, Sentinel)
-are a separate repository and package since 0.4.0, **ducta-ai**, which uses Ducta
-as its engine. ducta-ai accepts any patch release of one Ducta minor version and still
+are a separate repository and package since 0.4.0, **ducta-server**, which uses Ducta
+as its engine. ducta-server accepts any patch release of one Ducta minor version and still
 imports some Ducta modules that are not public API (its
 `tests/ducta_internal_imports.txt`): a patch release changes none of them.
 

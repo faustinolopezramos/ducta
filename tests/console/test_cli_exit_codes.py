@@ -81,8 +81,8 @@ class TestEverythingElse:
         # Genuine bugs must not be dressed up as one of the known categories.
         assert cli(TypeError("a real bug")) == ExitCode.GENERAL_ERROR.value
 
-    def test_an_interrupt_is_a_general_error(self, cli):
-        assert cli(KeyboardInterrupt()) == ExitCode.GENERAL_ERROR.value
+    def test_an_interrupt_exits_130_not_the_code_of_a_crash(self, cli):
+        assert cli(KeyboardInterrupt()) == ExitCode.INTERRUPTED.value == 130
 
 
 class TestExitCodesAgreeAcrossTheTwoHierarchies:

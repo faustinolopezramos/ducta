@@ -123,8 +123,9 @@ def validate_quality_arguments(args: argparse.Namespace) -> None:
             "A quality subcommand is required (e.g., list, run, report, trend, score, validate-config)"
         )
     if quality_cmd == "run":
-        fmt = getattr(args, "format", "parquet")
-        validate_enum_field(fmt, ["parquet", "csv", "json"], "format")
+        fmt = getattr(args, "format", None)
+        if fmt is not None:  # none given: deduced from the file's extension
+            validate_enum_field(fmt, ["parquet", "csv", "json"], "format")
         output_fmt = getattr(args, "output_format", "rich")
         validate_enum_field(output_fmt, ["rich", "json"], "output-format")
 
@@ -141,7 +142,8 @@ def validate_model_arguments(args: argparse.Namespace) -> None:
 
 def validate_profile_arguments(args: argparse.Namespace) -> None:
     validate_required_field(args.input, "input")
-    validate_enum_field(args.format, ["parquet", "csv", "json"], "format")
+    if args.format is not None:  # none given: deduced from the file's extension
+        validate_enum_field(args.format, ["parquet", "csv", "json"], "format")
     validate_enum_field(args.strictness, ["strict", "balanced", "lax"], "strictness")
     sample_rows = getattr(args, "sample_rows", None)
     if sample_rows is not None:
@@ -294,7 +296,9 @@ class UnifiedCLI:
             return EXIT_SIGTERM
         except KeyboardInterrupt:
             logger.warning("Interrupted")
-            return ExitCode.GENERAL_ERROR.value
+            # Exited 1, the code of an unexpected error: a wrapper could not tell a
+            # Ctrl+C from a crash.
+            return ExitCode.INTERRUPTED.value
         except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             # `logger.error` is a no-op when no sink is attached, and there is a
             # real window where that is the case: LoggerManager.setup() calls
@@ -557,12 +561,12 @@ class UnifiedCLI:
             return ExitCode.GENERAL_ERROR.value
 
     def _handle_moved_command(self, parsed_args: argparse.Namespace) -> int:
-        """``ducta ai``, ``ducta ui`` and ``ducta server`` moved to ducta-ai in 0.4.0."""
+        """``ducta ai``, ``ducta ui`` and ``ducta server`` moved to ducta-server in 0.4.0."""
         name = parsed_args.subcommand
         rest = " ".join(getattr(parsed_args, "moved_args", None) or [])
-        command = f"ducta-ai {rest}" if name == "ai" else f"ducta-ai {name} {rest}"
+        command = f"ducta-server {rest}" if name == "ai" else f"ducta-server {name} {rest}"
         logger.error(
-            "`ducta {}` moved to ducta-ai, a separate package: pip install ducta-ai, then {}",
+            "`ducta {}` moved to ducta-server, a separate package: pip install ducta-server, then {}",
             name,
             command.strip(),
         )

@@ -360,7 +360,12 @@ class NodeExecutor:
                 )
 
     def _execute_with_retries(self, command: Any, node_name: str, retries: int) -> Any:
-        """Run ``command`` with up to ``retries`` more attempts on a transient error."""
+        """Run ``command`` with up to ``retries`` more attempts after it raises.
+
+        Any error is retried except a quality verdict and a cancellation, whose outcome
+        another attempt would not change: Ducta cannot tell a transient error from a
+        bug in the node, so `retry:` is for nodes whose failures are worth repeating.
+        """
         from ducta.check import QualityChecksFailed
         from ducta.check.core import QualityGateBlocked
         from ducta.core.resilience import RetryPolicy

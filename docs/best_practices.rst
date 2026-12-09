@@ -449,8 +449,8 @@ Security
   cloud storage uses the platform's credentials.
 - Keep ``settings.strict_module_import`` on (the default) so only your
   project's modules can be named in ``run:``.
-- Exposing the web app (ducta-ai) beyond ``localhost``: work through the production
-  checklist in ducta-ai's ``SECURITY.md``.
+- Exposing the web app (ducta-server) beyond ``localhost``: work through the production
+  checklist in ducta-server's ``SECURITY.md``.
 
 Checklist before the first production run
 -----------------------------------------

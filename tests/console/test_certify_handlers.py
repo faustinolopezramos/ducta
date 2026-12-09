@@ -15,7 +15,12 @@ from rich.console import Console
 
 from ducta.console.commands import certify_cmds
 from ducta.console.core import ExitCode
-from ducta.core.certificate import RunCertificate, write_certificate
+from ducta.core.certificate import (
+    RunCertificate,
+    _canonical_json,
+    _sha256,
+    write_certificate,
+)
 
 KEY = b"test-signing-key"
 
@@ -125,6 +130,41 @@ def test_verify_rejects_a_certificate_signed_with_another_key(runs, monkeypatch)
     monkeypatch.setenv("DUCTA_CERTIFICATE_KEY", "a-different-key")
     code = certify_cmds.handle_certify(_args(runs, "verify", run_id="aaaa1111", reproduce=False))
     assert code == ExitCode.VALIDATION_ERROR.value
+
+
+def _strip_signature_and_edit(runs):
+    """Rewrite a signed certificate as an unsigned one with a hash that matches."""
+    path = runs.dir / "aaaa1111" / "certificate.json"
+    data = json.loads(path.read_text())
+    for name in ("certificate_hash", "signature", "key_id"):
+        data.pop(name, None)
+    data.update(signed=False, outputs={})
+    data["certificate_hash"] = _sha256(_canonical_json(data))
+    path.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize(
+    "required, expected",
+    [(False, ExitCode.SUCCESS), (True, ExitCode.VALIDATION_ERROR)],
+    ids=["default", "require-signature"],
+)
+def test_verify_of_a_stripped_certificate(runs, required, expected):
+    # Without the flag it stays valid (integrity only, with a warning): a project may
+    # have adopted a key after the run. With it, nothing unsigned passes.
+    _strip_signature_and_edit(runs)
+    args = _args(runs, "verify", run_id="aaaa1111", reproduce=False, require_signature=required)
+    assert certify_cmds.handle_certify(args) == expected.value
+
+
+def test_require_signature_accepts_a_checked_signature(runs):
+    args = _args(runs, "verify", run_id="aaaa1111", reproduce=False, require_signature=True)
+    assert certify_cmds.handle_certify(args) == ExitCode.SUCCESS.value
+
+
+def test_require_signature_needs_the_key(runs, monkeypatch):
+    monkeypatch.delenv("DUCTA_CERTIFICATE_KEY")
+    args = _args(runs, "verify", run_id="aaaa1111", reproduce=False, require_signature=True)
+    assert certify_cmds.handle_certify(args) == ExitCode.VALIDATION_ERROR.value
 
 
 def test_diff_reports_the_changed_output(runs):

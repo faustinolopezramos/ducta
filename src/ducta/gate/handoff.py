@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 """
 
 import threading
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from loguru import logger  # type: ignore
 
@@ -125,17 +125,51 @@ def _is_pandas_dataframe(dataframe: Any) -> bool:
         return False
 
 
-def offer(context: Any, path: Any, dataframe: Any, write_mode: Optional[str]) -> None:
-    """Persist and register ``dataframe`` for handoff under ``path`` when eligible."""
+def replaces_only_a_part(config: Optional[Dict[str, Any]]) -> bool:
+    """Whether an overwrite with this output config keeps part of what was there.
+
+    ``partition_overwrite: dynamic`` replaces only the partitions the run wrote, and a
+    ``replaceWhere`` only its slice: the dataset is then more than the frame just written.
+    """
+    config = config or {}
+    if str(config.get("partition_overwrite") or "").lower() == "dynamic":
+        return True
+    if str(config.get("overwrite_strategy") or "").lower() == "replacewhere":
+        return True
+    if config.get("replace_predicate"):
+        return True
+    options = config.get("options") or {}
+    if isinstance(options, dict):
+        for key, value in options.items():
+            name = str(key).lower()
+            if name == "replacewhere" and value:
+                return True
+            if name == "partitionoverwritemode" and str(value).lower() == "dynamic":
+                return True
+    return False
+
+
+def offer(
+    context: Any,
+    path: Any,
+    dataframe: Any,
+    write_mode: Optional[str],
+    config: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Persist and register ``dataframe`` for handoff under ``path`` when eligible.
+
+    Only when the frame *is* the dataset now: an overwrite of the whole of it. ``config``
+    is the output's config, which says whether the overwrite replaced only a part.
+    """
     if not is_enabled(context):
         return
-    mode = (write_mode or "overwrite").lower()
+    mode = str(getattr(write_mode, "value", write_mode) or "overwrite").lower()
     store = get_store(context)
     if store is None:
         return
-    if mode != "overwrite":
-        # An append or merge changed what is at `path`: a frame kept from an earlier
-        # overwrite would hand the next reader the data as it was before.
+    if mode != "overwrite" or replaces_only_a_part(config):
+        # An append, a merge or a partial overwrite: what is at `path` is not this frame
+        # (nor one kept from an earlier overwrite). The next reader reads the dataset.
         store.drop(normalize_key(path))
         return
 

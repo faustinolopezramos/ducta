@@ -216,6 +216,32 @@ def _extract_plaintext_traceback(error_msg: str) -> Optional[List[Dict[str, str]
     return frames if frames else None
 
 
+def _user_frames(exception: BaseException) -> List[Dict[str, str]]:
+    """The frames of *exception*'s own traceback that are the user's code.
+
+    Ducta's own modules and installed packages are left out: what is left is where
+    the project's code raised (``pipelines/etl.py`` line 101). Paths inside the
+    working directory are shown relative to it.
+    """
+    import ducta
+
+    package_dir = str(Path(ducta.__file__).resolve().parent)
+    cwd = Path.cwd()
+    frames: List[Dict[str, str]] = []
+    for frame in traceback.extract_tb(exception.__traceback__):
+        path = str(Path(frame.filename).resolve()) if frame.filename else ""
+        if not path.endswith(".py") or path.startswith(package_dir):
+            continue
+        if any(part in path for part in ("site-packages", "lib/python", "<frozen")):
+            continue
+        try:
+            shown = str(Path(path).relative_to(cwd))
+        except ValueError:
+            shown = path
+        frames.append({"file": shown, "line": str(frame.lineno)})
+    return frames
+
+
 def extract_python_traceback(error_msg: str) -> Optional[List[Dict[str, str]]]:
     frames = _extract_json_stacktrace(error_msg)
     if not frames:
@@ -349,6 +375,12 @@ def classify_error(error_msg: str, exception: Optional[Exception] = None) -> Dic
                     result.update({k: v for k, v in extra.items() if v is not None})
             break
     frames = extract_python_traceback(error_msg)
+    if not frames and exception is not None and getattr(exception, "__traceback__", None):
+        # A Python error in the project's code carries no trace in its message (only
+        # Spark's errors do): its location came out as nothing, so a `KeyError` read
+        # "Unknown Error — 'col'" with no file or line unless the run was repeated
+        # with --verbose.
+        frames = _user_frames(exception)
     if frames:
         result["python_location"] = frames[-1]
         result["all_frames"] = frames
@@ -364,8 +396,6 @@ def classify_error(error_msg: str, exception: Optional[Exception] = None) -> Dic
         if exc_name in Ducta_types:
             etype, emoji, color, severity = Ducta_types[exc_name]
             result.update(error_type=etype, emoji=emoji, color=color, severity=severity)
-        if hasattr(exception, "__traceback__"):
-            result["full_traceback"] = "".join(traceback.format_tb(exception.__traceback__))
     return result
 
 

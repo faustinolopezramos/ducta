@@ -61,36 +61,31 @@ def _no_spark_error(what: str, source: str) -> ReadOperationError:
     )
 
 
+def apply_partition_filter(dataframe: Any, config: Dict[str, Any]) -> Any:
+    """``dataframe`` with the dataset's ``partition_filter`` applied (a Spark frame only).
+
+    Spark parses the filter as SQL, so only a plain predicate may reach it. A pandas frame
+    is returned as it is: the pandas engine has no partition filter.
+    """
+    partition_filter = config.get("partition_filter")
+    if not partition_filter or not hasattr(dataframe, "sparkSession"):
+        return dataframe
+    partition_filter = checked_predicate(partition_filter, "partition_filter")
+    logger.info("Applying partition_filter: {}", partition_filter)
+    try:
+        return dataframe.filter(partition_filter)
+    except Exception as error:
+        raise ReadOperationError(
+            f"partition_filter '{partition_filter}' could not be applied: {error}"
+        ) from error
+
+
 class SparkReaderBase(BaseIO):
     """Base class for Spark readers providing unified context access and common utilities."""
 
     def _apply_partition_filter(self, dataframe: Any, config: Dict[str, Any]) -> Any:
-        """Apply partition filter to DataFrame if specified."""
-        partition_filter = config.get("partition_filter")
-        if not partition_filter:
-            return dataframe
-        # Spark parses this string as SQL: only a plain predicate may reach it.
-        partition_filter = checked_predicate(partition_filter, "partition_filter")
-
-        logger.info("Applying partition_filter: {}", partition_filter)
-        try:
-            dataframe = dataframe.filter(partition_filter)
-            logger.debug("Partition filter applied successfully")
-        except Exception as filter_exc:  # noqa: BLE001 — logged: I/O bookkeeping is best-effort
-            logger.warning(
-                "filter() failed for partition_filter '{}': {}. Trying where() fallback.",
-                partition_filter,
-                filter_exc,
-            )
-            try:
-                dataframe = dataframe.where(partition_filter)
-            except Exception as where_exc:
-                raise ReadOperationError(
-                    f"Both filter() and where() failed for partition_filter "
-                    f"'{partition_filter}': {where_exc}"
-                ) from where_exc
-
-        return dataframe
+        """Apply the dataset's ``partition_filter``, if it has one."""
+        return apply_partition_filter(dataframe, config)
 
     def _spark_read(self, format_name: str, filepath: str, config: Dict[str, Any]) -> Any:
         """Read data using Spark with format-specific handling."""
@@ -324,12 +319,13 @@ class XMLReader(SparkReaderBase):
                 "settings.spark_config (Spark 4 reads XML without it)."
             )
         logger.info("Reading XML file with row tag '{}': {}", row_tag, source)
-        return (
+        dataframe = (
             spark.read.format(source_format)
             .option("rowTag", row_tag)
             .options(**config.get("options", {}))
             .load(source)
         )
+        return self._apply_partition_filter(dataframe, config)
 
 
 class QueryReader(BaseIO):

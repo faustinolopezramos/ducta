@@ -26,7 +26,7 @@ from loguru import logger  # type: ignore
 from ducta.gate.constants import is_cloud_path
 from ducta.gate.context_manager import ContextManager
 from ducta.gate.exceptions import ConfigurationError, IOManagerError
-from ducta.gate.sql import SQLSanitizer
+from ducta.gate.sql import SQLSanitizer, spark_variable_problem
 from ducta.gate.validators import ConfigValidator
 
 
@@ -117,7 +117,11 @@ class BaseIO:
 
     @staticmethod
     def sanitize_sql_query(query: str) -> str:
-        """Safe sanitization of SQL queries using the specialized class."""
+        """A ``query`` Ducta hands to ``spark.sql``: read-only, with nothing for Spark
+        to substitute (a query a JDBC source runs itself goes another way)."""
+        problem = spark_variable_problem(str(query))
+        if problem:
+            raise ConfigurationError(f"query: {problem}")
         return SQLSanitizer.sanitize_query(query)
 
     def _record_fingerprint(

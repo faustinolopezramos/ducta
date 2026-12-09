@@ -88,7 +88,7 @@ edit over long explanations.
 | ML pipelines, split, hyperparameters, registry, serving | [mlops](references/mlops.md) |
 | Structured Streaming pipelines | [streaming](references/streaming.md) |
 | run on Databricks / Unity Catalog | [databricks](references/databricks.md) |
-| drafting with a model, the web UI and API server, Architect and Sentinel | not in Ducta: the separate `ducta-ai` package (`pip install ducta-ai`) |
+| drafting with a model, the web UI and API server, Architect and Sentinel | not in Ducta: the separate `ducta-server` package (`pip install ducta-server`) |
 | conventions, testing, production readiness | [best-practices](references/best-practices.md) |
 | an error message or something that does not work | [troubleshooting](references/troubleshooting.md) |
 | the exact options of any command | [cli](references/cli.md) |
@@ -104,7 +104,7 @@ profile, environments) to copy patterns from.
    the active environment.
 2. Recommend a virtual environment, then `pip install "ducta[spark]"` for local Spark
    pipelines; add extras by need (`mlops`, `delta`, `databricks`). The web app and the
-   AI tools are a separate package: `pip install ducta-ai` (it installs Ducta with it).
+   AI tools are a separate package: `pip install ducta-server` (it installs Ducta with it).
    See [installation](references/installation.md).
 3. Check again with `scripts/check_env.py` and `ducta --version`.
 
@@ -148,7 +148,8 @@ profile, environments) to copy patterns from.
 3. `--validate-only`, `--dry-run` and `--node NAME` narrow a first run.
 4. Read the exit code (0 ok, 1 an unexpected error — read the log, 2 configuration,
    3 arguments, 4 the run failed (a whole run or `--node`), 5 nodes skipped for a missing
-   input, 6 refused for security, 7 locked — retry later). See [execution](references/execution.md).
+   input, 6 refused for security, 7 locked — retry later, 130 interrupted by Ctrl+C, 143 ended by
+   SIGTERM). See [execution](references/execution.md).
 
 ### Diagnose a failed run
 
@@ -160,7 +161,7 @@ profile, environments) to copy patterns from.
    missing extra, import errors, dates, locks, quality gates).
 3. `ducta certify list --env dev` and `ducta certify show --run-id ID` show what ran,
    on which data and with which quality outcome.
-4. With ducta-ai installed and a model configured, `ducta-ai fix PIPELINE --error-file
+4. With ducta-server installed and a model configured, `ducta-server fix PIPELINE --error-file
    run.log` drafts a fix for review.
 
 ### Data quality

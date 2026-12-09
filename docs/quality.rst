@@ -568,8 +568,9 @@ Available checks
      - ``schema`` (``expected_columns``, ``strict``), ``row_count`` (``min``,
        ``max``), ``null_rate`` (``columns``, ``threshold``), ``empty_dataset``,
        ``duplicates`` (``columns``, ``max_duplicate_rate``), ``range``
-       (``column``, ``min``, ``max``), ``referential_integrity``,
-       ``schema_drift``
+       (``column``, ``min``, ``max``; numbers stored as text are compared as
+       numbers, a column with values that are not numbers fails),
+       ``referential_integrity``, ``schema_drift``
    * - Temporal
      - ``freshness`` (a latest value more than an hour in the future fails: it is
        wrong data, not fresh data), ``incremental_volume`` (against the average

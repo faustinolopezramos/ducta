@@ -9,7 +9,7 @@ them, diagnosing a failed run.
 The skill uses the open `Agent Skills <https://agentskills.io>`_ format (a folder
 with a ``SKILL.md``), so the same files work in Claude Code, Codex, Gemini CLI,
 GitHub Copilot and the other assistants that read it. It is different from
-the separate ducta-ai package, which drafts pipelines with a model you configure.
+the separate ducta-server package, which drafts pipelines with a model you configure.
 
 Install it
 ----------

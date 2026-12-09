@@ -534,7 +534,7 @@ metastore_db/
 spark-warehouse/
 
 # Kept by the web server for this machine: its lock and audit trail, and the reports
-# of the web app's (ducta-ai) ad-hoc "run checks" (committed schemas and comments stay tracked)
+# of the web app's (ducta-server) ad-hoc "run checks" (committed schemas and comments stay tracked)
 .ducta/config.lock
 .ducta/audit.log
 .quality/

@@ -57,8 +57,8 @@ goes under `metadata:` (allowed in `ducta.yaml`, on pipelines and on nodes).
 | `evidence_level` | `off`, `record` (default), `required`, `signed` (needs `DUCTA_CERTIFICATE_KEY`) |
 | `run_lock` | `{enabled, backend: local\|storage, on_conflict: fail\|wait}` — `storage` when runs start on several hosts |
 | `fingerprint_mode` | `auto` (default), `exact`, `sample`, `schema` |
-| `in_memory_handoff` | pass outputs to dependants in memory (false) |
-| `spark_config` | Spark session settings, e.g. `{spark.sql.shuffle.partitions: 8}` |
+| `in_memory_handoff` | pass outputs to dependants in memory (false); only a whole-dataset overwrite is passed on (not append, merge, dynamic partition overwrite, replaceWhere) |
+| `spark_config` | Spark session settings, e.g. `{spark.sql.shuffle.partitions: 8}` (local default 2); cluster sizing keys (`spark.driver.memory`, `spark.executor.memory`, `spark.executor.instances`, `spark.master`) and `spark.sql.variable.substitute` (always `false` locally) are not taken from it |
 | `log_level` | `DEBUG`, `INFO` (default), `WARNING`, `ERROR` |
 | `quality` | profiles, extensions, report output — see [quality](quality.md) |
 | `ingestion` | `{sources_path: sources.yaml}` — see [ingestion](ingestion.md) |
@@ -133,11 +133,12 @@ Inside the catalog and settings:
 
 - `${paths.input}`, `${paths.output}` — the environment's paths;
 - `${env}` — the active environment name;
-- `${NAME}` — the process environment variable `NAME` (also from `.env`). An unset
-  variable is left as written.
+- `${NAME}` — the process environment variable `NAME` (not `.env`: that file only holds
+  source logins). An unset variable is left as written.
 
-`${NAME}` **refuses names that look like secrets** (containing `PASSWORD`, `SECRET`,
-`TOKEN`, `KEY`, `CREDENTIAL`). Credentials go elsewhere:
+`${NAME}` **refuses names that look like secrets** (a part `PASSWORD`, `SECRET`, `TOKEN`,
+`KEY`, `CREDENTIAL`…, or one whose value carries a login: `URL`, `URI`, `DSN`,
+`CONNECTION`, `WEBHOOK`, `PAT`, `JWT`, `AUTH`, `SAS`). Credentials go elsewhere:
 
 - database sources read `<SOURCE>_USER` / `<SOURCE>_PASSWORD` from the environment or
   `.env` — see [ingestion](ingestion.md);

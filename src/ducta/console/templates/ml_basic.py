@@ -48,7 +48,7 @@ class MLBasicTemplate(BaseTemplate):
     DEFAULT_PIPELINE = "churn_model"
     # The release that generated it: the nodes use persist_model(promote=...).
     REQUIREMENTS = f"ducta[spark,mlops]>={BaseTemplate.this_release()}\n"
-    GITIGNORE_EXTRA = "\n# Models and experiment tracking\nmodels/\nmlops_data/\n"
+    GITIGNORE_EXTRA = "\n# Models and experiment tracking (each environment's are under data/<env>/)\nmodels/\ndata/shared/\n"
 
     def quick_start(self) -> List[str]:
         pipeline = self.DEFAULT_PIPELINE
@@ -93,7 +93,8 @@ settings:
   # automatically; mlops_required: true aborts a run that cannot be tracked.
   mlops_enabled: true
   mlops_required: false
-  mlops_path: mlops_data
+  # One registry per environment: a model trained in dev is not seen, or promoted, in prod.
+  mlops_path: ${paths.output}/${env}/mlops
 
 # Values a dataset or node gets unless it sets its own: the format per layer.
 defaults:
@@ -106,11 +107,13 @@ environments:
   dev:
     settings: {log_level: DEBUG}
   staging:
-    # What CI runs (.github/workflows/ml.yml): tracked, like production.
-    settings: {mlops_required: true}
+    # What CI runs (.github/workflows/ml.yml): tracked, like production. It shares
+    # production's registry, so a new model is promoted against the real production one.
+    # On a CI runner, point both at storage they share (a bucket, a volume).
+    settings: {mlops_required: true, mlops_path: "${paths.output}/shared/mlops"}
   prod:
     # In production a model that cannot be tracked must not be shipped.
-    settings: {mlops_required: true}
+    settings: {mlops_required: true, mlops_path: "${paths.output}/shared/mlops"}
 """
             + self._sandbox_note()
             + """

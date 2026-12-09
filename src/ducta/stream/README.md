@@ -9,7 +9,7 @@
 | **Purpose** | Run and supervise Spark Structured Streaming pipelines end to end |
 | **Layer** | Streaming execution engine |
 | **Depends on** | `setting` (`Context`, `FormatPolicy`, dependency inference); lazily `check` (micro-batch quality), `gate` (MERGE, predicates), `mlrun` (model scoring), `core` (`MLNodeContext`) |
-| **Used by** | `core` (`StreamingExecutor` / `HybridExecutor`), `console` (`ducta stream plan`, node state), `api` (run journal, node state) |
+| **Used by** | `core` (`StreamingExecutor` / `HybridExecutor`), `console` (`ducta stream plan`, node state) |
 | **Key entry points** | `StreamingPipelineManager`, `StreamingQueryManager`, `StreamingReaderFactory` / `StreamingWriterFactory` |
 | **Install** | `pip install "ducta[spark]"` |
 
@@ -18,8 +18,6 @@
 ```mermaid
 flowchart TD
     console["console · CLI"] --> core
-    api["api · REST / WebSocket"] --> core
-    ui["ui · Web UI"] --> api
     setting["setting · Config foundation"] --> core["core · Orchestration"]
     core --> gate["gate · Data I/O"]
     core --> stream["stream · Streaming"]
@@ -76,7 +74,7 @@ partitioning from the catalog (`write.options`, `write.partition`), never from
 *   **`stream.output.mode` / `merge`**: `merge` upserts each batch into a Delta sink by `merge.keys` (the catalog's merge block, plus `dedupe_order_by`). **`stream.quarantine`**: `{reject_when: <SQL predicate>, path}`. The node's **`quality:`** is checked on every batch. See "Micro-batch path" above.
 *   **Settings** (`settings:` in `ducta.yaml`): `max_streaming_pipelines`, `checkpoints_base`, `streaming_transform_modules`, `streaming_node_start_retries`, `streaming_node_start_retry_delay_seconds`, `streaming_node_start_parallelism`, `streaming_status_cache_ttl_seconds`, `streaming_shuffle_partitions`, `streaming_adaptive_base_interval`, `streaming_adaptive_max_interval_seconds`, `streaming_disable_backpressure_defaults`, `streaming_quality_report_every`, `streaming_health_interval_seconds` (0 = off), `streaming_restart_max_attempts`, `streaming_restart_backoff_seconds`, `streaming_quarantine_alert_interval_seconds`, `stream_journal_dir`.
 
-Checkpoint base resolution order: node `streaming.checkpoint_location` → `checkpoints_base` → `context.output_path/streaming_checkpoints` (a system temp fallback is deliberately **not** allowed). The latter two are resolved by `CheckpointManager.determine_checkpoint_base`, which applies the Ducta storage convention (see `ducta.core.README`): scoped by `${output_path}/${environment}`, and still env-scoped even when `checkpoints_base` doesn't reference the environment itself — otherwise every environment's checkpoints would collide in one directory. A node's own `streaming.checkpoint_location` is used as given (not env-scoped for you — build it from `${paths.output}/${env}` as below). Whichever base wins, it is only a **base**: the checkpoint of a node is `<base>/<pipeline>/<node>`, so the example below checkpoints at `…/_ckpt/enrich_events/events/enrich_events`.
+Checkpoint base resolution order: node `streaming.checkpoint_location` → `checkpoints_base` → `context.output_path/streaming_checkpoints` (a system temp fallback is deliberately **not** allowed). The latter two are resolved by `CheckpointManager.determine_checkpoint_base`, which applies the Ducta storage convention (see `ducta.core.README`): scoped by `${output_path}/${environment}`, and still env-scoped even when `checkpoints_base` doesn't reference the environment itself — otherwise every environment's checkpoints would collide in one directory. A node's own `streaming.checkpoint_location` is used as given (not env-scoped for you — build it from `${paths.output}/${env}` as below). Whichever base wins, it is only a **base**: the checkpoint of a node is `<base>/<pipeline>/<node>`, so the example below checkpoints at `…/_ckpt/events/enrich_events`.
 
 Node state (`node_state.py`): `active` (plus `idle`/`stalled` health), `restarting`, `failed`, `skipped`, `stopped`. Pipeline `status`: `running`, `partial_failure` (a node failed to start, was skipped, is restarting, or is stalled), `failed` (no node started), `completed` (every query ended cleanly), `stopped`, `error`. The trigger `adaptive` derives its start interval from the batch durations earlier runs of the same node measured (`StreamingProgressSink`, keyed by `pipeline::node`, seeded from the previous run's journal), falling back to `streaming_adaptive_base_interval`.
 
@@ -105,7 +103,7 @@ nodes:
         format: delta
         path: ${paths.output}/${env}/silver/events
       streaming:
-        checkpoint_location: ${paths.output}/${env}/_ckpt/enrich_events
+        checkpoint_location: ${paths.output}/${env}/_ckpt
         trigger: {type: processing_time, interval: 10 seconds}
         output_mode: append
 ```

@@ -18,7 +18,7 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 
 Environment variables a source may not use for its credentials. Ducta has no server of
-its own; whatever runs it (ducta-ai's server) names its secrets here, so a connection
+its own; whatever runs it (ducta-server's server) names its secrets here, so a connection
 called ``ducta_admin`` cannot pick up ``DUCTA_ADMIN_PASSWORD`` from the process
 environment. The list travels in ``DUCTA_RESERVED_ENV`` (comma separated), so child
 processes see it too. Imports nothing from Ducta.

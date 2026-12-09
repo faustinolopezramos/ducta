@@ -32,14 +32,15 @@ Always start with `ducta config validate --env ENV --output-format json`.
 | "No Ducta project" / no `ducta.yaml` found | running outside the project | `cd` into it, or `--base-path` (`--config` for `ducta stream`) |
 | `unknown key 'X' — did you mean 'Y'?` | typo or key in the wrong place | apply `fix.replace`; check `ducta config schema` for where the key belongs |
 | "reads 'X', which is not in the catalog" | dataset not declared, or misspelled | declare it once in the catalog, or use the suggested name |
+| "Environment 'prdo' is not declared in ducta.yaml. Did you mean 'prod'?", exit 3 | `--env` mistyped: a name close to a declared environment is refused | use the suggested name; a name like no declared one (`ci`, `sandbox_<you>`) runs the base project with a warning |
 | "is written by both" | two nodes write one dataset | give one of them a new output |
 | "cycle" | nodes depend on each other through data, `after` or `depends_on` | break the loop: split a dataset, remove an `after` |
 | "cannot load function" / `function_not_found` | wrong `run:` path, or the module does not import | check `module:function` is relative to the project root; import the module in Python to see the real error |
 | an `inputs` key "is not a parameter" | key ≠ function parameter name | rename the key or the parameter to match |
 | "already defined" in two files | same dataset/profile declared twice | keep one |
 | a dotted override "there is no node 'X'" | typo in `environments.<env>` | fix the path; it must name something that exists |
-| `${NAME}` left unexpanded | variable not set in that shell / `.env` | set it, or check the spelling |
-| `${…PASSWORD…}` refused | secret-looking names cannot be interpolated | use the source's `<SOURCE>_USER/_PASSWORD` convention or platform credentials |
+| `${NAME}` left unexpanded | variable not set in the shell that runs Ducta (`.env` is not read for it) | export it, or check the spelling |
+| `${…PASSWORD…}` / `${DATABASE_URL}` refused | secret-looking names (and URL/DSN/CONNECTION ones) cannot be interpolated | use the source's `<SOURCE>_USER/_PASSWORD` convention or platform credentials |
 | YAML value read as boolean/number | unquoted `no`, `on`, `1e3`, `08` | quote it |
 | `ducta.yaml` and `ducta.toml` both present | one file per role | keep one |
 | "File not owned by current user" | the project is on a bind mount or shared volume owned by another user (Docker) | run as the folder's owner, or set `DUCTA_PERMISSIVE_PATH_VALIDATION=1` to skip only the ownership check (world-writable files are still refused) |
@@ -89,4 +90,4 @@ See [ingestion](ingestion.md#troubleshooting): credentials as `<SOURCE>_USER` /
 
 See the "Common problems" table at the end of [mlops](mlops.md),
 [streaming](streaming.md) and [databricks](databricks.md). The web app and the AI
-tools are in ducta-ai, with their own troubleshooting.
+tools are in ducta-server, with their own troubleshooting.

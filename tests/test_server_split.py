@@ -1,7 +1,7 @@
-"""The engine and the CLI work without ducta-ai or anything it depends on.
+"""The engine and the CLI work without ducta-server or anything it depends on.
 
 The web server (API + UI) and the AI layer moved to a separate distribution,
-``ducta-ai``, that depends on ``ducta`` (0.4.0). Nothing Ducta runs may need them;
+``ducta-server``, that depends on ``ducta`` (0.4.0). Nothing Ducta runs may need them;
 ``ducta ai``, ``ducta ui`` and ``ducta server`` only say where they went.
 """
 
@@ -20,15 +20,15 @@ from ducta.console.core import ExitCode
 SRC = Path(__file__).resolve().parents[1] / "src"
 REPO = Path(__file__).resolve().parents[1]
 
-#: What only ducta-ai needs. Importing any of them fails in the child.
+#: What only ducta-server needs. Importing any of them fails in the child.
 DUCTA_AI_ONLY = (
     "fastapi", "starlette", "uvicorn", "sqlalchemy", "alembic", "aiosqlite",
     "asyncpg", "psycopg2", "jwt", "bcrypt", "msgpack", "redis", "git",
-    "httpx", "anthropic", "keyring", "ducta_ai",
+    "httpx", "anthropic", "keyring", "ducta_server",
 )  # fmt: skip
 
 
-def _run_without_ducta_ai(code: str) -> subprocess.CompletedProcess:
+def _run_without_ducta_server(code: str) -> subprocess.CompletedProcess:
     blocker = textwrap.dedent(
         f"""
         import sys
@@ -48,9 +48,9 @@ def _run_without_ducta_ai(code: str) -> subprocess.CompletedProcess:
 @pytest.mark.parametrize(
     "argv, says",
     [
-        (["ui"], "ducta-ai ui"),
-        (["server", "start", "--port", "9"], "ducta-ai server start --port 9"),
-        (["ai", "new", "count orders"], "ducta-ai new count orders"),
+        (["ui"], "ducta-server ui"),
+        (["server", "start", "--port", "9"], "ducta-server server start --port 9"),
+        (["ai", "new", "count orders"], "ducta-server new count orders"),
     ],
 )
 def test_the_moved_commands_say_where_they_went(argv, says, monkeypatch):
@@ -59,7 +59,7 @@ def test_the_moved_commands_say_where_they_went(argv, says, monkeypatch):
     messages = []
     monkeypatch.setattr(cli.logger, "error", lambda msg, *a: messages.append(msg.format(*a)))
     assert UnifiedCLI().run(argv) == ExitCode.DEPENDENCY_ERROR.value
-    assert "pip install ducta-ai" in messages[-1] and says in messages[-1]
+    assert "pip install ducta-server" in messages[-1] and says in messages[-1]
 
 
 def _poetry(path: Path) -> dict:

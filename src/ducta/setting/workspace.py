@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Which workspace a path belongs to, and which one the current directory is.
 
-Shared by the CLI and the web server of ducta-ai (``ducta-ai ui`` picks the workspace
+Shared by the CLI and the web server of ducta-server (``ducta-server ui`` picks the workspace
 to open; every request names a path inside one).
 """
 

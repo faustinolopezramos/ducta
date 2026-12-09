@@ -42,8 +42,8 @@ pip install "ducta[spark,delta,mlops]"
 ```
 
 The web app, its API and the AI tools (drafting with a model, Architect, Sentinel) are
-not an extra but a separate package: `pip install ducta-ai` (installs `ducta` too). Then
-`ducta-ai ui` starts the web app. `check_env.py` reports it as `ducta_ai` (its version,
+not an extra but a separate package: `pip install ducta-server` (installs `ducta` too). Then
+`ducta-server ui` starts the web app. `check_env.py` reports it as `ducta_server` (its version,
 or null).
 
 A missing extra shows up as `No module named '<package>'` and exit code **1**

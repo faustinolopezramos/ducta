@@ -30,6 +30,7 @@ from ducta.check.core import (
     CheckResult,
     CheckSeverity,
     DFAdapter,
+    NonNumericColumn,
     register_check,
 )
 
@@ -141,7 +142,10 @@ class PredictionContractCheck(BaseQualityCheck):
         if nulls and not _param(config, "allow_null", False):
             problems.append(f"{nulls} row(s) without a prediction")
         low, high = _param(config, "min"), _param(config, "max")
-        observed_min, observed_max = adapter.min_max(column)
+        try:
+            observed_min, observed_max = adapter.numeric_min_max(column)
+        except NonNumericColumn as e:
+            return self._create_result(False, str(e), {"column": column})
         if low is not None and observed_min is not None and observed_min < low:
             problems.append(f"minimum {observed_min} is below {low}")
         if high is not None and observed_max is not None and observed_max > high:

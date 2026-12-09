@@ -40,7 +40,7 @@ EXTRAS: Dict[str, List[str]] = {
     "databricks": ["databricks.connect"],
     "steps": ["duckdb"],
     "signing": ["cryptography"],
-    "ingest": ["sqlalchemy"],
+    "ingest": ["sqlalchemy", "psycopg2"],
     "mysql": ["sqlalchemy", "pymysql"],
     "sqlserver": ["sqlalchemy", "pymssql"],
     "databricks-sql": ["sqlalchemy", "databricks.sqlalchemy"],
@@ -56,9 +56,9 @@ try:
 except Exception:
     out["ducta"] = None
 try:
-    out["ducta_ai"] = version("ducta-ai")
+    out["ducta_server"] = version("ducta-server")
 except Exception:
-    out["ducta_ai"] = None
+    out["ducta_server"] = None
 mods = {}
 for name in sys.argv[1:]:
     try:
@@ -242,8 +242,8 @@ def check(project: Path) -> Dict[str, Any]:
             "skill_expects": expected,
         },
         "extras": extras,
-        # ducta-ai (the AI tools and the web app: `ducta-ai ui`); None when not installed.
-        "ducta_ai": probe.get("ducta_ai"),
+        # ducta-server (the AI tools and the web app: `ducta-server ui`); None when not installed.
+        "ducta_server": probe.get("ducta_server"),
         "java": java,
         "spark_home": os.environ.get("SPARK_HOME"),
         "pyspark": probe.get("pyspark"),

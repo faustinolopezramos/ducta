@@ -47,7 +47,8 @@ A dataset without `path`/`table` whose name has three parts `schema.sub_folder.t
 lives at `<paths.output>/<env>/<schema>/<sub_folder>/<table>`: `silver.sales.orders` is
 `data/dev/silver/sales/orders` under `--env dev` and `data/prod/…` under prod.
 Environments can then never overwrite each other's data. Any other name needs a
-`path` (or `table`, or `format: query`).
+`path` (or `table`, or `format: query`). A `format: query` is read by Spark: a `${...}` left
+in it after Ducta's own `${VAR}` is refused (Spark would replace it, `${env:…}` included).
 
 `paths.output` may be a cloud URI (`s3://`, `s3a://`, `gs://`, `abfss://`, `wasbs://`,
 `hdfs://`, `dbfs:/`…). Ducta's own state (certificates, chain state, locks) then stays

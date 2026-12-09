@@ -17,7 +17,7 @@ under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
-Declarative stages compiled to SQL (ADR: ducta-ai 0005; Ducta owns the format).
+Declarative stages compiled to SQL (ADR: ducta-server 0005; Ducta owns the format).
 
 A node's ``steps`` are a list of one-key mappings, each an operation of :data:`OPERATIONS`
 applied to the result of the step before (the first applies to the node's first input):
@@ -50,6 +50,7 @@ from sqlglot import exp
 
 from ducta.core.stages import expressions as ex
 from ducta.core.stages.errors import StageError
+from ducta.gate.sql import spark_variable_problem
 
 #: The operations a step may be, in the order the documentation lists them.
 OPERATIONS = (
@@ -517,6 +518,9 @@ def compile_stages(
             op, arg = operation(step, i)
             ctx = _Ctx(inputs=inputs, dialect=dialect, index=i)
             body, columns = _COMPILERS[op](ctx, columns, arg)
+            problem = spark_variable_problem(body)
+            if problem:
+                raise StageError(f"{ctx.where}: {problem}.")
             name = ex.quote(f"s{i + 1}", dialect)
             ctes.append(f"{name} AS ({body.replace(PREV, prev)})")
             prev = name

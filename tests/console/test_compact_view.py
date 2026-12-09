@@ -165,15 +165,15 @@ def _raise_in(path: Path, exc: Exception):
 
 
 class TestFailureBlock:
-    @pytest.mark.parametrize("ducta_ai", [True, False])
+    @pytest.mark.parametrize("ducta_server", [True, False])
     def test_names_the_users_line_the_hint_and_what_to_run(
-        self, compact, capsys, tmp_path, monkeypatch, ducta_ai
+        self, compact, capsys, tmp_path, monkeypatch, ducta_server
     ):
         from ducta.console.ux import view as view_module
         from ducta.core.errors import PipelineExecutionError
 
-        # `ducta-ai explain` is suggested only when that package is installed.
-        monkeypatch.setattr(view_module, "_ducta_ai_installed", lambda: ducta_ai)
+        # `ducta-server explain` is suggested only when that package is installed.
+        monkeypatch.setattr(view_module, "_ducta_server_installed", lambda: ducta_server)
 
         (tmp_path / "pipelines").mkdir()
         user_file = tmp_path / "pipelines" / "etl.py"
@@ -206,8 +206,8 @@ class TestFailureBlock:
         assert "pipelines/etl.py:2" in err
         assert "not run  load" in err
         assert "ducta start -e dev -p etl -n transform" in err
-        explain = "ducta-ai explain --error-file logs/last-error.txt"
-        assert (explain in err) is ducta_ai
+        explain = "ducta-server explain --error-file logs/last-error.txt"
+        assert (explain in err) is ducta_server
         assert (tmp_path / "logs" / "last-error.txt").is_file()
 
     def test_the_run_result_travels_with_the_exception(self):

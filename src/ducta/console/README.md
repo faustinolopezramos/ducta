@@ -8,8 +8,8 @@
 |---|---|
 | **Purpose** | Human/CI entry point: run pipelines, scaffold projects, inspect configs and quality |
 | **Layer** | Interface (CLI) |
-| **Depends on** | `core`, `setting`, `check`, `mlrun`, `stream`, `intent`, `runs` (run records and diagnosis), `skills`; `ducta ai`, `ducta ui` and `ducta server` only say they moved to the separate ducta-ai package |
-| **Used by** | End users & CI (the `ducta` command); `api` and `ai` reuse its presentation and templates |
+| **Depends on** | `core`, `setting`, `check`, `mlrun`, `stream`, `intent`, `runs` (run records and diagnosis), `skills`; `ducta ai`, `ducta ui` and `ducta server` only say they moved to the separate ducta-server package |
+| **Used by** | End users & CI (the `ducta` command) |
 | **Key entry points** | `ducta` console script → `UnifiedCLI`, subcommands (`start`, `stream`, `template`, `quality`, …) |
 | **Install** | Bundled with the core engine (`pip install ducta`) |
 
@@ -18,8 +18,6 @@
 ```mermaid
 flowchart TD
     console["console · CLI"] --> core
-    api["api · REST / WebSocket"] --> core
-    ui["ui · Web UI"] --> api
     setting["setting · Config foundation"] --> core["core · Orchestration"]
     core --> gate["gate · Data I/O"]
     core --> stream["stream · Streaming"]
@@ -61,7 +59,7 @@ Invoked as `ducta <subcommand> [options]`:
 | `init project` | Create a project in the recommended layout (`--name`, `--type batch|ml|streaming|hybrid`, `--format yaml|toml|json`, `--path`, `--layout split|single`) |
 | `template` | Scaffold a new project (`--template`, `--project-name`, `--output-path`, `--evidence-level`, `--format yaml|toml|json`) |
 | `config`   | `validate`, `list-pipelines`, `pipeline-info`, `schema`, `show`, `explain`, `diff`, `convert` |
-| `ui` / `server` | Launch the local web UI / API server (`--host`, `--port`, `--no-browser`) |
+| `ai` / `ui` / `server` | Only say that these belong to ducta-server (exit code 5) |
 | `quality`  | `list` / `run` / `report` / `trend` / `score` / `validate-config` for data quality |
 | `experiment` | `list` / `runs` / `show` / `compare` tracked experiments (`--env`, `--pipeline`, `--storage-path`) |
 | `model`    | `promote` / `gc` registered models (both read the project's `settings.mlops`; without `--env`, the base project's) |
@@ -82,7 +80,7 @@ run next.
 (`-v` adds debug, `-q` keeps errors only). `DUCTA_CONSOLE=compact` turns on an
 optional short view (`ux/view.py`): a header, one line per node, a summary, and one
 error block with the user's file and line (full error in `logs/last-error.txt`).
-`ui`/`server`, the library and the API server always use the classic log.
+the library always uses the classic log.
 
 **Logs.** A command that works on a project logs everything, at DEBUG, to
 `<project>/logs/ducta.log` (`--log-file` overrides it). Outside a project, and for
@@ -129,8 +127,8 @@ ducta model promote sales_model 3 production --env prod
 # Run certificate
 ducta certify verify --run-id <run_id>
 
-# Drafting with a model and the web app moved to ducta-ai (pip install ducta-ai):
-# ducta-ai new "…", ducta-ai ui
+# Drafting with a model and the web app moved to ducta-server (pip install ducta-server):
+# ducta-server new "…", ducta-server ui
 ```
 
 ---

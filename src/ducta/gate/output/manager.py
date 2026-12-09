@@ -470,7 +470,7 @@ class DataOutputManager(BaseIO):
 
         from ducta.gate import handoff
 
-        handoff.offer(self.context, path, dataframe, config.get("write_mode"))
+        handoff.offer(self.context, path, dataframe, config.get("write_mode"), config)
 
         self._record_output_fingerprint(out_key, path, dataframe, format_name)
 

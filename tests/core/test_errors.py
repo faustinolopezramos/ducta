@@ -51,7 +51,7 @@ class TestHierarchy:
 
 class TestStatusMapping:
     def test_errors_carry_exit_codes_and_no_http_status(self):
-        # HTTP is the platform's (ducta-ai maps each class); the engine keeps exit codes.
+        # HTTP is the platform's (ducta-server maps each class); the engine keeps exit codes.
         assert ConfigurationError("x").exit_code == 2
         assert ExecutionError("x").exit_code == 4
         for error in (ConfigurationError("x"), PipelineNotFoundError("p"), DataError("x")):

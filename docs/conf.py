@@ -75,7 +75,7 @@ html_favicon = "img/ducta-favicon.svg"  # same mark as the web UI
 
 # ---------------------------------------------------------------------------
 # Brand palette: petrol + melon. NOT defined here: the colours are read from
-# docs/_theme/ducta-theme.css, a copy of the web app's theme (ducta-ai). To
+# docs/_theme/ducta-theme.css, a copy of the web app's theme (ducta-server). To
 # change a colour, change it there and copy it here. Mapping: docs/_palette.py.
 # ---------------------------------------------------------------------------
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

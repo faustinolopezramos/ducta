@@ -9,7 +9,7 @@
 | **Purpose** | Track experiments, version models, fingerprint data, and reproduce ML runs |
 | **Layer** | MLOps |
 | **Depends on** | `setting` (`Context`, interpolation, `ModelRef`); lazily `core.certificate` (in `summary`); optional MLflow / Databricks integrations |
-| **Used by** | `core` (ML/hybrid runs), `gate` (fingerprinting), `stream` (scoring), `setting` (hyperparams, lazily), `console` and `api` (registry, tracking) |
+| **Used by** | `core` (ML/hybrid runs), `gate` (fingerprinting), `stream` (scoring), `setting` (hyperparams, lazily), `console` (registry, tracking) |
 | **Key entry points** | `MLOpsContext`, `ExperimentTracker`, `ModelRegistry`, `DataFingerprint`, `split_dataframe` |
 | **Install** | `pip install "ducta[mlops]"` |
 
@@ -18,8 +18,6 @@
 ```mermaid
 flowchart TD
     console["console · CLI"] --> core
-    api["api · REST / WebSocket"] --> core
-    ui["ui · Web UI"] --> api
     setting["setting · Config foundation"] --> core["core · Orchestration"]
     core --> gate["gate · Data I/O"]
     core --> stream["stream · Streaming"]
@@ -83,7 +81,8 @@ settings:
   mlops_path: ./mlops_data     # experiments + registry; the backend is DUCTA_MLOPS_BACKEND
 ```
 
-`settings.mlops` takes only `enabled`, `promotion_policy` and `storage_path`; the
+`settings.mlops` takes only `enabled`, `promotion_policy`, `gc` (`max_versions_per_model`,
+`model_retention_days`, which override the env vars) and `storage_path`; the other
 `MLOpsConfig` fields above are `DUCTA_MLOPS_*` environment variables, and any other
 `settings.mlops` key is a configuration error.
 

@@ -41,6 +41,9 @@ _LEXICAL_PATTERN_CACHE: Dict[Any, Dict[str, "re.Pattern[str]"]] = {}
 class SQLSanitizer:
     """Specialized class for secure SQL query sanitization."""
 
+    #: ``information_schema``, ``sys.`` and ``pg_`` stay although Spark has none of them:
+    #: the same check guards the queries a JDBC source runs on the database itself
+    #: (:mod:`ducta.core.execution.ingestion`), where they read its catalog and its files.
     DANGEROUS_KEYWORDS: ClassVar[Set[str]] = {
         "drop",
         "create",
@@ -89,6 +92,10 @@ class SQLSanitizer:
         "openquery",
         "sys_exec",
         "sys_eval",
+        # Databricks: a workspace secret's value, which a query would write into the data.
+        "secret",
+        "try_secret",
+        "list_secrets",
     }
 
     #: Vendor packages whose functions are refused whole (Oracle ``UTL_HTTP``, ``DBMS_SCHEDULER``…).
@@ -107,16 +114,11 @@ class SQLSanitizer:
         "xml",
     }
 
-    COMMENT_PATTERNS: ClassVar[List[str]] = [
-        r"--[^\r\n]*",  # Line comments --
-        r"/\*[\s\S]*?\*/",  # Block comments /* */
-        r"#[^\r\n]*",  # Line comments # (MySQL)
-    ]
-
+    #: ``char()`` and ``ascii()`` are not here: they build text, which only hides a payload
+    #: from a check when something executes that text, and every way to do so (``EXEC``,
+    #: ``CALL``, a second statement) is refused above.
     SUSPICIOUS_PATTERNS: ClassVar[List[str]] = [
-        r"0x[0-9a-f]+",  # Hexadecimal values
-        r"char\s*\(",  # Suspicious char() conversions
-        r"ascii\s*\(",  # Suspicious ASCII functions
+        r"\b0x[0-9a-f]+\b",  # Hexadecimal literals (a column such as ``c0x1f`` is a name)
         r"waitfor\s+delay",  # Timing attacks
         r"benchmark\s*\(",  # Benchmark attacks
     ]
@@ -146,8 +148,10 @@ class SQLSanitizer:
         normalized_query = re.sub(r"\s+", " ", query)
         masked_for_checks = cls._mask_string_literals(normalized_query)
 
-        cls._check_comment_safety(normalized_query)
-        cls._check_multiple_statements(normalized_query)
+        # On the text as written: a line comment ends at its line break, which the
+        # normalized (one-line) text no longer has.
+        cls._check_comment_safety(query)
+        cls._check_multiple_statements(query)
         cls._check_suspicious_patterns(masked_for_checks)
         # Scanned twice, because a comment can both split a call and hide one: with block
         # comments removed (``java_method /**/ (`` becomes a call), and with only their
@@ -383,12 +387,56 @@ class SQLSanitizer:
                     "read data through a declared dataset."
                 )
 
+    @staticmethod
+    def _comment_spans(query: str) -> List[Tuple[int, int]]:
+        """``(start, end)`` of each comment (``--``, ``#``, ``/* */``) outside quotes.
+
+        Quotes first: ``'#update'`` or ``'a--b'`` is text, not a comment. A quote inside a
+        comment is part of the comment.
+        """
+        spans: List[Tuple[int, int]] = []
+        index, length = 0, len(query)
+        quote: Optional[str] = None
+        while index < length:
+            char = query[index]
+            if quote is not None:
+                if char == "\\" and quote != "`":
+                    index += 2
+                    continue
+                if char == quote:
+                    if index + 1 < length and query[index + 1] == quote:
+                        index += 2  # a doubled quote stays inside
+                        continue
+                    quote = None
+                index += 1
+                continue
+            if char in "'\"`":
+                quote = char
+                index += 1
+            elif query.startswith("--", index) or char == "#":
+                end = query.find("\n", index)
+                end = length if end == -1 else end
+                spans.append((index, end))
+                index = end
+            elif query.startswith("/*", index):
+                end = query.find("*/", index + 2)
+                end = length if end == -1 else end + 2
+                spans.append((index, end))
+                index = end
+            else:
+                index += 1
+        return spans
+
     @classmethod
     def _remove_comments(cls, query: str) -> str:
-        """Remove SQL comments from the query."""
-        for pattern in cls.COMMENT_PATTERNS:
-            query = re.sub(pattern, "", query, flags=re.IGNORECASE | re.MULTILINE)
-        return query
+        """The query with each comment replaced by a space (quoted text kept)."""
+        parts, last = [], 0
+        for start, end in cls._comment_spans(query):
+            parts.append(query[last:start])
+            parts.append(" ")
+            last = end
+        parts.append(query[last:])
+        return "".join(parts)
 
     @classmethod
     def _mask_string_literals(cls, query: str) -> str:
@@ -430,16 +478,19 @@ class SQLSanitizer:
         """Verify dangerous keywords."""
         query_lower = query.lower()
         for keyword in cls.DANGEROUS_KEYWORDS:
-            if keyword.endswith("_"):
-                pattern = r"\b" + re.escape(keyword)
-            elif " " in keyword:
-                pattern = r"\b" + re.sub(r"\s+", r"\\s+", re.escape(keyword)) + r"\b"
-            else:
-                pattern = r"\b" + re.escape(keyword) + r"\b"
-            if re.search(pattern, query_lower):
+            if re.search(cls._keyword_pattern(keyword), query_lower):
                 raise ConfigurationError(
                     f"Query contains dangerous keyword: '{keyword}'. Only SELECT queries are allowed."
                 )
+
+    @staticmethod
+    def _keyword_pattern(keyword: str) -> str:
+        """The regex that finds ``keyword`` as a word (a prefix such as ``xp_`` as a start)."""
+        if keyword.endswith("_") or keyword.endswith("."):
+            return r"\b" + re.escape(keyword)
+        if " " in keyword:
+            return r"\b" + re.sub(r"\\ ", r"\\s+", re.escape(keyword)) + r"\b"
+        return r"\b" + re.escape(keyword) + r"\b"
 
     @classmethod
     def _check_suspicious_patterns(cls, query: str) -> None:
@@ -456,12 +507,8 @@ class SQLSanitizer:
 
     @classmethod
     def _extract_comments(cls, query: str) -> List[str]:
-        """Extracts the raw text of comments found in the query."""
-        comments: List[str] = []
-        for pattern in cls.COMMENT_PATTERNS:
-            for match in re.finditer(pattern, query, flags=re.IGNORECASE | re.MULTILINE):
-                comments.append(match.group(0))
-        return comments
+        """The raw text of every comment in the query (none inside quoted text)."""
+        return [query[start:end] for start, end in cls._comment_spans(query)]
 
     @classmethod
     def _check_comment_safety(cls, query: str) -> None:
@@ -507,8 +554,9 @@ class SQLSanitizer:
 
     @classmethod
     def _find_dangerous_keyword_in_comment(cls, content_lower: str):
+        """A dangerous keyword written as a word (``created by`` is not ``create``)."""
         for keyword in cls.DANGEROUS_KEYWORDS:
-            if keyword in content_lower:
+            if re.search(cls._keyword_pattern(keyword), content_lower):
                 return keyword
         return None
 
@@ -599,6 +647,28 @@ class SqlSafetyMixin:
         return ".".join(self.quote_identifier(part) for part in parts)
 
 
+#: What Spark's parser replaces before it reads a statement or an expression
+#: (``spark.sql.variable.substitute``): ``${env:NAME}``, ``${system:NAME}``, ``${any.conf}``.
+_SPARK_VARIABLE = re.compile(r"\$\{\S+?\}")
+
+
+def spark_variable_problem(text: str) -> Optional[str]:
+    """Why *text* cannot go to Spark's SQL parser as it is, or ``None``.
+
+    A ``${...}`` that is still there when the text reaches Spark is replaced by Spark
+    itself, with an environment variable or a session setting: ``'${env:X}'`` put any
+    secret of the process (a signing key, a database URL) into the data. Ducta's own
+    ``${VAR}`` and ``${params.x}`` are resolved when the project loads, so none is left.
+    """
+    match = _SPARK_VARIABLE.search(text)
+    if match is None:
+        return None
+    return (
+        f"{match.group(0)} would be replaced by Spark with an environment variable or a "
+        "session setting. Write the value, or pass it through ${params.<name>}"
+    )
+
+
 def validate_predicate(rule: str) -> None:
     """Reject a SQL WHERE-clause rule containing anything beyond a plain
     predicate — subqueries to other tables, stacked statements, comments,
@@ -610,6 +680,10 @@ def validate_predicate(rule: str) -> None:
     `SELECT 1 WHERE ...` lets it reuse that sanitizer's lexical, AST and
     keyword-denylist layers unchanged.
     """
+    problem = spark_variable_problem(str(rule))
+    if problem:
+        raise ValueError(f"SQL rule '{rule}' failed security validation: {problem}")
+
     try:
         SQLSanitizer.sanitize_query(f"SELECT 1 WHERE {rule}")
     except ConfigurationError as e:

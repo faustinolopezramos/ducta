@@ -124,8 +124,10 @@ metadata:
 #     `run: module:function`, and the transform takes (df) or (df, params);
 #   * its input and output are inline, so Ducta cannot infer the order between
 #     nodes: say it with `after:`;
-#   * every node needs its OWN checkpoint_location. Two nodes sharing one
-#     corrupt each other's offsets; delete the directory to replay from the start.
+#   * checkpoint_location is a base: each node checkpoints in
+#     <base>/<pipeline>/<node>, so every node can share one base. Keep it under
+#     ${env}: two environments sharing a checkpoint share their progress. Delete
+#     a node's directory to replay its source from the start.
 description: Ingest a file stream, clean it, and land it as Delta-ready Parquet
 type: streaming
 requires_dates: false        # a stream has no date range: it runs until stopped
@@ -152,7 +154,7 @@ nodes:
         format: parquet
         path: ${paths.output}/${env}/bronze/events
       streaming:
-        checkpoint_location: ${paths.output}/${env}/_ckpt/ingest_events
+        checkpoint_location: ${paths.output}/${env}/_ckpt
 
   clean_events:
     description: "Silver: drop incomplete events and stamp an ingest time"
@@ -174,7 +176,7 @@ nodes:
         format: parquet
         path: ${paths.output}/${env}/silver/events
       streaming:
-        checkpoint_location: ${paths.output}/${env}/_ckpt/clean_events
+        checkpoint_location: ${paths.output}/${env}/_ckpt
 """
         }
 
@@ -257,7 +259,7 @@ def register_transforms(registry: Any) -> None:
             f"ducta stream run --pipeline {pipeline} --env dev",
             "",
             "# Ctrl+C in that terminal stops it. To watch it live in the web app:",
-            "pip install ducta-ai && ducta-ai ui",
+            "pip install ducta-server && ducta-server ui",
         ]
 
     def readme(self) -> str:
@@ -279,7 +281,7 @@ The stream lives in that terminal: **Ctrl+C stops it** (the queries finish their
 current batch) and prints a closing summary. `ducta stream status` and
 `ducta stream stop` only see streams of their own process, so they are for code
 that runs a stream in-process. To watch a stream live, start it from the web app
-(`pip install ducta-ai && ducta-ai ui`, then **Start stream** on the pipeline).
+(`pip install ducta-server && ducta-server ui`, then **Start stream** on the pipeline).
 
 `data/events/` ships five seed events. Two have a null `amount`, so the silver
 layer visibly drops rows the bronze layer kept. Drop another `.json` file into
@@ -303,9 +305,11 @@ function under `key`. It is called `fn(df)` or `fn(df, params)` — no
 **2. Ordering is explicit: `after: [ingest_events]`.** A stream node's input
 and output are inline paths, not catalog datasets, so Ducta cannot infer it.
 
-**3. Every node needs its own `checkpoint_location`.** Two nodes sharing one
-corrupt each other's offsets. Delete a node's checkpoint directory to replay
-its source from the beginning.
+**3. `checkpoint_location` is a base.** Each node checkpoints in
+`<base>/<pipeline>/<node>`, so the nodes share one base safely; keep it under
+`${{env}}`, because two environments sharing a checkpoint share their progress.
+Delete a node's checkpoint directory (`data/dev/_ckpt/events_stream/<node>`) to
+replay its source from the beginning.
 
 ## A run that finishes: backfills and CI
 

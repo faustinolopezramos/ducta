@@ -30,20 +30,23 @@ class TestSparkReaderBase:
         reader._apply_partition_filter(spark_dataframe, {"partition_filter": "date > '2024-01-01'"})
         spark_dataframe.filter.assert_called_once_with("date > '2024-01-01'")
 
-    def test_apply_partition_filter_falls_back_to_where(self, spark_dataframe):
+    def test_apply_partition_filter_failure_names_the_filter(self, spark_dataframe):
+        # where() is filter() under another name: one failure is the answer, not a retry.
         reader = SparkReaderBase({"spark": MagicMock()})
-        spark_dataframe.filter.side_effect = Exception("filter failed")
-        reader._apply_partition_filter(spark_dataframe, {"partition_filter": "date > '2024-01-01'"})
-        spark_dataframe.where.assert_called_once_with("date > '2024-01-01'")
-
-    def test_apply_partition_filter_both_fail(self, spark_dataframe):
-        reader = SparkReaderBase({"spark": MagicMock()})
-        spark_dataframe.filter.side_effect = Exception("filter failed")
-        spark_dataframe.where.side_effect = Exception("where failed")
-        with pytest.raises(ReadOperationError, match="Both filter"):
+        spark_dataframe.filter.side_effect = Exception("cannot resolve date")
+        with pytest.raises(ReadOperationError, match="could not be applied: cannot resolve"):
             reader._apply_partition_filter(
                 spark_dataframe, {"partition_filter": "date > '2024-01-01'"}
             )
+        spark_dataframe.where.assert_not_called()
+
+    def test_apply_partition_filter_leaves_a_pandas_frame_alone(self):
+        import pandas as pd
+
+        from ducta.gate.readers import apply_partition_filter
+
+        frame = pd.DataFrame({"date": ["2024-01-02"]})
+        assert apply_partition_filter(frame, {"partition_filter": "date > '2024'"}) is frame
 
     def test_spark_read_no_spark(self):
         reader = SparkReaderBase({"spark": None})

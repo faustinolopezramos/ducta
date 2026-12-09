@@ -27,7 +27,7 @@ from loguru import logger
 from ducta import state
 from ducta.console import execution
 from ducta.console.config import ConfigManager
-from ducta.console.core import CLIConfig, ConfigurationError, ExitCode
+from ducta.console.core import CLIConfig, ConfigurationError, ExitCode, ValidationError
 
 
 def handle_config(parsed_args, config: Optional[CLIConfig] = None) -> int:
@@ -135,6 +135,12 @@ def _handle_list_pipelines(parsed_args, config_manager: ConfigManager) -> int:
                 logger.info("  - {} ({}, {} nodes)", p["name"], p["type"], len(p["nodes"]))
 
         return ExitCode.SUCCESS.value
+    except ValidationError as e:
+        # A mistyped --env is an argument error (3), as with `start` and `check`.
+        logger.error("{}", e)
+        for label, text in e.hints:
+            logger.info("  {}: {}", label, text)
+        return e.exit_code
     except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Failed to list pipelines: {}", e)
         return ExitCode.EXECUTION_ERROR.value
@@ -278,6 +284,8 @@ def _print_validation_json(
         return ExitCode.SUCCESS.value if document["ok"] else ExitCode.VALIDATION_ERROR.value
     if isinstance(error, ConfigurationError):
         return ExitCode.CONFIGURATION_ERROR.value
+    if isinstance(error, ValidationError):
+        return ExitCode.VALIDATION_ERROR.value
     return ExitCode.EXECUTION_ERROR.value
 
 
@@ -324,6 +332,14 @@ def _handle_validate(parsed_args, config_manager: ConfigManager) -> int:
             return ExitCode.VALIDATION_ERROR.value
         logger.success("The project is valid in {} ({} pipeline(s) checked)", env, len(reports))
         return ExitCode.SUCCESS.value
+    except ValidationError as e:
+        # A mistyped --env: the same code `ducta start` exits with.
+        if as_json:
+            return _print_validation_json(parsed_args, {}, e)
+        logger.error("{}", e)
+        for label, text in e.hints:
+            logger.info("  {}: {}", label, text)
+        return e.exit_code
     except ConfigurationError as e:
         if as_json:
             return _print_validation_json(parsed_args, {}, e)

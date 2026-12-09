@@ -20,7 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from loguru import logger
 
@@ -29,8 +29,30 @@ from ducta.mlrun.model_registry import ModelRegistry, ModelStage
 from ducta.mlrun.storage import LocalStorageBackend
 
 
+def pinned_versions(nodes_config: Optional[Mapping[str, Any]]) -> Dict[tuple, List[str]]:
+    """``{(model, version): [node, ...]}`` for every node whose ``model:`` names an exact
+    version of the Ducta registry. A pipeline pinned to a version stops running the day
+    that version is deleted, so the garbage collector keeps it."""
+    from ducta.setting.project.schema import ModelRef
+
+    pinned: Dict[tuple, List[str]] = {}
+    for node, cfg in (nodes_config or {}).items():
+        raw = (cfg or {}).get("model") if isinstance(cfg, dict) else None
+        if not raw:
+            continue
+        try:
+            ref = ModelRef.model_validate(raw)
+        except Exception:  # noqa: BLE001 — an invalid model pins nothing; validate reports it
+            continue
+        if ref.source == "ducta" and ref.name and ref.version is not None:
+            pinned.setdefault((ref.name, int(ref.version)), []).append(str(node))
+    return pinned
+
+
 class ModelGarbageCollector:
-    """Deletes old model versions based on a keep-newest-N retention policy,"""
+    """Deletes old model versions. A version is kept when it is among the newest
+    ``max_versions_per_model``, younger than ``model_retention_days``, in Production,
+    or pinned by a pipeline (``pinned``)."""
 
     def __init__(
         self,
@@ -39,6 +61,7 @@ class ModelGarbageCollector:
         registry_path: str = "model_registry",
         model_retention_days: Optional[int] = None,
         certificate_dir: Optional[str] = None,
+        pinned: Optional[Mapping[tuple, List[str]]] = None,
     ):
         self.storage_path = Path(storage_path)
         self.max_versions_per_model = max_versions_per_model
@@ -46,6 +69,8 @@ class ModelGarbageCollector:
         #: Where the run certificates are: a version one of them served is reported,
         #: since `certify verify --reproduce` of that run can no longer pin it.
         self.certificate_dir = certificate_dir
+        #: ``{(model, version): [node, ...]}`` from :func:`pinned_versions`: kept always.
+        self.pinned = dict(pinned or {})
         storage = LocalStorageBackend(base_path=str(self.storage_path))
         self.registry = ModelRegistry(storage=storage, registry_path=registry_path)
 
@@ -92,6 +117,8 @@ class ModelGarbageCollector:
             "bytes_freed": 0,
             # Which versions: a count alone could not be checked before running it.
             "versions": [],
+            # Old enough to go, kept because a pipeline names that exact version.
+            "kept_pinned": [],
         }
 
         try:
@@ -122,6 +149,16 @@ class ModelGarbageCollector:
 
                     if in_production or within_count_budget or within_retention:
                         kept_count += 1
+                        continue
+
+                    nodes = self.pinned.get((name, version_number))
+                    if nodes:
+                        logger.info(
+                            f"Kept {name} v{version_number}: pinned by node(s) {', '.join(nodes)}"
+                        )
+                        stats["kept_pinned"].append(
+                            {"name": name, "version": version_number, "nodes": list(nodes)}
+                        )
                         continue
 
                     size_bytes = int(v.get("size_bytes") or 0)

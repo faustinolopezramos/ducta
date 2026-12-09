@@ -59,7 +59,7 @@ pipeline's ``type`` can be left out: it is deduced from its nodes.
          path = "${paths.output}/${env}/silver/events"
 
          [nodes.clean_events.stream.streaming]
-         checkpoint_location = "${paths.output}/${env}/_ckpt/clean_events"
+         checkpoint_location = "${paths.output}/${env}/_ckpt"
          output_mode = "append"
 
          [nodes.clean_events.stream.streaming.trigger]
@@ -95,7 +95,7 @@ pipeline's ``type`` can be left out: it is deduced from its nodes.
                  format: delta
                  path: ${paths.output}/${env}/silver/events
                streaming:
-                 checkpoint_location: ${paths.output}/${env}/_ckpt/clean_events
+                 checkpoint_location: ${paths.output}/${env}/_ckpt
                  output_mode: append               # append | update | complete
                  trigger: {type: processing_time, interval: 10 seconds}
                  watermark: {column: event_time, delay: 10 minutes}
@@ -131,7 +131,7 @@ pipeline's ``type`` can be left out: it is deduced from its nodes.
                    "path": "${paths.output}/${env}/silver/events"
                  },
                  "streaming": {
-                   "checkpoint_location": "${paths.output}/${env}/_ckpt/clean_events",
+                   "checkpoint_location": "${paths.output}/${env}/_ckpt",
                    "output_mode": "append",
                    "trigger": {
                      "type": "processing_time",
@@ -255,7 +255,7 @@ node through ``foreachBatch``; a node with none of them keeps Spark's own sink.
        quarantine:
          reject_when: "order_id IS NULL OR amount < 0"
        streaming:
-         checkpoint_location: ${paths.output}/${env}/_ckpt/orders_silver
+         checkpoint_location: ${paths.output}/${env}/_ckpt
          trigger: 30 seconds
      quality:
        checks: {row_count: {min: 1}}
@@ -452,7 +452,18 @@ every node is up, ``partial_failure`` when a node failed to start, was skipped
 behind a failed one, or reported no progress for longer than three trigger
 intervals (at least 5 minutes), ``failed`` when no node started, and ``completed``
 only when every node started and every query ended cleanly. The command exits
-non-zero when a node did not start or a query failed.
+non-zero when a node did not start or a query failed. While a node waits out its
+restart backoff (below) the command keeps waiting too: the run has not ended.
+
+Stopping is how a running stream ends: Ctrl+C exits ``0`` and SIGTERM (``docker
+stop``, Kubernetes) exits ``143``, and the certificate says ``success`` — unless a
+node had failed for good (it did not start, or gave up after its restarts), which
+makes the run ``failed`` and the exit code ``4``. A stream run holds the run lock
+on what its nodes write (their ``path``, else their topic or table) until it ends,
+so a second run of the same stream exits ``7``; stream pipelines that write
+different places run side by side. In a ``hybrid`` pipeline the lock and the
+certificate wait for the stream phase, and a stream phase that fails fails the
+run (exit ``4``).
 
 In the web app a streaming pipeline has **Start stream** / **Stop stream** instead of
 Run / Stop. While it runs, the top bar says how many queries are up and how many rows
@@ -620,13 +631,9 @@ Fault tolerance
 - **Every run is certified**: an asynchronous run gets its run id when it starts
   and its Run Certificate when it ends. A stream node's entry carries its batches
   and its rows read, written and quarantined.
-- **Live alerts**: ``alerts:`` rules can name ``stream_failed``,
-  ``stream_stalled`` and ``stream_quarantine``. They are sent while the stream
-  runs: a failure (once the restarts are used up) or stall once until it recovers,
-  and quarantine at once, then at
-  most every ``streaming_quarantine_alert_interval_seconds``. Health is checked
-  every ``streaming_health_interval_seconds`` (default 30; 0 turns it off), not
-  only when someone asks for it.
+- **Stream health**: it is checked every ``streaming_health_interval_seconds``
+  (default 30; 0 turns it off). Ducta sends no alerts: ``alerts:`` rules belong to
+  the platform that runs it.
 
 From Python
 -----------

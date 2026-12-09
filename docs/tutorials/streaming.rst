@@ -62,7 +62,7 @@ Step 2: Read the pipeline
          path = "${paths.output}/${env}/bronze/events"
 
          [nodes.ingest_events.stream.streaming]
-         checkpoint_location = "${paths.output}/${env}/_ckpt/ingest_events"
+         checkpoint_location = "${paths.output}/${env}/_ckpt"
 
          [nodes.clean_events]
          description = "Silver: drop incomplete events and stamp an ingest time"
@@ -91,7 +91,7 @@ Step 2: Read the pipeline
          path = "${paths.output}/${env}/silver/events"
 
          [nodes.clean_events.stream.streaming]
-         checkpoint_location = "${paths.output}/${env}/_ckpt/clean_events"
+         checkpoint_location = "${paths.output}/${env}/_ckpt"
 
    .. tab-item:: YAML
       :sync: yaml
@@ -119,7 +119,7 @@ Step 2: Read the pipeline
                  format: parquet
                  path: ${paths.output}/${env}/bronze/events
                streaming:
-                 checkpoint_location: ${paths.output}/${env}/_ckpt/ingest_events
+                 checkpoint_location: ${paths.output}/${env}/_ckpt
 
            clean_events:
              description: "Silver: drop incomplete events and stamp an ingest time"
@@ -139,7 +139,7 @@ Step 2: Read the pipeline
                  format: parquet
                  path: ${paths.output}/${env}/silver/events
                streaming:
-                 checkpoint_location: ${paths.output}/${env}/_ckpt/clean_events
+                 checkpoint_location: ${paths.output}/${env}/_ckpt
 
    .. tab-item:: JSON
       :sync: json
@@ -170,7 +170,7 @@ Step 2: Read the pipeline
                    "path": "${paths.output}/${env}/bronze/events"
                  },
                  "streaming": {
-                   "checkpoint_location": "${paths.output}/${env}/_ckpt/ingest_events"
+                   "checkpoint_location": "${paths.output}/${env}/_ckpt"
                  }
                }
              },
@@ -201,7 +201,7 @@ Step 2: Read the pipeline
                    "path": "${paths.output}/${env}/silver/events"
                  },
                  "streaming": {
-                   "checkpoint_location": "${paths.output}/${env}/_ckpt/clean_events"
+                   "checkpoint_location": "${paths.output}/${env}/_ckpt"
                  }
                }
              }
@@ -211,7 +211,8 @@ Step 2: Read the pipeline
 - Each node reads a stream, optionally transforms it, and writes a stream.
 - ``after`` orders the nodes: stream inputs and outputs are paths, not catalog
   datasets, so Ducta cannot infer the order from the data.
-- Every node has its own checkpoint, under the environment's directory — the
+- Every node has its own checkpoint, ``_ckpt/<pipeline>/<node>`` under the
+  environment's directory (``checkpoint_location`` is the base they share) — the
   checkpoint is what lets a restarted query continue where it stopped.
 - ``trigger`` and ``output_mode`` are not in this file: ``defaults.stream`` in
   ``ducta.yaml`` gives every stream node ``{trigger: 5s, output_mode: append}``,
@@ -251,7 +252,7 @@ its process. Copy another ``.json`` event into ``data/events/`` and it appears i
 ``data/dev/silver/events``. Press Ctrl+C to stop both queries.
 
 To keep a stream running without a terminal, start it from the web app of
-ducta-ai (``ducta-ai ui``) and watch or stop it there (see :doc:`../streaming`).
+ducta-server (``ducta-server ui``) and watch or stop it there (see :doc:`../streaming`).
 
 Step 4: Run it as a finite job
 ------------------------------
@@ -366,7 +367,7 @@ Production streams usually come from Kafka and land in Delta. Only the node's
          path = "${paths.output}/${env}/bronze/orders"
 
          [nodes.orders_to_bronze.stream.streaming]
-         checkpoint_location = "${paths.output}/${env}/_ckpt/orders_to_bronze"
+         checkpoint_location = "${paths.output}/${env}/_ckpt"
 
          [nodes.orders_to_bronze.stream.streaming.trigger]
          type = "processing_time"
@@ -399,7 +400,7 @@ Production streams usually come from Kafka and land in Delta. Only the node's
                  format: delta
                  path: ${paths.output}/${env}/bronze/orders
                streaming:
-                 checkpoint_location: ${paths.output}/${env}/_ckpt/orders_to_bronze
+                 checkpoint_location: ${paths.output}/${env}/_ckpt
                  trigger: {type: processing_time, interval: 30 seconds}
                  watermark: {column: event_time, delay: 10 minutes}
 
@@ -432,7 +433,7 @@ Production streams usually come from Kafka and land in Delta. Only the node's
                    "path": "${paths.output}/${env}/bronze/orders"
                  },
                  "streaming": {
-                   "checkpoint_location": "${paths.output}/${env}/_ckpt/orders_to_bronze",
+                   "checkpoint_location": "${paths.output}/${env}/_ckpt",
                    "trigger": {
                      "type": "processing_time",
                      "interval": "30 seconds"

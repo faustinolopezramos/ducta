@@ -115,18 +115,56 @@ class TestSQLSanitizerComments:
             SQLSanitizer.sanitize_query("SELECT 1 AS col -- DROP TABLE users")
 
 
+class TestQuotedTextIsNotAComment:
+    """A comment marker inside quotes is text: ``'#update'`` used to read as a comment
+    holding the keyword ``update`` and the query was refused."""
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "SELECT * FROM t WHERE tag = '#update'",
+            "SELECT * FROM t WHERE note = 'a--drop b'",
+            "SELECT `a--b` FROM t",
+            "SELECT a /* created by etl */ FROM t",
+            "SELECT a -- the amount\nFROM t",
+        ],
+    )
+    def test_legitimate_query_passes(self, query):
+        SQLSanitizer.sanitize_query(query)
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "SELECT 1 -- c\n; DROP TABLE t",
+            "SELECT 'a--b'; DROP TABLE t",
+            "SELECT 1 -- it's here\n, java_method('java.lang.System', 'getenv', 'X')",
+            "SELECT * FROM t # update x",
+        ],
+    )
+    def test_a_real_comment_is_still_checked(self, query):
+        with pytest.raises(ConfigurationError):
+            SQLSanitizer.sanitize_query(query)
+
+
+class TestSecretsAreNotReadable:
+    @pytest.mark.parametrize("call", ["secret('s', 'k')", "try_secret('s', 'k')", "list_secrets()"])
+    def test_databricks_secret_functions_are_refused(self, call):
+        with pytest.raises(ConfigurationError, match="secret"):
+            SQLSanitizer.sanitize_query(f"SELECT {call} AS v")
+
+
 class TestSQLSanitizerSuspiciousPatterns:
     def test_hex_literal(self):
         with pytest.raises(ConfigurationError):
             SQLSanitizer.sanitize_query("SELECT 0x1a2b FROM t")
 
-    def test_char_function(self):
-        with pytest.raises(ConfigurationError):
-            SQLSanitizer.sanitize_query("SELECT CHAR(65) FROM t")
+    def test_char_and_ascii_are_ordinary_functions(self):
+        # They only build text; running text as SQL (EXEC, a second statement) is refused.
+        SQLSanitizer.sanitize_query("SELECT CHAR(65) FROM t")
+        SQLSanitizer.sanitize_query("SELECT ASCII(name) FROM t")
 
-    def test_ascii_function(self):
-        with pytest.raises(ConfigurationError):
-            SQLSanitizer.sanitize_query("SELECT ASCII('A') FROM t")
+    def test_a_column_name_with_0x_is_not_a_hex_literal(self):
+        SQLSanitizer.sanitize_query("SELECT c0x1f FROM t")
 
     def test_waitfor_delay(self):
         with pytest.raises(ConfigurationError):
@@ -153,8 +191,6 @@ class TestSQLSanitizerAgainstRealSqlglot:
         "query",
         [
             "SELECT * FROM t WHERE id = 0x41414141",  # hex literal
-            "SELECT char(65) FROM t",  # char() obfuscation
-            "SELECT ascii('A') FROM t",  # ascii() obfuscation
             "SELECT * FROM t -- DROP TABLE users",  # payload in a comment
             "SELECT * FROM users; SELECT * FROM secrets",  # stacked statements
             "SELECT * FROM information_schema.tables",  # schema enumeration
