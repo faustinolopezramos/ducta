@@ -56,21 +56,27 @@ class PipelineValidator:
 
         if requires_dates:
             PipelineValidator._validate_date_params(
-                start_date, context_start_date, end_date, context_end_date
+                pipeline_name, start_date, context_start_date, end_date, context_end_date
             )
 
     @staticmethod
     def _validate_date_params(
+        pipeline_name: str,
         start_date: Optional[str],
         context_start_date: Optional[str],
         end_date: Optional[str],
         context_end_date: Optional[str],
     ) -> None:
         """Validate that either user or context dates are provided."""
+        hint = (
+            f"pipeline '{pipeline_name}' reads a date window: pass --start-date and "
+            f"--end-date, or set `requires_dates: false` in pipelines/{pipeline_name} "
+            "if it is not incremental"
+        )
         if not (start_date or context_start_date):
-            raise ConfigurationError("Start date is required")
+            raise ConfigurationError(f"Start date is required: {hint}")
         if not (end_date or context_end_date):
-            raise ConfigurationError("End date is required")
+            raise ConfigurationError(f"End date is required: {hint}")
 
     @staticmethod
     def validate_pipeline_config(pipeline: Dict[str, Any]) -> None:
@@ -106,16 +112,7 @@ class PipelineValidator:
         pipeline_nodes: List[str],
         node_configs: Dict[str, Dict[str, Any]],
     ) -> None:
-        """Detect circular dependencies in the node execution graph using DFS.
-
-        Raises ValueError if a cycle is found, with the cycle path in the message.
-
-        Uses the same explicit ∪ dataset-inferred dependency merge as
-        ``DependencyResolver.build_dependency_graph`` (the graph the executor
-        actually runs against) — checking only explicit ``dependencies`` would
-        miss a cycle created purely by two nodes' shared dataset input/output
-        keys, letting it pass preflight and fail only once the pipeline starts.
-        """
+        """Detect circular dependencies in the node execution graph using DFS."""
         from ducta.core.dependency_resolver import detect_cycles_dfs
         from ducta.setting.dependency_inference import resolve_node_dependencies
 
@@ -269,10 +266,6 @@ class PipelineValidator:
                     batch_config = node_configs.get(batch_dep, {})
                     batch_output = batch_config.get("output")
                     inline_output = _output_as_dict(batch_config)
-
-                    # A batch node must declare *some* output for a streaming node
-                    # to consume. It may be a catalog-key list (data flows through
-                    # the IO catalog / filesystem) or an inline dict with a path.
                     has_catalog_output = isinstance(batch_output, (list, str)) and bool(
                         batch_output
                     )
@@ -313,9 +306,6 @@ class PipelineValidator:
             for batch_dep in batch_deps:
                 batch_config = node_configs.get(batch_dep, {})
                 batch_output = _output_as_dict(batch_config)
-                # Normalized to lowercase before comparing/displaying: format
-                # names are case-insensitive ("Kafka" vs "kafka" must not be
-                # treated as incompatible just because of casing).
                 batch_format = (batch_output.get("format") or "").lower() or None
 
                 streaming_input = streaming_config.get("input", {})
@@ -552,13 +542,7 @@ class PipelineValidator:
 
     @staticmethod
     def _validate_spark_df(result_df: Any) -> None:
-        """Validate Spark DataFrame schema.
-
-        Schema-only on purpose: probing for rows here (limit(1).count()) launches a
-        Spark job per node that re-executes every upstream shuffle stage, and the
-        save path immediately repeats the same probe via ``df.isEmpty()`` — which
-        already warns and skips the write for empty frames.
-        """
+        """Validate Spark DataFrame schema."""
         if not result_df.schema.fields:
             raise SchemaValidationError("Spark DataFrame schema is empty - no fields defined")
 

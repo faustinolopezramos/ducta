@@ -137,8 +137,8 @@ def test_an_adaptive_trigger_written_in_yaml_runs(spark, tmp_path, monkeypatch):
     context = load_project_v2(root, "dev")
     engine = PipelineExecutor(context)
     try:
-        engine.run_streaming_pipeline("events_stream", mode="async")
-        report = engine.wait_for_streaming_startup(engine.get_active_streaming_execution_id(), 60)
+        execution_id = engine.run_streaming_pipeline("events_stream", mode="async")
+        report = engine.wait_for_streaming_startup(execution_id, 60)
         assert report["failed"] == {} and report["skipped"] == {}, report
         assert sorted(report["started"]) == ["clean_events", "ingest_events"]
     finally:

@@ -34,6 +34,18 @@ except ImportError:  # PySpark not installed (e.g. pure-Python test environments
 from ducta.stream.exceptions import StreamingError
 from ducta.stream.factories import StreamingHandlerFactory, spark_option_value
 
+#: Columns the Kafka sink reads besides ``value``; they are not part of the payload.
+KAFKA_SINK_COLUMNS = ("key", "topic", "partition", "headers")
+
+
+def kafka_payload(df: Any) -> Any:
+    """*df* with ``value`` = the JSON of its columns (``key``/``topic``/... kept apart)."""
+    from pyspark.sql import functions as F  # type: ignore
+
+    kept = [c for c in KAFKA_SINK_COLUMNS if c in df.columns]
+    body = [df[c] for c in df.columns if c not in KAFKA_SINK_COLUMNS]
+    return df.select(*[df[c] for c in kept], F.to_json(F.struct(*body)).alias("value"))
+
 
 class BaseStreamingWriter(ABC):
     """Base class for streaming data writers."""

@@ -493,7 +493,7 @@ and stays usable on a bare `pip install ducta` with no Spark present.
 Direction, not commitments — Ducta is alpha and priorities move. The
 [CHANGELOG](https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md) is the record of what actually shipped.
 
-**Shipped in `0.4.0`** (see the CHANGELOG)
+**Next: `0.4.0`** (unreleased; see the CHANGELOG)
 
 - The web app, its API and the AI tools moved to a separate package, ducta-server.
 - Streams read and write catalog datasets by name, and join static tables through
@@ -525,7 +525,7 @@ Direction, not commitments — Ducta is alpha and priorities move. The
 - Certificate ergonomics: verifying a whole directory of certificates in CI
   (comparing two runs is `ducta certify diff`).
 - Stream-stream joins: several streaming inputs per node, with watermarks
-  (stream-static joins shipped in `0.4.0` as `lookups`).
+  (stream-static joins come in `0.4.0` as `lookups`).
 
 **Exploring**
 

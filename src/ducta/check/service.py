@@ -71,6 +71,29 @@ def _import_extensions(project_root: Path, modules: List[str]) -> None:
             sys.path.remove(entry)
 
 
+def _unknown_checks(section: Dict[str, Any]) -> List[str]:
+    """A label for each enabled check of *section* whose type is not registered.
+
+    The engine instantiates ``type:`` when there is one and uses the entry name only
+    as a display name (``orders_nulls: {type: null_rate}``).
+    """
+    from ducta.check import QUALITY_CHECKS_REGISTRY
+
+    labels: List[str] = []
+    for check_name, check_cfg in (section.get("checks") or {}).items():
+        if isinstance(check_cfg, dict) and not check_cfg.get("enabled", True):
+            continue
+        kind = (check_cfg.get("type") if isinstance(check_cfg, dict) else None) or check_name
+        if kind in QUALITY_CHECKS_REGISTRY:
+            continue
+        labels.append(
+            f"Check '{check_name}'"
+            if kind == check_name
+            else f"Check '{check_name}' (type '{kind}')"
+        )
+    return labels
+
+
 class QualityService:
     """Facade over the ducta.check engine for CLI consumption."""
 
@@ -354,21 +377,7 @@ class QualityService:
                     f"Profile '{profile_name}' used by {origin} is not defined in "
                     "settings.quality.profiles"
                 )
-            for check_name, check_cfg in (section.get("checks") or {}).items():
-                if isinstance(check_cfg, dict) and not check_cfg.get("enabled", True):
-                    continue
-                # The engine instantiates `type:` when there is one and uses the entry
-                # name only as a display name (`orders_nulls: {type: null_rate}`).
-                kind = (
-                    check_cfg.get("type") if isinstance(check_cfg, dict) else None
-                ) or check_name
-                if kind in QUALITY_CHECKS_REGISTRY:
-                    continue
-                label = (
-                    f"Check '{check_name}'"
-                    if kind == check_name
-                    else f"Check '{check_name}' (type '{kind}')"
-                )
+            for label in _unknown_checks(section):
                 if extensions and not load_extensions:
                     warnings.append(
                         f"{label} ({origin}) is not built in; it may come from "

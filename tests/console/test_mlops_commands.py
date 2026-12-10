@@ -195,7 +195,8 @@ class TestExperimentRunsShowCompare:
 
         out = capsys.readouterr().out
         assert rc == 0
-        assert all(run_id in out for run_id in tracked.run_ids)
+        # A short id per row: `show` and `compare` take it as a prefix.
+        assert all(run_id[:8] in out for run_id in tracked.run_ids)
 
     def test_runs_json_is_machine_readable(self, tracked, capsys):
         import json
@@ -206,11 +207,16 @@ class TestExperimentRunsShowCompare:
         assert rc == 0
         assert {r["run_id"] for r in data} == set(tracked.run_ids)
 
-    def test_runs_of_an_unknown_experiment_is_empty_not_an_error(self, tracked, capsys):
+    def test_runs_of_an_unknown_experiment_is_an_error_naming_the_ones_there_are(
+        self, tracked, monkeypatch
+    ):
+        # "No runs found" for a mistyped name read as "this experiment never ran".
+        seen = []
+        monkeypatch.setattr(mlops_commands.logger, "error", lambda m, *a: seen.append(m))
         rc = mlops_commands.experiment_runs("nope", tracked.path)
 
-        assert rc == 0
-        assert "No runs found" in capsys.readouterr().out
+        assert rc == 3
+        assert any("No experiment 'nope'" in m for m in seen)
 
     def test_show_prints_parameters_and_latest_metrics(self, tracked, capsys):
         rc = mlops_commands.experiment_show(tracked.run_ids[1], tracked.path)

@@ -530,6 +530,25 @@ class TestMlopsBlock:
         project = PROJECT.replace("settings:\n", f"settings:\n  mlops: {mlops}\n", 1)
         return validate_project(_project(tmp_path, project=project))
 
+    def test_enabled_required_and_path_become_the_settings_the_engine_reads(self, tmp_path):
+        from ducta.setting.project.compiler import compile_project
+
+        project = self._load(tmp_path, "{enabled: true, required: true, path: models}")
+        settings = compile_project(project)["global_config"]
+        assert settings["mlops_enabled"] is True
+        assert settings["mlops_required"] is True
+        assert settings["mlops_path"] == "models"
+
+    def test_the_block_and_a_flat_key_that_disagree_are_an_error(self, tmp_path):
+        from ducta.core.errors import ConfigurationError
+        from ducta.setting.project.compiler import compile_project
+
+        project = PROJECT.replace(
+            "settings:\n", "settings:\n  mlops: {path: a}\n  mlops_path: b\n", 1
+        )
+        with pytest.raises(ConfigurationError, match="disagree"):
+            compile_project(validate_project(_project(tmp_path, project=project)))
+
     def test_the_keys_it_reads_pass(self, tmp_path):
         self._load(
             tmp_path, "{enabled: true, storage_path: m, promotion_policy: {metric: val_auc}}"
@@ -540,10 +559,6 @@ class TestMlopsBlock:
         [
             ("{backend_type: local}", "unknown settings.mlops key 'backend_type'"),
             ("{promotion_polcy: {metric: f1}}", "did you mean 'promotion_policy'?"),
-            (
-                "{required: true}",
-                "settings.mlops.required is not read — write it as settings.mlops_required",
-            ),
         ],
     )
     def test_any_other_key_is_an_error_that_says_where_it_goes(self, tmp_path, mlops, message):

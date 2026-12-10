@@ -62,7 +62,7 @@ goes under `metadata:` (allowed in `ducta.yaml`, on pipelines and on nodes).
 | `log_level` | `DEBUG`, `INFO` (default), `WARNING`, `ERROR` |
 | `quality` | profiles, extensions, report output — see [quality](quality.md) |
 | `ingestion` | `{sources_path: sources.yaml}` — see [ingestion](ingestion.md) |
-| `mlops_enabled`, `mlops_required`, `mlops_path`, `mlflow` | see [mlops](mlops.md) |
+| `mlops` (`enabled`, `required`, `path`, `promotion_policy`, `gc`), `mlflow` | see [mlops](mlops.md); `mlops_enabled`/`_required`/`_path` are aliases |
 | `strict_module_import` | only project modules may be named in `run:` (on by default; keep it) |
 
 `input_path`/`output_path` are not settings: use `paths`.

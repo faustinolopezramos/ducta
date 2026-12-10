@@ -28,7 +28,7 @@ def test_column_collapsed_to_a_constant_is_an_anomaly(constant):
     # Its std is 0: the column used to be skipped and the check passed.
     result = _anomaly([constant] * 5)
     assert not result.passed
-    assert "z-score" in result.message
+    assert "away from the baseline" in result.message
 
 
 def test_constant_at_the_baseline_mean_is_not_an_anomaly():

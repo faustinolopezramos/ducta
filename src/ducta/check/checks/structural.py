@@ -90,11 +90,9 @@ class NullRateCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute null rate check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        threshold = config.threshold if hasattr(config, "threshold") else 0.05
-        columns = config.columns if hasattr(config, "columns") else None
+        threshold = getattr(config, "threshold", 0.05)
+        columns = getattr(config, "columns", None)
 
         if not columns:
             columns = adapter.get_columns()
@@ -176,16 +174,14 @@ class SchemaCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute schema check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
         expected = set(
             config.expected_columns
             if hasattr(config, "expected_columns")
-            else list((config.expected_schema if hasattr(config, "expected_schema") else {}).keys())
+            else list((getattr(config, "expected_schema", {})).keys())
         )
         actual = set(adapter.get_columns())
-        strict = config.strict if hasattr(config, "strict") else False
+        strict = getattr(config, "strict", False)
 
         missing = expected - actual
         extra = actual - expected
@@ -235,11 +231,9 @@ class RowCountCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute row count check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        min_rows = config.min if hasattr(config, "min") else None
-        max_rows = config.max if hasattr(config, "max") else None
+        min_rows = getattr(config, "min", None)
+        max_rows = getattr(config, "max", None)
         count = adapter.count()
 
         if min_rows is not None and count < min_rows:
@@ -280,13 +274,9 @@ class DuplicateCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute duplicate check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        columns = config.columns if hasattr(config, "columns") else []
-        max_duplicate_rate = (
-            config.max_duplicate_rate if hasattr(config, "max_duplicate_rate") else 0.0
-        )
+        columns = getattr(config, "columns", [])
+        max_duplicate_rate = getattr(config, "max_duplicate_rate", 0.0)
 
         if not columns:
             return self._create_result(True, "No columns specified for duplicate check", {})
@@ -296,14 +286,12 @@ class DuplicateCheck(BaseQualityCheck):
 
         # Count duplicates
         if adapter.engine == "spark":
-            # Single-pass approach: count total vs deduped together
-            # using cache to avoid materialising the DF twice.
-            df_cached = df.cache()
-            try:
-                total_count = df_cached.count()
-                dedup_count = df_cached.dropDuplicates(subset=columns).count()
-            finally:
-                df_cached.unpersist()
+            # The row count comes from the adapter (measured once per run); the distinct
+            # keys are one job over the key columns only. No cache()/unpersist() here:
+            # unpersisting a frame the pipeline cached would make every later check
+            # and the write recompute the node from its sources.
+            total_count = adapter.count()
+            dedup_count = df.select(*columns).distinct().count()
             dup_count = total_count - dedup_count
         else:
             total_count = adapter.count()
@@ -328,11 +316,8 @@ class DuplicateCheck(BaseQualityCheck):
                 },
             )
 
-        # Report the measured rate even on a pass. This branch used to say
-        # "No duplicate rows found" and drop the count it had just computed,
-        # so a dataset passing *within tolerance* was indistinguishable from
-        # one with no duplicates at all — and the persisted report carried
-        # nothing to trend the rate against over time.
+        # Report the measured rate even on a pass: within tolerance is not "no
+        # duplicates", and the report keeps the rate to trend over time.
         return self._create_result(
             True,
             f"{int(dup_count)} duplicate row(s) ({dup_rate:.2%}) by columns {columns}, "
@@ -343,6 +328,99 @@ class DuplicateCheck(BaseQualityCheck):
                 "max_duplicate_rate": float(max_duplicate_rate),
                 "columns": columns,
             },
+        )
+
+
+#: Not-allowed values quoted in a failure message.
+_EXAMPLES_SHOWN = 5
+
+
+@register_check("accepted_values")
+class AcceptedValuesCheck(BaseQualityCheck):
+    """Every value of a column is one of a fixed set (``status`` in paid/refunded/…).
+
+    A new or misspelled category (``"PAID"``, ``"cancelled "``) passes every other
+    check: it is not null, not a duplicate and has no range. Compared as stored, so
+    ``values`` must have the column's type (numbers for a number column). Nulls are
+    not violations unless ``ignore_nulls: false``; ``max_rate`` tolerates a share of
+    rows with other values.
+    """
+
+    CONFIG_PARAMS: ClassVar[FrozenSet[str]] = frozenset(
+        {"column", "values", "max_rate", "ignore_nulls"}
+    )
+
+    def __init__(self) -> None:
+        super().__init__("accepted_values", CheckSeverity.ERROR)
+
+    def _run_impl(
+        self,
+        df: Any,
+        config: Any,
+        adapter: DFAdapter,
+        context_datasets: Optional[Dict[str, Any]] = None,
+    ) -> CheckResult:
+        column = getattr(config, "column", None)
+        values = getattr(config, "values", None)
+        if not column or not isinstance(values, (list, tuple)) or not values:
+            return self._create_result(
+                False, "accepted_values needs column and a non-empty list of values", {}
+            )
+        missing = self._missing_columns_result([column], adapter)
+        if missing is not None:
+            return missing
+        max_rate = float(getattr(config, "max_rate", 0.0))
+        ignore_nulls = bool(getattr(config, "ignore_nulls", True))
+        allowed = list(values)
+
+        total = adapter.count()
+        if adapter.engine == "spark":
+            from pyspark.sql import functions as F  # type: ignore
+
+            values_col = F.col(column)
+            bad = ~values_col.isin(allowed)
+            bad = (values_col.isNotNull() & bad) if ignore_nulls else (values_col.isNull() | bad)
+            bad_count = int(df.select(F.sum(F.when(bad, 1).otherwise(0))).collect()[0][0] or 0)
+            examples = (
+                [
+                    r[0]
+                    for r in df.filter(bad)
+                    .select(column)
+                    .distinct()
+                    .limit(_EXAMPLES_SHOWN)
+                    .collect()
+                ]
+                if bad_count
+                else []
+            )
+        else:
+            series = df[column]
+            outside = ~series.isin(allowed)
+            outside = (series.notna() & outside) if ignore_nulls else (series.isna() | outside)
+            bad_count = int(outside.sum())
+            examples = list(series[outside].drop_duplicates().head(_EXAMPLES_SHOWN))
+
+        rate = bad_count / total if total else 0.0
+        details = {
+            "column": column,
+            "violations": bad_count,
+            "violation_rate": rate,
+            "max_rate": max_rate,
+            "examples": [None if e is None or e != e else str(e) for e in examples],
+        }
+        if rate > max_rate:
+            shown = ", ".join(repr(e) for e in details["examples"])
+            return self._create_result(
+                False,
+                f"Column '{column}': {bad_count} row(s) ({rate:.2%}) outside the accepted "
+                f"values (allowed {max_rate:.2%}), e.g. {shown}",
+                details,
+            )
+        return self._create_result(
+            True,
+            f"Column '{column}': {bad_count} row(s) ({rate:.2%}) outside the accepted values, "
+            f"within {max_rate:.2%}",
+            details,
         )
 
 
@@ -363,10 +441,8 @@ class RangeCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute range check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        column = config.column if hasattr(config, "column") else None
+        column = getattr(config, "column", None)
         min_val = getattr(config, "min", None)
         max_val = getattr(config, "max", None)
 
@@ -461,8 +537,6 @@ class SchemaDriftCheck(BaseQualityCheck):
           - detect_new_cols: bool (default=False) — fail if new columns appeared
           - allow_type_changes: bool (default=False) — allow type changes if True
         """
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
         current_schema = adapter.get_schema()
         if not current_schema:

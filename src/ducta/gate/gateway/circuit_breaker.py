@@ -21,7 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 import threading
 import time
 from enum import Enum
-from typing import Any, Callable, Dict, Optional
+from typing import Callable, Optional
 
 
 class CircuitState(str, Enum):
@@ -82,7 +82,3 @@ class CircuitBreaker:
             ):
                 self._state = CircuitState.OPEN
                 self._opened_at = self._clock()
-
-    def state_dict(self) -> Dict[str, Any]:
-        with self._lock:
-            return {"state": self._state.value, "consecutive_failures": self._consecutive_failures}

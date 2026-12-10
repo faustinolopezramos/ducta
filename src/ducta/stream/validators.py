@@ -346,6 +346,25 @@ class StreamingValidator:
                 )
 
             # Validate format-specific constraints
+            on_malformed = input_config.get("on_malformed")
+            if on_malformed is not None:
+                from ducta.stream.readers import ON_MALFORMED_CHOICES
+
+                if str(on_malformed).strip().lower() not in ON_MALFORMED_CHOICES:
+                    raise StreamingValidationError(
+                        f"Node '{node_name}' input.on_malformed must be one of "
+                        f"{', '.join(ON_MALFORMED_CHOICES)}",
+                        field="input.on_malformed",
+                        expected=" | ".join(ON_MALFORMED_CHOICES),
+                        actual=str(on_malformed),
+                    )
+                if format_type != StreamingFormat.KAFKA.value:
+                    raise StreamingValidationError(
+                        f"Node '{node_name}' input.on_malformed applies to a kafka source "
+                        f"with parse_json, not to '{format_type}'",
+                        field="input.on_malformed",
+                    )
+
             if format_type == StreamingFormat.KAFKA.value:
                 self._validate_kafka_options(options, node_name)
             elif format_type == StreamingFormat.FILE_STREAM.value:
@@ -524,9 +543,18 @@ class StreamingValidator:
         output = single_spec(node_config, "output")
         fmt = str((output or {}).get("format") or "").strip().lower()
         if fmt not in MICRO_BATCH_SINKS:
+            from ducta.stream.micro_batch import quarantines_malformed
+
+            hint = (
+                " Its Kafka source quarantines the messages that do not parse "
+                "(on_malformed defaults to quarantine): set input.on_malformed: fail "
+                "or keep to write to this sink."
+                if quarantines_malformed(node_config)
+                else ""
+            )
             raise StreamingValidationError(
                 f"Node '{node_name}' writes '{fmt}': merge, quarantine and quality checks "
-                f"need one of {sorted(MICRO_BATCH_SINKS)}",
+                f"need one of {sorted(MICRO_BATCH_SINKS)}.{hint}",
                 field="output.format",
                 expected=str(sorted(MICRO_BATCH_SINKS)),
                 actual=fmt,

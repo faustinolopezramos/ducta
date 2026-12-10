@@ -44,15 +44,11 @@ class _BaseReferentialIntegrityCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute referential integrity check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        column = config.column if hasattr(config, "column") else None
-        reference_dataset = (
-            config.reference_dataset if hasattr(config, "reference_dataset") else None
-        )
-        reference_column = config.reference_column if hasattr(config, "reference_column") else None
-        allow_null = config.allow_null if hasattr(config, "allow_null") else False
+        column = getattr(config, "column", None)
+        reference_dataset = getattr(config, "reference_dataset", None)
+        reference_column = getattr(config, "reference_column", None)
+        allow_null = getattr(config, "allow_null", False)
 
         if not column or not reference_dataset or not reference_column:
             return self._create_result(
@@ -122,16 +118,12 @@ class DatasetCompletenessCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute dataset completeness check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        column = config.column if hasattr(config, "column") else None
-        reference_dataset = (
-            config.reference_dataset if hasattr(config, "reference_dataset") else None
-        )
-        reference_column = config.reference_column if hasattr(config, "reference_column") else None
-        direction = config.direction if hasattr(config, "direction") else "a->b"
-        distinct_limit = config.distinct_limit if hasattr(config, "distinct_limit") else None
+        column = getattr(config, "column", None)
+        reference_dataset = getattr(config, "reference_dataset", None)
+        reference_column = getattr(config, "reference_column", None)
+        direction = getattr(config, "direction", "a->b")
+        distinct_limit = getattr(config, "distinct_limit", None)
 
         if not column or not reference_dataset or not reference_column:
             return self._create_result(

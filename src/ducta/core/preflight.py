@@ -1103,7 +1103,8 @@ def _check_evidence_policy(report: PreflightReport, context: Any) -> None:
         if resolve_signing_key(context) is None:
             report.error(
                 "Evidence policy: evidence_level is 'signed' but no signing key is "
-                "configured. Set the DUCTA_CERTIFICATE_KEY environment variable, or "
+                "configured. Set DUCTA_CERTIFICATE_KEY (HMAC) or DUCTA_CERTIFICATE_PRIVATE_KEY "
+                "(an Ed25519 key file), or "
                 "lower evidence_level to 'required'."
             )
 

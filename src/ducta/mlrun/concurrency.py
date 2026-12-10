@@ -81,6 +81,7 @@ class LockManager:
 
     _instance: Optional["LockManager"] = None
     _lock = threading.Lock()
+    _initialized: bool = False
 
     def __new__(cls) -> "LockManager":
         with cls._lock:
@@ -363,11 +364,6 @@ class FileLock:
                 self._acquired = False
                 self._acquisition_time = None
                 self._token = None
-
-    @property
-    def is_acquired(self) -> bool:
-        """Check if lock is currently acquired."""
-        return self._acquired
 
     def __enter__(self):
         acquired = self.acquire()

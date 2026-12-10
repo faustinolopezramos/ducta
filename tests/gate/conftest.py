@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict
 from unittest.mock import MagicMock
 
 import pytest
@@ -106,7 +104,6 @@ def _install_mocks():
         "polars": polars_mod,
         "delta": delta_mod,
     }
-    import importlib.util
 
     for name, mod in mappings.items():
         # Fakes stand in for packages that are absent, never for installed
@@ -277,47 +274,6 @@ def obj_context():
 
 
 @pytest.fixture
-def obj_context_with_spark(obj_context, spark_session):
-    obj_context.spark = spark_session
-    return obj_context
-
-
-@pytest.fixture
 def temp_dir():
     with tempfile.TemporaryDirectory() as d:
         yield Path(d)
-
-
-@pytest.fixture
-def mock_csv_file(temp_dir):
-    p = temp_dir / "test.csv"
-    p.write_text("col1,col2\n1,2\n3,4\n")
-    return p
-
-
-@pytest.fixture
-def mock_parquet_dir(temp_dir):
-    d = temp_dir / "test.parquet"
-    d.mkdir()
-    (d / "part-00000.parquet").write_text("fake")
-    (d / "_SUCCESS").write_text("")
-    return d
-
-
-@pytest.fixture
-def sample_node():
-    return {
-        "name": "test_node",
-        "input": ["ds1", "ds2"],
-        "output": ["schema.folder.table1"],
-        "fail_fast": True,
-    }
-
-
-@pytest.fixture
-def sample_input_config():
-    return {
-        "ds1": {"format": "csv", "filepath": "/tmp/ds1.csv"},
-        "ds2": {"format": "parquet", "filepath": "/tmp/ds2.parquet"},
-        "ds_query": {"format": "query", "query": "SELECT 1 AS col"},
-    }

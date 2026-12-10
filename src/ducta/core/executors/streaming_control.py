@@ -78,23 +78,6 @@ class _StreamingControlMixin(_ExecutorState):
             logger.debug("Could not read streaming startup status: {}", e)
         return report
 
-    def get_active_streaming_execution_id(self) -> Optional[str]:
-        """Return the internal execution_id of the running streaming pipeline."""
-        if self._streaming_executor is None:
-            return None
-
-        stored_id = self.streaming_executor.active_execution_id
-        if stored_id:
-            return stored_id
-
-        try:
-            running = self._streaming_executor.streaming_manager.list_running_pipelines()
-            if running:
-                return running[0].get("execution_id")
-        except Exception:  # noqa: BLE001 — ignored: the executor records the failure and goes on
-            pass
-        return None
-
     @staticmethod
     def _safe_streaming(fn: Callable[[], T], default: T) -> T:
         """Call ``fn()``, returning ``default`` if the streaming manager raises."""

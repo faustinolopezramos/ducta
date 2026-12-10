@@ -21,7 +21,7 @@ Distribution quality checks.
 """
 
 from functools import lru_cache
-from typing import Any, ClassVar, Dict, FrozenSet, Optional, Tuple
+from typing import Any, ClassVar, Dict, FrozenSet, List, Optional, Tuple
 
 from loguru import logger  # type: ignore
 
@@ -33,6 +33,7 @@ from ducta.check.core import (
     QualityEngineError,
     register_check,
 )
+from ducta.check.stats import PSI_SHIFT, column_shares, psi
 
 
 @lru_cache(maxsize=1)
@@ -48,6 +49,20 @@ def _scipy_available() -> bool:
         return True
     except ImportError:
         return False
+
+
+def _compared_as_categories(reference: Any, adapter: DFAdapter, column: str) -> bool:
+    """Whether *column* is compared by category shares (else by deciles).
+
+    As the baseline stored it, so like is compared with like; by the column's type
+    when the baseline does not have it.
+    """
+    if isinstance(reference, dict):
+        if "value_counts" in reference:
+            return True
+        if "quantiles" in reference or "mean" in reference:
+            return False
+    return not adapter.is_numeric(column)
 
 
 def _baseline_keys(counts: Dict[Any, int]) -> Dict[str, int]:
@@ -71,7 +86,14 @@ class DriftDetectionCheck(BaseQualityCheck):
     """Detects distribution drift comparing current vs baseline using Jensen-Shannon divergence."""
 
     CONFIG_PARAMS: ClassVar[FrozenSet[str]] = frozenset(
-        {"columns", "jensen_shannon_threshold", "min_categories", "topk_categories", "use_scipy"}
+        {
+            "columns",
+            "jensen_shannon_threshold",
+            "psi_threshold",
+            "min_categories",
+            "topk_categories",
+            "use_scipy",
+        }
     )
 
     def __init__(self) -> None:
@@ -84,11 +106,15 @@ class DriftDetectionCheck(BaseQualityCheck):
         adapter: DFAdapter,
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
-        """Execute drift detection check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
+        """Compare each column's distribution with the baseline's.
 
-        columns = config.columns if hasattr(config, "columns") else []
+        A number column is binned on the baseline's decile cuts and compared with the
+        population stability index; any other column compares its category shares
+        (Jensen-Shannon, or chi-square without SciPy). A status flipping from 90 % to
+        10 % ``paid`` and an amount tripling are both drift.
+        """
+
+        columns = getattr(config, "columns", [])
         if not columns:
             return self._create_result(True, "No columns configured for drift detection", {})
 
@@ -96,27 +122,23 @@ class DriftDetectionCheck(BaseQualityCheck):
         if missing is not None:
             return missing
 
-        threshold = (
-            config.jensen_shannon_threshold if hasattr(config, "jensen_shannon_threshold") else 0.1
-        )
-        use_scipy = config.use_scipy if hasattr(config, "use_scipy") else True
-        min_categories = config.min_categories if hasattr(config, "min_categories") else 5
-        # How many categories to actually fetch per column for the
-        # Jensen-Shannon comparison — independent of min_categories,
-        # which is a *minimum* category-count gate, not a cap on how
-        # many categories get compared. Reusing min_categories as both
-        # meant a column with e.g. 50 real categories only ever got
-        # compared on its top `min_categories` most frequent ones,
-        # biasing drift detection toward frequent categories and hiding
-        # drift in the long tail.
-        topk_categories = config.topk_categories if hasattr(config, "topk_categories") else 100
-        # value_counts() is itself topk-limited, so fetch at least
-        # min_categories rows — otherwise "fewer than min_categories
-        # rows came back" could mean "the fetch was capped low", not
-        # "the column really has fewer than min_categories categories."
+        threshold = float(getattr(config, "jensen_shannon_threshold", 0.1))
+        psi_threshold = float(getattr(config, "psi_threshold", PSI_SHIFT))
+        use_scipy = getattr(config, "use_scipy", True)
+        min_categories = int(getattr(config, "min_categories", 2))
+        # How many categories to fetch per column for the comparison: independent of
+        # min_categories, which is a minimum, not a cap.
+        topk_categories = int(getattr(config, "topk_categories", 100))
         fetch_topk = max(topk_categories, min_categories)
 
-        if use_scipy and not _scipy_available():
+        baseline = getattr(config, "_baseline", None)
+        if not baseline:
+            return self._create_result(
+                True, "No baseline yet: the first run that passes saves it", {}
+            )
+
+        categorical = [c for c in columns if _compared_as_categories(baseline.get(c), adapter, c)]
+        if categorical and use_scipy and not _scipy_available():
             return self._create_result(
                 False,
                 "SciPy is required for drift detection (use_scipy=True) but is not "
@@ -126,58 +148,30 @@ class DriftDetectionCheck(BaseQualityCheck):
                 severity=CheckSeverity.WARNING,
             )
 
-        # Load baseline
-        baseline = getattr(config, "_baseline", None)
-        if not baseline:
-            return self._create_result(
-                True, "No baseline yet: the first run that passes saves it", {}
-            )
-
-        drifts = []
         details: Dict[str, Any] = {}
         column_errors: Dict[str, str] = {}
-        columns_evaluated = 0
-
         for column in columns:
             try:
-                current_counts = _baseline_keys(adapter.value_counts(column, topk=fetch_topk))
-                if len(current_counts) < min_categories:
-                    logger.debug(
-                        f"Skipping drift check for column '{column}': only "
-                        f"{len(current_counts)} categor{'y' if len(current_counts) == 1 else 'ies'} "
-                        f"found, need at least {min_categories}"
+                reference = baseline.get(column) or {}
+                if column in categorical:
+                    details[column] = self._categorical(
+                        adapter, column, reference, fetch_topk, min_categories, use_scipy, threshold
                     )
-                    continue
-
-                baseline_counts = baseline.get(column, {}).get("value_counts", {})
-
-                if not baseline_counts:
-                    continue
-
-                drift_distance = self._compute_distribution_distance(
-                    current_counts,
-                    baseline_counts,
-                    use_scipy,
-                )
-                columns_evaluated += 1
-
-                details[column] = {
-                    "drift_distance": float(drift_distance),
-                    "threshold": float(threshold),
-                    "current_categories": len(current_counts),
-                    "baseline_categories": len(baseline_counts),
-                }
-
-                if drift_distance > threshold:
-                    drifts.append(f"Column '{column}': drift {drift_distance:.3f} > {threshold}")
-
+                else:
+                    details[column] = self._numeric(adapter, column, reference, psi_threshold)
             except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
                 logger.exception(f"Error detecting drift in column '{column}': {e}")
                 column_errors[column] = str(e)
+        return self._outcome(columns, details, column_errors)
 
-        details["_columns_evaluated"] = columns_evaluated
+    def _outcome(
+        self, columns: List[str], details: Dict[str, Any], column_errors: Dict[str, str]
+    ) -> CheckResult:
+        """The check's result from each column's verdict."""
+        compared = [c for c in columns if c in details and "skipped" not in details[c]]
+        drifts = [f"Column '{c}': {details[c]['why']}" for c in compared if details[c]["drifted"]]
+        details["_columns_evaluated"] = len(compared)
         details["_columns_configured"] = len(columns)
-
         if drifts:
             if column_errors:
                 details["_column_errors"] = column_errors
@@ -186,25 +180,81 @@ class DriftDetectionCheck(BaseQualityCheck):
                 f"Distribution drift detected in {len(drifts)} column(s): {'; '.join(drifts)}",
                 details,
             )
-
         errored = self._column_errors_result(column_errors, details)
         if errored is not None:
             return errored
-
-        if columns_evaluated == 0:
-            # See temporal.py's AnomalyDetectionCheck for why this is
-            # `passed=False`: a clean pass with zero columns evaluated is
-            # indistinguishable from a real pass to report.passed/
-            # errors_count, so a missing baseline silently looked fine.
+        if not compared:
+            # passed=False at WARNING: a clean pass with nothing compared must not
+            # read as one. The details say why each column was not compared.
+            reasons = "; ".join(
+                f"'{c}': {details[c]['skipped']}"
+                for c in columns
+                if "skipped" in details.get(c, {})
+            )
             return self._create_result(
                 False,
-                f"No columns could be evaluated (0/{len(columns)} had a usable baseline) "
-                "— inconclusive, not a pass",
+                f"No column could be compared (0/{len(columns)}) — inconclusive, not a "
+                f"pass: {reasons}",
                 details,
                 severity=CheckSeverity.WARNING,
             )
-
         return self._create_result(True, "No distribution drift detected", details)
+
+    @staticmethod
+    def _numeric(
+        adapter: DFAdapter, column: str, reference: Dict[str, Any], psi_threshold: float
+    ) -> Dict[str, Any]:
+        """PSI of today's values over the baseline's decile cuts."""
+        cuts = reference.get("quantiles")
+        expected = reference.get("bin_shares")
+        if not isinstance(cuts, list) or not isinstance(expected, list):
+            return {
+                "skipped": "the baseline has no deciles for this number column (it was "
+                "saved by an earlier version); the next run that passes renews it"
+            }
+        current = column_shares(adapter, column, cuts)
+        if current is None:
+            return {"skipped": "no values today"}
+        value = psi(expected, current)
+        return {
+            "method": "psi",
+            "psi": value,
+            "threshold": psi_threshold,
+            "drifted": value > psi_threshold,
+            "why": f"PSI {value:.3f} > {psi_threshold}",
+        }
+
+    def _categorical(
+        self,
+        adapter: DFAdapter,
+        column: str,
+        reference: Dict[str, Any],
+        fetch_topk: int,
+        min_categories: int,
+        use_scipy: bool,
+        threshold: float,
+    ) -> Dict[str, Any]:
+        """Distance between today's category shares and the baseline's."""
+        baseline_counts = reference.get("value_counts") or {}
+        if not baseline_counts:
+            return {"skipped": "the baseline has no categories for this column"}
+        current_counts = _baseline_keys(adapter.value_counts(column, topk=fetch_topk))
+        if len(current_counts) < min_categories:
+            return {
+                "skipped": f"{len(current_counts)} categor"
+                f"{'y' if len(current_counts) == 1 else 'ies'} today, "
+                f"min_categories is {min_categories}"
+            }
+        distance = self._compute_distribution_distance(current_counts, baseline_counts, use_scipy)
+        return {
+            "method": "jensen_shannon" if use_scipy else "chi_square",
+            "drift_distance": float(distance),
+            "threshold": float(threshold),
+            "current_categories": len(current_counts),
+            "baseline_categories": len(baseline_counts),
+            "drifted": distance > threshold,
+            "why": f"drift {distance:.3f} > {threshold}",
+        }
 
     @staticmethod
     def _compute_distribution_distance(
@@ -286,13 +336,11 @@ class StatisticalCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute statistical check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        test_type = config.test_type if hasattr(config, "test_type") else "shapiro"
-        columns = config.columns if hasattr(config, "columns") else []
-        alpha = config.alpha if hasattr(config, "alpha") else 0.05
-        min_samples = config.min_samples if hasattr(config, "min_samples") else 30
+        test_type = getattr(config, "test_type", "shapiro")
+        columns = getattr(config, "columns", [])
+        alpha = getattr(config, "alpha", 0.05)
+        min_samples = getattr(config, "min_samples", 30)
 
         if test_type not in self.TESTS:
             # No branch ran for an unknown test, yet the column still counted as
@@ -322,39 +370,11 @@ class StatisticalCheck(BaseQualityCheck):
             )
 
         # Sample data for driver-side statistical tests to avoid OOM
-        max_rows = config.max_rows if hasattr(config, "max_rows") else 100000
+        max_rows = getattr(config, "max_rows", 100000)
         pdf = adapter.sample(max_rows=max_rows)
-        details: Dict[str, Any] = {}
-        column_errors: Dict[str, str] = {}
-        columns_evaluated = 0
-
-        for column in columns:
-            try:
-                if column not in pdf.columns:
-                    # Present in the dataset (checked above) but absent from
-                    # the driver-side sample: an adapter problem, not a pass.
-                    column_errors[column] = "column missing from sampled data"
-                    continue
-
-                data = pdf[column].dropna().values
-                if len(data) < min_samples:
-                    continue
-
-                # Execute test based on type
-                if test_type == "shapiro":
-                    self._test_shapiro(data, alpha, column, details)
-                elif test_type == "ks":
-                    self._test_ks(data, alpha, column, details)
-                elif test_type == "chi_square":
-                    self._test_chi_square(data, alpha, column, details)
-                columns_evaluated += 1
-
-            except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
-                logger.warning(
-                    f"Error in statistical test '{test_type}' for column '{column}': {e}"
-                )
-                column_errors[column] = str(e)
-
+        details, column_errors, columns_evaluated = self._test_columns(
+            pdf, columns, test_type, alpha, min_samples
+        )
         details["_columns_evaluated"] = columns_evaluated
         details["_columns_configured"] = len(columns)
 
@@ -388,6 +408,36 @@ class StatisticalCheck(BaseQualityCheck):
             )
 
         return self._create_result(True, f"All statistical tests passed (α={alpha})", details)
+
+    def _test_columns(
+        self, pdf: Any, columns: List[str], test_type: str, alpha: float, min_samples: int
+    ) -> Tuple[Dict[str, Any], Dict[str, str], int]:
+        """``(details, column_errors, evaluated)``: *test_type* run on each column of the sample."""
+        details: Dict[str, Any] = {}
+        column_errors: Dict[str, str] = {}
+        columns_evaluated = 0
+
+        for column in columns:
+            try:
+                if column not in pdf.columns:
+                    # Present in the dataset (checked above) but absent from
+                    # the driver-side sample: an adapter problem, not a pass.
+                    column_errors[column] = "column missing from sampled data"
+                    continue
+
+                data = pdf[column].dropna().values
+                if len(data) < min_samples:
+                    continue
+
+                getattr(self, f"_test_{test_type}")(data, alpha, column, details)
+                columns_evaluated += 1
+
+            except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
+                logger.warning(
+                    f"Error in statistical test '{test_type}' for column '{column}': {e}"
+                )
+                column_errors[column] = str(e)
+        return details, column_errors, columns_evaluated
 
     @staticmethod
     def _test_shapiro(data: Any, alpha: float, column: str, details: Dict) -> None:

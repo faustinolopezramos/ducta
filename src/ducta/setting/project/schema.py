@@ -277,6 +277,12 @@ class MergeSpec(_Strict):
     when_not_matched: Literal["insert_all", "ignore"] = "insert_all"
     delete_when: Optional[str] = None
     schema_evolution: bool = False
+    dedupe_order_by: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        description="Keep only the row with the highest value of this column per key "
+        "before merging (default: an input with a repeated key fails)",
+    )
 
 
 class WriteSpec(_Strict):
@@ -488,6 +494,7 @@ DATASET_ENGINE_KEYS = frozenset(
         "rowTag",
         "json_schema",
         "parse_json",
+        "on_malformed",
         # query / JDBC / REST sources
         "query",
         "max_records",
@@ -916,6 +923,12 @@ class StreamInput(_Strict):
     )
     parse_json: Optional[bool] = None
     json_schema: Optional[Any] = None
+    on_malformed: Optional[Literal["quarantine", "fail", "keep"]] = Field(
+        default=None,
+        description="kafka with parse_json: a message that does not match json_schema goes "
+        "to the node's quarantine (default), stops the query (fail), or is written with "
+        "NULLs (keep)",
+    )
     auto_enable_cdf: Optional[bool] = None
 
 
@@ -943,14 +956,7 @@ def _misplaced_streaming_keys(value: Any, where: str) -> None:
 
 
 class StreamMergeSpec(MergeSpec):
-    """``merge:`` of a stream sink: the catalog's block, plus in-batch dedupe."""
-
-    dedupe_order_by: Optional[str] = Field(
-        default=None,
-        min_length=1,
-        description="Keep the row with the highest value of this column per key "
-        "(default: a batch with a repeated key fails)",
-    )
+    """``merge:`` of a stream sink: the catalog's block (``dedupe_order_by`` included)."""
 
 
 class StreamOutput(_Strict):
@@ -1298,9 +1304,10 @@ def _check_split(value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 #: on its default); a key outside these sets is now an error. Guarded both ways by
 #: tests/setting/test_settings_blocks_are_read.py: add a key here when code reads it.
 SETTINGS_BLOCK_KEYS: Dict[str, frozenset] = {
-    # core/settings.py (enabled), mlrun/model_registry.py (promotion_policy),
+    # core/settings.py (enabled), setting/project/compiler.py (enabled, required, path
+    # → mlops_enabled/_required/_path), mlrun/model_registry.py (promotion_policy),
     # console/mlops_commands.py and the server's mlops routes (storage_path, gc)
-    "mlops": frozenset({"enabled", "promotion_policy", "storage_path", "gc"}),
+    "mlops": frozenset({"enabled", "required", "path", "promotion_policy", "storage_path", "gc"}),
     # core/settings.py (enabled), mlrun/mlflow.py, mlrun/serving.py (tracking_uri,
     # registry_uri: where a `source: mlflow` model is looked up)
     "mlflow": frozenset(
@@ -1329,8 +1336,10 @@ SETTINGS_BLOCK_KEYS: Dict[str, frozenset] = {
         {"supported_inputs", "supported_outputs", "compatibility_map", "checkpoint_required_inputs"}
     ),
     # core/execution/quality.py, core/executors/base.py (output), check/profiles.py,
-    # core/certificate.py (extensions)
-    "quality": frozenset({"enabled", "output", "profiles", "gate", "extensions"}),
+    # core/certificate.py (extensions), check/engine.py (baseline_max_age_days)
+    "quality": frozenset(
+        {"enabled", "output", "profiles", "gate", "extensions", "baseline_max_age_days"}
+    ),
 }
 
 #: What a block's keys are not for, said in the error.

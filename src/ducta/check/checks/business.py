@@ -38,6 +38,102 @@ from ducta.check.core import (
 _OK = object()
 
 
+#: Names a lambda rule may not use: builtins and common escape routes.
+_FORBIDDEN_NAMES = frozenset(
+    {
+        "__import__",
+        "__builtins__",
+        "__class__",
+        "__base__",
+        "__subclasses__",
+        "__globals__",
+        "__locals__",
+        "__code__",
+        "__dict__",
+        "__mro__",
+        "eval",
+        "exec",
+        "compile",
+        "open",
+        "input",
+        "getattr",
+        "setattr",
+        "delattr",
+        "hasattr",
+        "globals",
+        "locals",
+        "vars",
+        "dir",
+    }
+)
+
+#: Functions a lambda rule may call (the keys of ``_SAFE_BUILTINS``).
+_ALLOWED_CALLS = frozenset(
+    {
+        "abs",
+        "bool",
+        "dict",
+        "float",
+        "int",
+        "len",
+        "list",
+        "max",
+        "min",
+        "round",
+        "set",
+        "str",
+        "sum",
+        "tuple",
+    }
+)
+
+#: Attributes a lambda rule may read (date and time parts).
+_ALLOWED_ATTRIBUTES = frozenset(
+    {
+        "year",
+        "month",
+        "day",
+        "hour",
+        "minute",
+        "second",
+        "microsecond",
+        "nanosecond",
+        "date",
+        "time",
+        "tzinfo",
+    }
+)
+
+
+def _refuse_unsafe_node(node: ast.AST, max_literal: int) -> None:
+    """Raise ValueError when one node of a lambda rule is not allowed."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        raise ValueError("Imports not allowed in lambda expressions")
+    if isinstance(node, ast.Name) and node.id in _FORBIDDEN_NAMES:
+        raise ValueError(f"Forbidden identifier in lambda: {node.id!r}")
+    # The node cap bounds shape, not cost: `2**100000000` is a handful of nodes.
+    if isinstance(node, ast.Pow):
+        raise ValueError("The '**' (power) operator is not allowed in lambda expressions")
+    # Huge literals feed other costly operations (multiplication, repetition).
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if abs(node.value) > max_literal:
+            raise ValueError(
+                f"Numeric literal {node.value!r} exceeds the maximum allowed "
+                f"magnitude ({max_literal}) in lambda expressions"
+            )
+    if isinstance(node, ast.Attribute) and node.attr not in _ALLOWED_ATTRIBUTES:
+        raise ValueError(f"Attribute access to {node.attr!r} not allowed in lambda expressions")
+    if isinstance(node, ast.Call):
+        callee = node.func
+        if not isinstance(callee, ast.Name):
+            raise ValueError(
+                "Only direct function calls to allowed builtins are "
+                "permitted in lambda expressions"
+            )
+        if callee.id not in _ALLOWED_CALLS:
+            raise ValueError(f"Function call to {callee.id!r} is not allowed in lambda expressions")
+
+
 @register_check("business_rules")
 class BusinessRulesCheck(BaseQualityCheck):
     """Validates custom business rules on data (SQL WHERE clauses or Python lambdas)."""
@@ -57,11 +153,9 @@ class BusinessRulesCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute business rules check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        rules = config.rules if hasattr(config, "rules") else []
-        rule_type = config.rule_type if hasattr(config, "rule_type") else "sql"
+        rules = getattr(config, "rules", [])
+        rule_type = getattr(config, "rule_type", "sql")
         try:
             max_failures_allowed = int(getattr(config, "max_failures_allowed", 0) or 0)
         except (TypeError, ValueError):
@@ -271,131 +365,18 @@ class BusinessRulesCheck(BaseQualityCheck):
 
     @staticmethod
     def _validate_lambda_expression(expression: str) -> None:
-        """Validate lambda expression for security."""
-        # Forbidden identifier names (builtins and common attack vectors)
-        _FORBIDDEN_NAMES = frozenset(
-            {
-                "__import__",
-                "__builtins__",
-                "__class__",
-                "__base__",
-                "__subclasses__",
-                "__globals__",
-                "__locals__",
-                "__code__",
-                "__dict__",
-                "__mro__",
-                "eval",
-                "exec",
-                "compile",
-                "open",
-                "input",
-                "getattr",
-                "setattr",
-                "delattr",
-                "hasattr",
-                "globals",
-                "locals",
-                "vars",
-                "dir",
-            }
-        )
-
+        """Refuse a lambda rule that could do more than compute a predicate."""
         try:
             tree = ast.parse(expression, mode="eval")
         except SyntaxError as e:
             raise ValueError(f"Invalid lambda expression: {e}") from e
-
         if not isinstance(tree.body, ast.Lambda):
             raise ValueError("Expression must be a lambda, not an arbitrary expression")
-
-        # Allowed function call targets inside a lambda (matches _SAFE_BUILTINS keys)
-        _ALLOWED_CALLS = frozenset(
-            {
-                "abs",
-                "bool",
-                "dict",
-                "float",
-                "int",
-                "len",
-                "list",
-                "max",
-                "min",
-                "round",
-                "set",
-                "str",
-                "sum",
-                "tuple",
-            }
-        )
-
-        _ALLOWED_ATTRIBUTES = frozenset(
-            {
-                "year",
-                "month",
-                "day",
-                "hour",
-                "minute",
-                "second",
-                "microsecond",
-                "nanosecond",
-                "date",
-                "time",
-                "tzinfo",
-            }
-        )
-
         node_count = sum(1 for _ in ast.walk(tree))
         if node_count > BusinessRulesCheck._MAX_AST_NODES:
             raise ValueError(
                 f"Lambda expression is too complex ({node_count} AST nodes, "
                 f"max {BusinessRulesCheck._MAX_AST_NODES})"
             )
-
         for node in ast.walk(tree):
-            # Block import statements
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                raise ValueError("Imports not allowed in lambda expressions")
-
-            # Block forbidden names
-            if isinstance(node, ast.Name) and node.id in _FORBIDDEN_NAMES:
-                raise ValueError(f"Forbidden identifier in lambda: {node.id!r}")
-
-            # The AST node cap above bounds *shape*, not *cost*: an
-            # expression as short as `2**100000000` has only a handful of
-            # nodes but can burn CPU/memory disproportionately once eval'd.
-            # `**` isn't needed for business-rule predicates, so block it
-            # outright rather than try to bound "safe" exponents.
-            if isinstance(node, ast.Pow):
-                raise ValueError("The '**' (power) operator is not allowed in lambda expressions")
-
-            # Cap numeric literal magnitude too — guards against huge
-            # literals feeding other costly operations (e.g. giant
-            # multiplications or repeated string construction) that don't
-            # go through Pow.
-            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-                if abs(node.value) > BusinessRulesCheck._MAX_NUMERIC_LITERAL:
-                    raise ValueError(
-                        f"Numeric literal {node.value!r} exceeds the maximum allowed "
-                        f"magnitude ({BusinessRulesCheck._MAX_NUMERIC_LITERAL}) in "
-                        "lambda expressions"
-                    )
-
-            # Block attribute access except for the allowed whitelist
-            if isinstance(node, ast.Attribute):
-                if node.attr not in _ALLOWED_ATTRIBUTES:
-                    raise ValueError(
-                        f"Attribute access to {node.attr!r} not allowed in lambda expressions"
-                    )
-
-            if isinstance(node, ast.Call):
-                callee = node.func
-                if not isinstance(callee, ast.Name):
-                    raise ValueError(
-                        "Only direct function calls to allowed builtins are "
-                        "permitted in lambda expressions"
-                    )
-                if callee.id not in _ALLOWED_CALLS:
-                    raise ValueError(
-                        f"Function call to {callee.id!r} is not allowed in lambda expressions"
-                    )
+            _refuse_unsafe_node(node, BusinessRulesCheck._MAX_NUMERIC_LITERAL)

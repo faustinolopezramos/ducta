@@ -47,6 +47,51 @@ DEFAULT_PIPELINE_NAME = "_adhoc"
 #: 20 runs, and the advisor and incremental_volume need far fewer than this.
 HISTORY_MAX_ENTRIES = 1000
 
+#: Folder, under ``<paths.output>/<env>``, that holds every quality artefact.
+QUALITY_DIR_NAME = "quality"
+
+
+def quality_settings(context: Any) -> Dict[str, Any]:
+    """``settings.quality.output`` of *context* (``{}`` when not set)."""
+    settings = getattr(context, "global_config", None) or {}
+    quality = settings.get("quality") if isinstance(settings, dict) else None
+    output = quality.get("output") if isinstance(quality, dict) else None
+    return output if isinstance(output, dict) else {}
+
+
+def quality_root(context: Any, base_path: Optional[str] = None) -> str:
+    """The folder every quality artefact of *context*'s environment goes under.
+
+    *base_path* (a node's own ``output.base_path``), else
+    ``settings.quality.output.base_path``, else ``<paths.output>/<env>/quality``.
+    Reports, history, baseline, the per-check export and the run summary all live
+    below it, so one environment's quality is in one place.
+    """
+    settings = getattr(context, "global_config", None) or {}
+    settings = settings if isinstance(settings, dict) else {}
+    base_path = base_path or quality_settings(context).get("base_path")
+    if base_path and "${" in str(base_path):
+        from ducta.setting.interpolator import VariableInterpolator
+
+        base_path = VariableInterpolator.interpolate(str(base_path), settings)
+    if base_path:
+        return str(base_path)
+    output = settings.get("output_path") or getattr(context, "output_path", None)
+    if not output:
+        from ducta.check.core import QualityConfigError
+
+        raise QualityConfigError(
+            "Quality reports need a place to go: set paths.output (or "
+            "settings.quality.output.base_path)."
+        )
+    env = settings.get("environment", "base")
+    from ducta.gate.constants import is_cloud_path
+
+    if is_cloud_path(str(output)):
+        # pathlib would collapse "s3://bucket" to "s3:/bucket"
+        return f"{str(output).rstrip('/')}/{env}/{QUALITY_DIR_NAME}"
+    return str(Path(output) / env / QUALITY_DIR_NAME)
+
 
 def _write_json_atomic(path: Path, data: Any) -> None:
     atomic_write_text(path, json.dumps(data, indent=2, default=str))
@@ -94,6 +139,41 @@ def _append_json_history(path: Path, metric_entry: Any) -> None:
                 history = []
             history.append(metric_entry)
             _write_json_atomic(path, history[-HISTORY_MAX_ENTRIES:])
+
+
+#: History keys holding a nested value; a table format keeps them as JSON text.
+_NESTED_HISTORY_KEYS = ("metrics", "failed_checks")
+
+
+def _encode_history_entry(entry: Any) -> Any:
+    """*entry* with its nested values as JSON text, and always present.
+
+    A history kept as a table has one schema for every row: entries written before a
+    key existed get it (empty), so Spark infers one type for the column, and a nested
+    dict is stored as text, as the baseline stores its metrics.
+    """
+    if not isinstance(entry, dict):
+        return entry
+    encoded = dict(entry)
+    for key in _NESTED_HISTORY_KEYS:
+        value = encoded.get(key)
+        if not isinstance(value, str):
+            encoded[key] = json.dumps(value if value is not None else {}, default=str)
+    return encoded
+
+
+def _decode_history_entry(entry: Any) -> Any:
+    if not isinstance(entry, dict):
+        return entry
+    decoded = dict(entry)
+    for key in _NESTED_HISTORY_KEYS:
+        value = decoded.get(key)
+        if isinstance(value, str):
+            try:
+                decoded[key] = json.loads(value)
+            except ValueError:
+                decoded[key] = {}
+    return decoded
 
 
 def _read_json_safe(path: Path) -> Optional[Any]:
@@ -534,7 +614,10 @@ class ContextAwareStorageBackend(StorageBackend):
 
         df = self._to_dataframe(data_list)
         writer = WriterFactory(self.context).get_handler(self.format)
-        write_config = {"mode": "overwrite", "format": self.format}
+        # Ducta's own files, rewritten whole: a new column (the history's `metrics`
+        # and `failed_checks` after an upgrade) must not stop the rewrite, as the
+        # schema guard for a pipeline's own tables would.
+        write_config = {"mode": "overwrite", "format": self.format, "overwrite_schema": True}
         write_config.update(self.writer_options)
         writer.write(df, str(path), write_config)
 
@@ -543,8 +626,8 @@ class ContextAwareStorageBackend(StorageBackend):
 
         With *strict*, only "no such file" answers ``None``; any other failure (a
         throttled bucket, a lost connection, a corrupt file) raises. Baseline and
-        history read strictly: a ``None`` there means "start a new one", and one
-        transient error used to replace the baseline with today's data and the
+        history read strictly: a ``None`` there means "start a new one", so a
+        transient error must not replace the baseline with today's data or the
         history with a single row.
         """
         from ducta.gate.factories import ReaderFactory
@@ -633,7 +716,8 @@ class ContextAwareStorageBackend(StorageBackend):
             )
         else:
             self._write_with_io(
-                history, self._dataset_dir(dataset_name, pipeline_name) / f"history.{self.format}"
+                [_encode_history_entry(entry) for entry in history],
+                self._dataset_dir(dataset_name, pipeline_name) / f"history.{self.format}",
             )
 
     def load_history(self, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
@@ -642,10 +726,11 @@ class ContextAwareStorageBackend(StorageBackend):
                 self._dataset_dir(dataset_name, pipeline_name) / "history.json"
             )
         else:
-            return self._read_with_io(
+            records = self._read_with_io(
                 self._dataset_dir(dataset_name, pipeline_name) / f"history.{self.format}",
                 strict=True,
             )
+            return None if records is None else [_decode_history_entry(r) for r in records]
 
     def append_history(self, dataset_name, metric_entry, pipeline_name=DEFAULT_PIPELINE_NAME):
         if self.format == "json":
@@ -672,7 +757,7 @@ class ContextAwareStorageBackend(StorageBackend):
         """Load, extend and save the non-JSON history. Errors propagate.
 
         ``load_history`` reads strictly: a read error raises (and aborts the append)
-        instead of answering ``None``, which used to become ``[]`` and replace the whole
+        instead of answering ``None``, which would become ``[]`` and replace the whole
         history with a single row. A local file that exists but reads as nothing is
         refused the same way.
         """

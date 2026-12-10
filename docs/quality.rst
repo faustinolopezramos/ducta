@@ -567,28 +567,44 @@ Available checks
    * - Structural
      - ``schema`` (``expected_columns``, ``strict``), ``row_count`` (``min``,
        ``max``), ``null_rate`` (``columns``, ``threshold``), ``empty_dataset``,
-       ``duplicates`` (``columns``, ``max_duplicate_rate``), ``range``
-       (``column``, ``min``, ``max``; numbers stored as text are compared as
-       numbers, a column with values that are not numbers fails),
-       ``referential_integrity``, ``schema_drift``
+       ``duplicates`` (``columns``, ``max_duplicate_rate``; several columns
+       check the *combination*), ``range`` (``column``, ``min``, ``max``;
+       numbers stored as text are compared as numbers, a column with values that
+       are not numbers fails), ``accepted_values`` (``column``, ``values``,
+       ``max_rate``, ``ignore_nulls``: every value is one of a fixed set; the
+       failure quotes up to 5 others), ``referential_integrity`` (``column``,
+       ``reference_dataset``, ``reference_column``, ``allow_null``: every value
+       exists in the other dataset), ``schema_drift`` (``baseline_schema``
+       ``{column: type}``, ``detect_missing_cols``, ``detect_new_cols``,
+       ``allow_type_changes``). ``schema`` also takes ``expected_schema``
+       (``{column: type}``).
    * - Temporal
-     - ``freshness`` (a latest value more than an hour in the future fails: it is
-       wrong data, not fresh data), ``incremental_volume`` (against the average
-       of the runs that passed), ``anomaly_detection``
-       (whether a column's **mean** moved away from the stored baseline — a
-       property of the whole dataset, not a flag on individual rows; a column
-       collapsed to one constant counts; scoring rows as anomalous is a model's
-       job, see :doc:`mlops`. The distance is measured in the baseline's
-       *row-level* standard deviations, so ``z_score_threshold: 3`` fires on a
-       gross shift — a unit change, a column filled with a default — not on a
-       few percent of drift; lower the threshold for a finer check)
+     - ``freshness`` (``column``, ``max_age_hours`` or ``max_age_business_days``
+       with ``holidays`` and ``weekends_included``; a latest value more than an
+       hour in the future fails: it is wrong data, not fresh data),
+       ``incremental_volume`` (against the median of the last ``window`` runs that
+       passed, default 30: fails below ``min_threshold_ratio`` of it, once
+       ``min_historical_samples`` runs exist), ``anomaly_detection``
+       (whether a column's ``mean`` — or ``null_rate``, with ``metrics`` — left
+       what recent runs did; see :ref:`anomaly detection <anomaly-detection>`)
    * - Distribution
-     - ``drift_detection`` (against the dataset's stored baseline),
-       ``statistical``
+     - ``drift_detection`` (each column against the dataset's stored baseline:
+       a number column by PSI over the baseline's deciles, ``psi_threshold``
+       0.2; any other by its category shares, ``jensen_shannon_threshold`` 0.1;
+       a column it could not compare says why; ``columns``, ``min_categories``
+       default 2, ``topk_categories``, ``use_scipy``), ``statistical``
+       (``test_type: shapiro | ks | chi_square``, ``columns``, ``alpha``,
+       ``min_samples``, ``max_rows``)
    * - Cross-table
-     - ``cross_table_referential``, ``dataset_completeness``
+     - ``cross_table_referential`` (``column``, ``reference_dataset``,
+       ``reference_column``, ``allow_null``), ``dataset_completeness``
+       (``column``, ``reference_dataset``, ``reference_column``,
+       ``direction``: ``a->b``, the default, wants every value of this dataset in
+       the reference, ``b->a`` the reverse, ``bidirectional`` both; above
+       ``distinct_limit`` distinct values on a side it warns that it cannot compare)
    * - Business
-     - ``business_rules`` — SQL predicates each row must satisfy
+     - ``business_rules`` — ``rules``, SQL predicates each row must satisfy, with
+       ``max_failures_allowed`` violating rows tolerated
        (``rule_type: python`` runs lambdas on the driver: the dataset is collected
        once, and the check fails without running them above ``max_rows``,
        default 5,000,000)
@@ -596,7 +612,7 @@ Available checks
      - ``prediction_contract`` (``column``, ``min``, ``max``, ``allow_null``),
        ``prediction_rate`` (``column``, ``threshold``, ``min``, ``max``: the share
        of rows flagged), ``prediction_drift`` (``column``, ``reference``,
-       ``method: psi | ks``, ``threshold``)
+       ``reference_column`` — default ``column`` —, ``method: psi | ks``, ``threshold``)
 
 Output checks that compare with another dataset name it — ``reference_dataset`` for
 ``referential_integrity``/``dataset_completeness``, ``reference`` for
@@ -716,6 +732,31 @@ well formed; these ask whether the model is behaving:
 or KS 0.1 by default), not a p-value: on large data every difference is
 "significant". It is a warning by default; ``severity: error`` makes it block.
 
+.. _anomaly-detection:
+
+``anomaly_detection`` compares a run with the recent runs. Each run's history
+entry keeps the mean and null rate of the columns it watches; a run is compared
+with the last ``window`` (30) of them by a robust z-score — its distance from
+their median in units of their spread (1.4826 × the median absolute deviation),
+never below 1 % of the median — and fails above ``z_score_threshold`` (3). It
+measures how unusual *this load* is: a mean 62 % up or half a column set to 0
+fails. It is a property of the whole dataset, not a flag on rows; scoring rows
+is a model's job (:doc:`mlops`).
+
+Until ``min_history`` (5) runs are recorded, the mean is compared by relative
+change instead — with those runs' median, or the baseline's mean on the second
+run — and fails above ``max_relative_change`` (0.3). The series holds the runs that
+passed and those that failed *only* on this check: a level that changes for good
+fails its first runs, then becomes the norm once it fills half the window (lower
+``window`` to accept a change sooner); a one-off spike does not move the median.
+Runs that failed for any other reason stay out.
+
+On Spark the checks of one block read the data as few times as they can: a frame
+that is not cached already is held in memory for them and released after, and
+the row count, null counts and min/max/mean of every column the built-in checks
+name are measured in one job. A pipeline's node output is cached by the run
+itself; the checks never release it.
+
 A check that names a column the dataset does not have **fails**; it does not
 silently check nothing. ``ducta quality validate-config --node NAME`` checks a
 node's checks and profiles without reading data, and
@@ -746,6 +787,14 @@ pandas, Spark or polars frame and returns a ``DatasetProfile``;
 With ``sample_rows``, only ``row_count`` is exact. On Spark the histogram,
 lengths, duplicates and anomalies are measured on a pandas sample of at most
 100 000 rows.
+
+The spec ``ducta profile`` proposes (``infer_spec``) is meant to pass the next
+normal load, not only the one it read: no ``range`` on a key column (an id grows
+with every load), bounds with a margin of the observed width on each side
+(``strict`` none, ``balanced`` 10 %, ``lax`` 25 %; never below 0 for a column with
+no negative value), one ``duplicates`` per key column (one over all of them would
+check only the combination), and ``accepted_values`` for a text column of at most
+20 categories when every one was seen at least 5 times on average.
 
 Custom checks
 -------------
@@ -843,7 +892,7 @@ Each run writes its reports next to the environment's data:
        <node>/
          reports/<run_id>.json        # every check's result
          gate_results/<run_id>.json   # the gate's decision
-         history.json                 # scores over time (trends)
+         history.json                 # per run: rows, score, failed checks, column metrics
          baseline.json                # statistics drift_detection compares against
 
 Reports are scoped per pipeline, so two pipelines with a node of the same name
@@ -851,16 +900,25 @@ never mix. ``settings.quality.output.base_path`` moves them elsewhere. A dataset
 name with a ``/`` (``raw/orders``) gets its own folder, ``raw__orders``.
 
 The baseline is saved from the first run that **passes** (no ERROR failure and,
-with a gate, the gate passed) and then kept: a first load that fails does not
-become the reference later loads are compared with. A baseline or history that
+with a gate, the gate passed): a load that fails never becomes the reference
+later loads are compared with. It is dated, and a run that passes once it is
+older than ``settings.quality.baseline_max_age_days`` (default 30; ``0`` keeps the
+first one for good) renews it, so the reference follows the data. A number
+column keeps its mean, standard deviation and decile cuts, any other column its
+100 most frequent values; on Spark it is built with aggregations, without
+collecting rows. A baseline saved by an earlier version is renewed by the next
+run that passes. A baseline or history that
 cannot be read on a run is reported in the report's ``persistence_warnings`` and
 is not overwritten on that run.
 
 ``settings.quality.output`` can also keep every report as a dataset, for a dashboard
-or an audit: ``enabled: true`` writes them under that folder as ``format``
-(``parquet`` by default, ``delta``, ``json`` or ``csv``) with ``write_mode`` and
-``partition_by``. ``global_summary: true`` adds one summary per run, at
-``<quality>/global_summary/<pipeline>/<run_id>.json``.
+or an audit: ``enabled: true`` writes one row per check, for the sanity and
+data-quality reports, at ``<quality>/_export/{sanity,dq}/<pipeline>/<node>/<run_id>``
+as ``format`` (``parquet`` by default, ``delta``, ``json`` or ``csv``) with
+``write_mode`` and ``partition_by``. ``global_summary: true`` adds one summary per
+run, at ``<quality>/global_summary/<pipeline>/<run_id>.json``. ``<quality>`` is
+``<paths.output>/<env>/quality`` (or ``output.base_path``) and ``<run_id>`` is the
+run's own id, the one its reports and certificate carry.
 
 ``ducta quality run`` on a bare file is not part of a pipeline run: it writes to
 ``<workspace>/.quality/_adhoc/`` (``--workspace``, default the current directory). Read them with ``ducta quality report``, ``trend`` and ``score``, or

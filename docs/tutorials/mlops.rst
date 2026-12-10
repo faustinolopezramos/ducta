@@ -67,14 +67,16 @@ that makes training reproducible:
 
          [settings]
          random_seed = 42
-         mlops_path = "models"
-         mlops_required = false
 
-         [environments.dev.settings]
-         mlops_enabled = false
+         [settings.mlops]
+         path = "models"
+         required = false
 
-         [environments.prod.settings]
-         mlops_required = true
+         [environments.dev.settings.mlops]
+         enabled = false
+
+         [environments.prod.settings.mlops]
+         required = true
 
    .. tab-item:: YAML
       :sync: yaml
@@ -87,13 +89,14 @@ that makes training reproducible:
          paths: {input: data, output: data}
          settings:
            random_seed: 42              # seeds random/numpy/torch + ml_context["node_seed"]
-           mlops_path: models           # experiments and model registry live here
-           mlops_required: false
+           mlops:
+             path: models               # experiments and model registry live here
+             required: false
          environments:
            dev:
-             settings: {mlops_enabled: false}      # no tracking while iterating
+             settings: {mlops: {enabled: false}}    # no tracking while iterating
            prod:
-             settings: {mlops_required: true}      # no tracking, no run
+             settings: {mlops: {required: true}}    # no tracking, no run
 
    .. tab-item:: JSON
       :sync: json
@@ -109,18 +112,24 @@ that makes training reproducible:
            },
            "settings": {
              "random_seed": 42,
-             "mlops_path": "models",
-             "mlops_required": false
+             "mlops": {
+               "path": "models",
+               "required": false
+             }
            },
            "environments": {
              "dev": {
                "settings": {
-                 "mlops_enabled": false
+                 "mlops": {
+                   "enabled": false
+                 }
                }
              },
              "prod": {
                "settings": {
-                 "mlops_required": true
+                 "mlops": {
+                   "required": true
+                 }
                }
              }
            }
@@ -374,7 +383,7 @@ Execute the training pipeline using the Ducta CLI:
    # Tracked: the run is logged, and the model registered when it beats the baseline
    ducta start --env prod --pipeline ml_training
 
-The registry lives under ``settings.mlops_path`` (``models/`` here) of the
+The registry lives under ``settings.mlops.path`` (``models/`` here) of the
 environment that ran. ``ducta model`` and ``ducta experiment`` find it through
 ``--env``; without it they look in ``./mlops_data``.
 

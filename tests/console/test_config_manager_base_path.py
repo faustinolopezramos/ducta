@@ -8,7 +8,6 @@ must run inside that project, not the launch directory.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -23,13 +22,6 @@ def _project(root: Path) -> Path:
         "version: 2\nproject: demo\npaths: {input: data, output: data}\n"
     )
     return root
-
-
-@pytest.fixture
-def restore_cwd():
-    before = os.getcwd()
-    yield
-    os.chdir(before)
 
 
 class TestFindingTheProject:

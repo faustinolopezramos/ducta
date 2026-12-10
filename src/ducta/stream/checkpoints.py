@@ -18,11 +18,13 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 """
 
+import os
 import re
+import shutil
 import threading
 import unicodedata
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Set
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set
 
 from loguru import logger  # type: ignore
 
@@ -282,3 +284,175 @@ class CheckpointManager:
         its own, matching the original inline `self._reserved_checkpoints.discard(...)`.
         """
         self._reserved_checkpoints.discard(checkpoint_path)
+
+
+#: What a Spark checkpoint directory contains; a tree with none of these is not one.
+CHECKPOINT_MARKERS = frozenset({"offsets", "commits", "metadata"})
+
+
+def looks_like_checkpoint_tree(directory: Any) -> bool:
+    """Whether *directory* holds Spark checkpoint data, or no data at all.
+
+    A tree of empty folders (a checkpoint directory created for a query that
+    failed before writing anything) qualifies; one with files that are not a
+    checkpoint's does not.
+    """
+    has_files = False
+    for _root, dirs, files in os.walk(directory):
+        if CHECKPOINT_MARKERS & (set(dirs) | set(files)):
+            return True  # stops at the first marker, so a real checkpoint is cheap
+        has_files = has_files or bool(files)
+    return not has_files
+
+
+class _CheckpointCleanupMixin:
+    """``StreamingPipelineManager.clear_pipeline_checkpoints``: find a pipeline's
+    checkpoint trees and delete them, refusing while any of its queries run."""
+
+    if TYPE_CHECKING:
+        context: Any
+        query_manager: Any
+        _lock: Any
+        _running_pipelines: Dict[str, Dict[str, Any]]
+
+        def _get_node_config(self, node_config: Any, idx: int) -> Dict[str, Any]: ...
+        def _has_live_queries(self, execution_id: str) -> bool: ...
+        def is_query_active(self, execution_id: str) -> bool: ...
+
+    _CHECKPOINT_MARKERS = CHECKPOINT_MARKERS
+
+    def _checkpoint_bases_for(self, pipeline_name: str) -> List[str]:
+        """Every base directory under which *pipeline_name*'s checkpoints can live.
+
+        The project-wide default, plus each node's own ``streaming.checkpoint_location``
+        (a node's value is a base too: the pipeline and node names are appended).
+        """
+        bases: List[str] = []
+
+        def add(base: Any) -> None:
+            if isinstance(base, str) and base and base not in bases:
+                bases.append(base)
+
+        try:
+            add(self.query_manager._determine_checkpoint_base(None))
+        except Exception:  # noqa: BLE001 — ignored: one query's failure must not stop the stream manager
+            pass  # no project-wide default configured; node-level ones may exist
+
+        configs: List[Any] = []
+        with self._lock:
+            configs.extend(
+                info.get("pipeline_config")
+                for info in self._running_pipelines.values()
+                if info.get("pipeline_name") == pipeline_name
+            )
+        defined = (get_context_value(self.context, "pipelines_config", {}) or {}).get(pipeline_name)
+        configs.append(defined)
+
+        for config in configs:
+            if not isinstance(config, dict):
+                continue
+            for idx, node in enumerate(config.get("nodes", []) or []):
+                try:
+                    resolved = self._get_node_config(node, idx)
+                except Exception:  # noqa: BLE001 — skipped: one query's failure must not stop the stream manager
+                    continue
+                add(((resolved.get("streaming") or {}).get("checkpoint_location")))
+        return bases
+
+    def _looks_like_checkpoint_tree(self, directory: Any) -> bool:
+        """See :func:`looks_like_checkpoint_tree`."""
+        return looks_like_checkpoint_tree(directory)
+
+    def clear_pipeline_checkpoints(self, pipeline_name: str) -> Dict[str, Any]:
+        """Clear all checkpoint directories for a given pipeline.
+
+        Covers the project default and every node-level ``checkpoint_location``.
+        Checkpoints on cloud storage are not deleted (this manager does not
+        reach it); they are listed under ``manual`` for the caller to remove.
+        """
+        try:
+            with self._lock:
+                candidates = [
+                    eid
+                    for eid, info in self._running_pipelines.items()
+                    if info.get("pipeline_name") == pipeline_name
+                ]
+            # Any execution with a query still up, whatever its status says (a
+            # "stopped" one whose stop failed for a query still writes there).
+            active = [
+                eid
+                for eid in candidates
+                if self.is_query_active(eid) or self._has_live_queries(eid)
+            ]
+            if active:
+                return {
+                    "status": "error",
+                    "message": (
+                        f"Refusing to clear checkpoints: pipeline '{pipeline_name}' has "
+                        f"active execution(s) {active}. Stop them first."
+                    ),
+                }
+
+            bases = self._checkpoint_bases_for(pipeline_name)
+            if not bases:
+                return {"status": "error", "message": "Could not determine checkpoint base"}
+
+            safe_pipeline = self.query_manager._sanitize_path_component(pipeline_name)
+            cleared: List[str] = []
+            manual: List[str] = []
+            refused: List[str] = []
+
+            for base in bases:
+                if CheckpointManager.is_cloud_path(base):
+                    manual.append(f"{base.rstrip('/')}/{safe_pipeline}")
+                    continue
+                local_base = base[len("file://") :] if base.startswith("file://") else base
+                base_resolved = Path(local_base).resolve()
+                target = (base_resolved / safe_pipeline).resolve()
+
+                # Containment check: the resolved target must live strictly under the
+                # checkpoint base. Defends against traversal even if sanitisation changes.
+                if base_resolved not in target.parents:
+                    refused.append(f"{target} (outside its checkpoint base)")
+                    continue
+                if not target.exists():
+                    continue
+                # Defense in depth: only a directory that holds checkpoint data (or
+                # nothing at all) is deleted.
+                if not self._looks_like_checkpoint_tree(target):
+                    refused.append(f"{target} (does not look like a checkpoint directory)")
+                    continue
+                shutil.rmtree(target)
+                cleared.append(str(target))
+                logger.info(f"Cleared checkpoints for pipeline '{pipeline_name}' at {target}")
+
+            result: Dict[str, Any] = {"cleared": cleared}
+            if manual:
+                result["manual"] = manual
+            if refused:
+                result["refused"] = refused
+
+            if refused or (manual and not cleared):
+                problems = refused + [f"{m} (cloud storage: delete it manually)" for m in manual]
+                result.update(
+                    status="error",
+                    message=f"Could not clear every checkpoint of '{pipeline_name}': {problems}",
+                )
+            elif cleared:
+                suffix = f" Delete these on cloud storage yourself: {manual}." if manual else ""
+                result.update(
+                    status="success",
+                    message=f"Cleared all checkpoints for pipeline '{pipeline_name}'.{suffix}",
+                    path=cleared[0],
+                )
+            else:
+                result.update(
+                    status="success",
+                    message=f"No checkpoint directory found for pipeline '{pipeline_name}'",
+                    path=str((Path(bases[0]) / safe_pipeline)),
+                )
+            return result
+
+        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
+            logger.error(f"Failed to clear checkpoints for '{pipeline_name}': {e}")
+            return {"status": "error", "message": str(e)}

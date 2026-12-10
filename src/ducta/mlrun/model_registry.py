@@ -915,7 +915,21 @@ class ModelRegistry:
             )
 
         if policy.compare_to == "baseline":
-            baseline_key = f"baseline_{policy.metric}"
+            from ducta.mlrun.training import short_metric
+
+            # train_with_search records `val_auc`/`test_auc` next to `baseline_auc`:
+            # the policy's metric may carry a partition prefix its baseline has not.
+            baseline_key = next(
+                (
+                    key
+                    for key in (
+                        f"baseline_{policy.metric}",
+                        f"baseline_{short_metric(policy.metric)}",
+                    )
+                    if key in candidate_metrics
+                ),
+                f"baseline_{policy.metric}",
+            )
             if baseline_key not in candidate_metrics:
                 raise PromotionGateError(
                     name,
@@ -927,7 +941,7 @@ class ModelRegistry:
                 )
             passes, message = compare_to_baseline(
                 candidate_metrics,
-                candidate_metrics,
+                {f"baseline_{policy.metric}": candidate_metrics[baseline_key]},
                 policy.metric,
                 min_delta=policy.min_delta,
                 higher_is_better=policy.higher_is_better,

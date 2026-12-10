@@ -85,14 +85,7 @@ class SecureModuleImporter:
                     self.additional_search_paths.append(validated)
 
     def _validate_allowed_prefixes(self, allowed_prefixes: Optional[List[str]]) -> List[str]:
-        """Filter out entries that would defeat the whitelist entirely.
-
-        `"".startswith(prefix)` is only ever True when `prefix` is itself
-        empty — but `module_path.startswith("")` is always True, so an
-        empty (or whitespace-only) prefix silently allowed *any* module
-        path to pass validate_module_path(), even in strict_mode. Same
-        defensive-filtering style as _validate_search_path above.
-        """
+        """Filter out entries that would defeat the whitelist entirely."""
         if not allowed_prefixes:
             return self.DEFAULT_ALLOWED_PREFIXES
 

@@ -925,6 +925,7 @@ class ExecutionCommands:
             logger.success(
                 "Best {}={:.6f} with {}", metric, outcome.best_score, outcome.best_params
             )
+            self._announce_search_winner(search_id, metric, direction)
             if self.config.quiet:
                 # `-q` hid every line of a search, the best trial included; `start -q`
                 # keeps one line, and so does a search.
@@ -946,6 +947,27 @@ class ExecutionCommands:
             return ExitCode.EXECUTION_ERROR.value
         logger.success("Ducta search execution completed successfully")
         return ExitCode.SUCCESS.value
+
+    def _announce_search_winner(self, search_id: str, metric: str, direction: str) -> None:
+        """Which registered version won the search, and the command that promotes it."""
+        from ducta.console.mlops_commands import search_winner
+
+        env = getattr(self.config, "env", None)
+        winner = search_winner(search_id, metric, direction, env, self.config.pipeline)
+        if winner is None:
+            return
+        name, version, score = winner
+        logger.success(
+            "Best model: {} v{} ({}={:.4f}) · promote it with: ducta model promote {} {} "
+            "production{}",
+            name,
+            version,
+            metric,
+            score,
+            name,
+            version,
+            f" -e {env}" if env else "",
+        )
 
     def _run_search_parallel(
         self, exec_obj, strategy, metric: str, base_hyperparams, search_id: str, workers: int

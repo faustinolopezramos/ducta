@@ -43,6 +43,7 @@ from ducta.stream.constants import DEFAULT_STREAMING_CONFIG
 from ducta.stream.context_utils import get_context_value
 from ducta.stream.exceptions import StreamingError
 from ducta.stream.query_manager import TransformationRegistry, single_spec
+from ducta.stream.readers import file_stream_schema_problem
 from ducta.stream.validators import StreamingValidator
 
 ERROR = "error"
@@ -276,9 +277,9 @@ def describe_node(node_config: Dict[str, Any], context: Any, pipeline_name: str)
         plan.issues.append(Issue(ERROR, f"could not resolve the checkpoint: {e}"))
     plan.quality = describe_quality(node_config)
     quarantine = node_config.get("quarantine")
-    if isinstance(quarantine, dict) or plan.quality:
-        from ducta.stream.micro_batch import default_quarantine_path
+    from ducta.stream.micro_batch import default_quarantine_path, quarantines_malformed
 
+    if isinstance(quarantine, dict) or plan.quality or quarantines_malformed(node_config):
         explicit = quarantine.get("path") if isinstance(quarantine, dict) else None
         try:
             plan.quarantine = explicit or default_quarantine_path(context, pipeline_name, name)
@@ -444,6 +445,26 @@ def plan_pipeline(
             )
 
         source = single_spec(cfg, "input")
+        schema_problem = file_stream_schema_problem(source, global_config)
+        if schema_problem:
+            node.issues.append(Issue(ERROR, schema_problem))
+
+        sink = single_spec(cfg, "output")
+        if (
+            isinstance(sink, dict)
+            and str(sink.get("mode") or "").lower() == "merge"
+            and not (sink.get("merge") or {}).get("dedupe_order_by")
+            and str(streaming.get("output_mode") or "append").lower() == "append"
+        ):
+            node.issues.append(
+                Issue(
+                    WARNING,
+                    "merges by key, and a micro-batch holding one key twice (two changes "
+                    "of a row) fails the query; set merge.dedupe_order_by: <column> to "
+                    "keep the latest row per key",
+                )
+            )
+
         if isinstance(source, dict) and str(source.get("format")).lower() in (
             "file_stream",
             "delta_stream",

@@ -519,6 +519,85 @@ def plan_streaming_pipeline_cli(
         return ExitCode.GENERAL_ERROR.value
 
 
+def reset_streaming_pipeline_cli(
+    config: Optional[Union[str, Path]],
+    pipeline: str,
+    env: str = "base",
+    nodes: Optional[list] = None,
+    yes: bool = False,
+    dry_run: bool = False,
+) -> int:
+    """`ducta stream reset`: remove stream nodes' checkpoints so they start from scratch.
+
+    Shows what it removes and asks first (``--yes`` skips the question); refuses while
+    a run of the pipeline is alive. Data, quarantine and journal are kept.
+    """
+    import sys
+
+    from ducta.stream.reset import apply_reset, live_runs, reset_targets
+
+    try:
+        context = _load_streaming_context(config, env)
+        if pipeline not in (context.pipelines_config or {}):
+            known = ", ".join(sorted(context.pipelines_config or {})) or "none"
+            logger.error("Pipeline '{}' not found (pipelines: {})", pipeline, known)
+            return ExitCode.VALIDATION_ERROR.value
+        try:
+            require_streaming_pipeline(context, pipeline)
+        except DuctaError as e:
+            logger.error(e.message)
+            return e.exit_code
+        from ducta.stream.exceptions import StreamingError
+
+        try:
+            targets = reset_targets(context, pipeline, nodes or None)
+        except StreamingError as e:
+            logger.error(e.message)
+            return ExitCode.VALIDATION_ERROR.value
+        running = live_runs(context, pipeline)
+        if running:
+            logger.error(
+                "Pipeline '{}' is running (run {}): stop it first (`ducta stream stop`), "
+                "then reset",
+                pipeline,
+                ", ".join(running),
+            )
+            return ExitCode.VALIDATION_ERROR.value
+
+        print(f"Resetting {len(targets)} stream node(s) of '{pipeline}' ({env}) removes:")
+        for target in targets:
+            print(f"  {target.node}")
+            print(f"    checkpoint  {target.checkpoint}")
+            if target.sink_log:
+                print(f"    sink log    {target.sink_log}")
+        print("Data, quarantine and the stream journal are kept; the next run reads its")
+        print("source from the start (or from the source's startingOffsets/startingVersion).")
+        if dry_run:
+            return ExitCode.SUCCESS.value
+        if not yes:
+            if not sys.stdin.isatty():
+                logger.error("Not a terminal: pass --yes to reset without the question")
+                return ExitCode.VALIDATION_ERROR.value
+            answer = input("Reset? [y/N]: ").strip().lower()
+            if answer not in ("y", "yes"):
+                print("Nothing was removed.")
+                return ExitCode.SUCCESS.value
+
+        result = apply_reset(targets)
+        for path in result.removed:
+            print(f"  removed  {path}")
+        for path in result.missing:
+            print(f"  absent   {path}")
+        for path in result.manual:
+            print(f"  cloud    {path} (delete it yourself)")
+        for problem in result.refused:
+            logger.error("Not removed: {}", problem)
+        return ExitCode.SUCCESS.value if result.ok else ExitCode.VALIDATION_ERROR.value
+    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
+        logger.error("Error resetting streaming pipeline: {}", e)
+        return ExitCode.GENERAL_ERROR.value
+
+
 def get_streaming_pipeline_status_cli(
     config: Optional[Union[str, Path]],
     execution_id: Optional[str] = None,

@@ -126,8 +126,8 @@ metadata:
 #     nodes: say it with `after:`;
 #   * checkpoint_location is a base: each node checkpoints in
 #     <base>/<pipeline>/<node>, so every node can share one base. Keep it under
-#     ${env}: two environments sharing a checkpoint share their progress. Delete
-#     a node's directory to replay its source from the start.
+#     ${env}: two environments sharing a checkpoint share their progress. To
+#     replay a source from the start: `ducta stream reset -p events_stream`.
 description: Ingest a file stream, clean it, and land it as Delta-ready Parquet
 type: streaming
 requires_dates: false        # a stream has no date range: it runs until stopped
@@ -308,8 +308,10 @@ and output are inline paths, not catalog datasets, so Ducta cannot infer it.
 **3. `checkpoint_location` is a base.** Each node checkpoints in
 `<base>/<pipeline>/<node>`, so the nodes share one base safely; keep it under
 `${{env}}`, because two environments sharing a checkpoint share their progress.
-Delete a node's checkpoint directory (`data/dev/_ckpt/events_stream/<node>`) to
-replay its source from the beginning.
+To replay a source from the beginning, run `ducta stream reset -p events_stream`
+(`--node <node>` for one node): it removes the checkpoint and the sink's
+`_spark_metadata` log. Deleting only the checkpoint is not enough: Spark would take
+the replayed batches for ones already written and skip them.
 
 ## A run that finishes: backfills and CI
 

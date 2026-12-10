@@ -107,6 +107,19 @@ Resolve a streaming pipeline and print, per node, what it reads, what it writes,
 | `--transforms-module` | Python module path(s) to import before checking transforms, as for `stream run` |
 | `--output-format` | Output format — one of `table`, `json`; default `table` |
 
+### ducta stream reset
+
+Remove the checkpoint of each stream node (and the batch log of a native file sink), so the next run reads its source from the start: after changing a node's stateful logic, or to reprocess. Data, quarantine and the stream journal are kept. Shows what it removes and asks first; refuses while a run of the pipeline is alive. Cloud paths are listed, not deleted.
+
+| Option | What it does |
+|---|---|
+| `--config`, `-c` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory) |
+| `--pipeline`, `-p` | Pipeline to reset — *(required)* |
+| `--env`, `-e` | Execution environment (base, dev, prod, …) — default `base` |
+| `--node`, `-n` | Reset only this stream node (repeatable; default: every stream node) |
+| `--yes`, `-y` | Do not ask before removing |
+| `--dry-run` | Show what would be removed, remove nothing |
+
 ### ducta stream status
 
 Check streaming pipeline status
@@ -142,7 +155,7 @@ Generate Ducta project templates and boilerplate code
 | `--format` | Format of ducta, catalog and pipeline files (default: yaml, which keeps the explanatory comments; toml and json are the same project without them) — one of `yaml`, `toml`, `json`; default `yaml` |
 | `--no-sample-code` | Do not include sample code in generated template |
 | `--list-templates` | List available templates |
-| `--evidence-level` | How much evidence each run must leave (written to global_config): off = no certificate; record = certificate, a write failure only warns (default); required = a run without its certificate fails; signed = required + HMAC signature, preflight fails without DUCTA_CERTIFICATE_KEY — one of `off`, `record`, `required`, `signed`; default `record` |
+| `--evidence-level` | How much evidence each run must leave (written to global_config): off = no certificate; record = certificate, a write failure only warns (default); required = a run without its certificate fails; signed = required + a signature, preflight fails without DUCTA_CERTIFICATE_KEY or DUCTA_CERTIFICATE_PRIVATE_KEY — one of `off`, `record`, `required`, `signed`; default `record` |
 
 ## ducta config
 
@@ -343,12 +356,13 @@ List the runs of one experiment
 
 | Option | What it does |
 |---|---|
-| `<experiment_id>` | Experiment id (see `experiment list`) — *(required)* |
+| `<experiment_id>` | Experiment name (an ML pipeline's is the pipeline's name) or id — *(required)* |
 | `--storage-path` | MLOps storage path (Optional, auto-discovered by default) |
 | `-e`, `--env` | Project environment to resolve the storage path from (e.g. dev, prod) — auto-discovery requires this |
 | `-p`, `--pipeline` | Pipeline name (schema.pipeline) to resolve a per-pipeline storage path — matches how a real run resolves its own path when no global 'mlops_path' override is set. |
 | `--status` | Only runs in this status — one of `running`, `completed`, `failed`, `scheduled` |
 | `--limit` | Maximum number of runs (newest first) |
+| `--sweep` | Only the trials of one --search or --sweep (its search/sweep id) |
 | `--output-format` | Output format: a text table or JSON (default: rich) — one of `rich`, `json`; default `rich` |
 
 ### ducta experiment show
@@ -369,7 +383,9 @@ Compare the parameters and metrics of runs
 
 | Option | What it does |
 |---|---|
-| `<run_ids>` | Two or more run ids (or unique prefixes) — *(required)* |
+| `<run_ids>` | Run ids (or unique prefixes); or use --last N |
+| `--last` | The newest N runs |
+| `--experiment` | With --last: only this experiment's runs (name or id) |
 | `--storage-path` | MLOps storage path (Optional, auto-discovered by default) |
 | `-e`, `--env` | Project environment to resolve the storage path from (e.g. dev, prod) — auto-discovery requires this |
 | `-p`, `--pipeline` | Pipeline name (schema.pipeline) to resolve a per-pipeline storage path — matches how a real run resolves its own path when no global 'mlops_path' override is set. |

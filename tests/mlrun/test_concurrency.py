@@ -28,9 +28,9 @@ class TestFileLock:
     def test_acquire_and_release(self, tmp_path):
         lock = FileLock(tmp_path / "x.lock")
         assert lock.acquire() is True
-        assert lock.is_acquired is True
+        assert lock.lock_file.exists()
         lock.release()
-        assert lock.is_acquired is False
+        assert not lock.lock_file.exists()
 
     def test_mutual_exclusion(self, tmp_path):
         p = tmp_path / "x.lock"
@@ -56,7 +56,7 @@ class TestFileLockContextManager:
     def test_context_manager_acquires_and_releases(self, tmp_path):
         p = tmp_path / "cm.lock"
         with file_lock(p) as lock:
-            assert lock.is_acquired is True
+            assert lock.lock_file.exists()
         assert not p.exists()
 
 
@@ -137,4 +137,4 @@ class TestLockManagerCleanup:
         assert lock.acquire() is True
         manager = get_lock_manager()
         manager._cleanup_all()  # must not raise
-        assert lock.is_acquired is False
+        assert not lock.lock_file.exists()

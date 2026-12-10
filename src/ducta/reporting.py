@@ -20,7 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 
 from __future__ import annotations
 
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from loguru import logger
 
@@ -62,6 +62,11 @@ class RunReporter:
             )
             logger.info("{} {} {:.2f}s {}", status, node, seconds, written)
 
+    def models_registered(self, entries: Sequence[Dict[str, Any]]) -> None:
+        """One line per model version a training node registered (or found unchanged)."""
+        for entry in entries:
+            logger.info(describe_registered_model(entry))
+
     def quality_report(self, report: Any) -> bool:
         """Show *report* the reporter's way; False leaves it to the quality engine."""
         return False
@@ -69,6 +74,28 @@ class RunReporter:
     def quality_summary(self, reports: Sequence[Any]) -> bool:
         """Show *reports* the reporter's way; False leaves it to the quality engine."""
         return False
+
+
+def describe_registered_model(entry: Dict[str, Any]) -> str:
+    """``Model churn-model v2 → production · val_auc 0.935`` for one registration."""
+    name, version = entry.get("name"), entry.get("version")
+    if entry.get("unchanged"):
+        where = f"unchanged: same artifact as v{version}"
+    elif entry.get("promoted_to"):
+        where = f"→ {entry['promoted_to']}"
+    elif entry.get("promotion_refused"):
+        where = f"staging (not promoted: {entry['promotion_refused']})"
+    else:
+        where = "registered"
+    metrics = entry.get("metrics") or {}
+    usual = ("val_auc", "val_f1", "val_rmse", "val_mae", "val_r2", "val_accuracy")
+    validation = sorted(
+        (k for k in metrics if k.startswith("val_")),
+        key=lambda k: usual.index(k) if k in usual else len(usual),
+    )
+    shown = validation[:2] or list(metrics)[:2]
+    scores = " · ".join(f"{k} {float(metrics[k]):.3f}" for k in shown)
+    return f"Model {name} v{version} {where}" + (f" · {scores}" if scores else "")
 
 
 _reporter: RunReporter = RunReporter()

@@ -62,9 +62,8 @@ def resolve_checks_config(
 
     profile = profiles.get(profile_name)
     if profile is None:
-        # A typo'd profile name used to just fall back to the node's own
-        # checks with a warning — silently dropping every check the profile
-        # was meant to add, with no visible failure anywhere.
+        # An error, not a fallback to the node's own checks: that would silently
+        # drop every check the profile was meant to add.
         raise QualityConfigError(
             f"Quality profile '{profile_name}' not found. "
             f"Available profiles: {sorted(profiles.keys()) or 'none configured'}"
@@ -91,8 +90,8 @@ def apply_auto_tune(
     """Apply a profile's ``auto_tune`` proposed score_threshold to a gate config.
 
     Only where nobody chose one: a ``score_threshold`` written on the node's gate or
-    on the global gate is kept. auto_tune used to replace it, so a deliberate
-    ``0.95`` became the history's ``0.475``.
+    on the global gate is kept: a deliberate ``0.95`` must not become the
+    history's ``0.475``.
 
     Returns *gate_cfg* unchanged (same object) unless the profile has
     ``auto_tune: true``, a *dataset_name*/*storage* are available to look up

@@ -41,6 +41,10 @@ class Stack:
     pandas: Optional[str] = None
     delta: Optional[str] = None
     java: Optional[int] = None
+    #: databricks-connect ships its own ``pyspark`` and ``delta`` packages.
+    databricks_connect: Optional[str] = None
+    #: Why ``import delta.tables`` failed, when delta-spark is installed.
+    delta_import_error: Optional[str] = None
 
 
 def _major(version: Optional[str]) -> int:
@@ -81,10 +85,24 @@ def problems(stack: Stack) -> List[str]:
             f"pandas {stack.pandas} with PySpark: a missing text value reaches Spark as the "
             "string 'NaN', with no error. Ducta supports pandas 2: pip install 'pandas<3'."
         )
+    if stack.pyspark and stack.databricks_connect:
+        found.append(
+            f"databricks-connect {stack.databricks_connect} and PySpark {stack.pyspark} are "
+            "both installed: databricks-connect writes its own `pyspark` and `delta` packages "
+            "over theirs, so local Spark and Delta break. Use one per environment: "
+            "pip uninstall databricks-connect (local Spark), or pip uninstall pyspark "
+            "delta-spark and reinstall databricks-connect (Databricks)."
+        )
     if stack.pyspark and stack.delta and _major(stack.delta) != spark:
         found.append(
             f"delta-spark {stack.delta} is for Spark {_major(stack.delta)}.x but PySpark is "
             f"{stack.pyspark}: pip install 'ducta[delta]' installs the matching pair."
+        )
+    elif stack.delta and stack.delta_import_error:
+        found.append(
+            f"delta-spark {stack.delta} is installed but does not import "
+            f"({stack.delta_import_error}): Delta reads and write_mode 'merge' will fail. "
+            "Reinstall the pair in a clean environment: pip install 'ducta[spark,delta]'."
         )
     return found
 
@@ -157,15 +175,28 @@ def _java_major() -> Optional[int]:
     return int(major) if major.isdigit() else None
 
 
+def _delta_import_error() -> Optional[str]:
+    """Why ``import delta.tables`` fails here, or None when it imports."""
+    try:
+        import delta.tables  # type: ignore  # noqa: F401
+    except Exception as e:  # noqa: BLE001 — reported as a stack problem, not raised
+        return f"{type(e).__name__}: {e}"
+    return None
+
+
 def detect() -> Stack:
-    """The installed stack. Java is only looked for when PySpark is installed."""
+    """The installed stack. Java is only looked for when PySpark is installed, and
+    Delta is only imported when delta-spark and PySpark both are."""
     pyspark = _version("pyspark")
+    delta = _version("delta-spark")
     return Stack(
         python=(sys.version_info.major, sys.version_info.minor),
         pyspark=pyspark,
         pandas=_version("pandas"),
-        delta=_version("delta-spark"),
+        delta=delta,
         java=_java_major() if pyspark else None,
+        databricks_connect=_version("databricks-connect"),
+        delta_import_error=_delta_import_error() if pyspark and delta else None,
     )
 
 

@@ -224,8 +224,27 @@ def _promotion_stage(stage_name: str) -> Any:
         ) from e
 
 
-def _record_registration(ml_context: Any, name: str, version: Any, result: Dict[str, Any]) -> None:
-    """Note the registered version on the node's ml_context, for the run certificate."""
+def _same_as_latest(registry: Any, name: str, artifact: Path) -> Any:
+    """The newest version of *name* when *artifact* is byte for byte the same, else None."""
+    from ducta.mlrun.serving import artifact_digest
+
+    try:
+        latest = registry.get_model_version(name)
+    except Exception:  # noqa: BLE001 — no version yet (or an unreadable one): register
+        return None
+    registered = getattr(latest, "artifact_sha256", None)
+    return latest if registered and registered == artifact_digest(artifact) else None
+
+
+def _record_registration(
+    ml_context: Any,
+    name: str,
+    version: Any,
+    result: Dict[str, Any],
+    metrics: Optional[Mapping[str, Any]] = None,
+) -> None:
+    """Note the registered version on the node's ml_context: for the run certificate and
+    the run's closing summary."""
     registered = _ctx_get(ml_context, "registered_models")
     if not isinstance(registered, list):
         return
@@ -236,6 +255,8 @@ def _record_registration(ml_context: Any, name: str, version: Any, result: Dict[
             "uri": version.artifact_uri,
             "sha256": getattr(version, "artifact_sha256", None),
             "promoted_to": result.get("promoted_to"),
+            "unchanged": bool(result.get("unchanged")),
+            "metrics": dict(metrics or {}),
             **(
                 {"promotion_refused": result["promotion_refused"]}
                 if result.get("promotion_refused")
@@ -315,8 +336,31 @@ def persist_model(
         # pickle and succeed: the registry never got the model, and a serving node
         # kept scoring with the previous Production version. The local copy below is
         # for projects without a registry.
+        trial = _ctx_get(ml_context, "sweep_id")
         with tempfile.TemporaryDirectory() as tmp:
             artifact, artifact_type, _ = _write_artifact(model, framework, native, Path(tmp), name)
+            # A search's trial always gets its own version: `search_winner` finds a
+            # search's models by their sweep_id tag, which an older version lacks.
+            unchanged = None if trial else _same_as_latest(registry, name, artifact)
+            if unchanged is not None:
+                # A retrain on the same data, code and hyperparameters: the registry
+                # already holds this model, and a copy of it would only be noise.
+                logger.info(
+                    "Model '{}' unchanged: same artifact as v{} — not registered again",
+                    name,
+                    unchanged.version,
+                )
+                kept: Dict[str, Any] = {
+                    "artifact_uri": unchanged.artifact_uri,
+                    "version": unchanged.version,
+                    "unchanged": True,
+                }
+                current = getattr(unchanged.metadata.stage, "value", unchanged.metadata.stage)
+                # Already where it was asked to go: promoting it again would only log it.
+                if promote and current != _promotion_stage(promote).value:
+                    kept.update(_promote(registry, mlops_context, name, unchanged.version, promote))
+                _record_registration(ml_context, name, unchanged, kept, metrics)
+                return kept
             version = registry.register_model(
                 name=name,
                 artifact_path=str(artifact),
@@ -328,6 +372,9 @@ def persist_model(
                 input_schema=resolved_input_schema,
                 output_schema=resolved_output_schema,
                 experiment_run_id=run_id,
+                # A trial of a search: `ducta model list` marks it, and the search's
+                # summary says which trial's version won.
+                tags={"sweep_id": str(trial)} if trial else None,
             )
             logger.info(
                 "Registered model '{}' v{} in registry (uri={})",
@@ -339,7 +386,6 @@ def persist_model(
                 "artifact_uri": version.artifact_uri,
                 "version": version.version,
             }
-            trial = _ctx_get(ml_context, "sweep_id")
             if promote and trial:
                 logger.info(
                     "Model '{}' v{} is a trial of {}: registered, not promoted — promote "
@@ -351,7 +397,7 @@ def persist_model(
                 result.update({"promoted_to": None, "promotion_skipped": f"trial of {trial}"})
             elif promote:
                 result.update(_promote(registry, mlops_context, name, version.version, promote))
-            _record_registration(ml_context, name, version, result)
+            _record_registration(ml_context, name, version, result, metrics)
             return result
 
     if promote:

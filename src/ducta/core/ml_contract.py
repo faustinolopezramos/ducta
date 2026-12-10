@@ -16,20 +16,6 @@ License for the specific language governing permissions and limitations
 under the License.
 
 SPDX-License-Identifier: Apache-2.0
-
-The ML contract between a pipeline file and a node: what split a node receives,
-where it came from, and which nodes are bound to apply it.
-
-A train/test split written in YAML is a promise about the data a model was fitted
-and scored on. Ducta delivers it to the node as ``ml_context.split``, but only the
-node's own code can apply it (``ducta.mlrun.split_dataframe``). These rules decide
-who must keep the promise, so that one who does not is an error instead of a model
-trained on a partition nobody declared:
-
-* A ``split:`` on a node is that node's; it overrides the pipeline's.
-* A ``split:`` on the pipeline is for the nodes that fit or score a model — those
-  with ``ml_stage: training`` or ``evaluation``. A feature-engineering node receives
-  it too (it may want to know), but is not bound to apply it.
 """
 
 from __future__ import annotations
@@ -38,10 +24,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from ducta.core.errors import ExecutionError
 
-#: Stages whose nodes fit or score a model, and so must apply the pipeline's split.
 SPLIT_STAGES = frozenset({"training", "evaluation"})
-
-#: ``settings.split_enforcement`` values.
 SPLIT_ENFORCEMENT = ("error", "warn")
 
 

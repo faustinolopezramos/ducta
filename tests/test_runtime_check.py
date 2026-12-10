@@ -144,3 +144,38 @@ def test_config_warnings_reads_the_installed_pyspark(monkeypatch):
     monkeypatch.setattr(runtime_check, "local_zone", lambda: "UTC")
     found = runtime_check.config_warnings({})
     assert any(ANSI in w for w in found) and any("(UTC)" in w for w in found)
+
+
+# ── Packages that overwrite each other ─────────────────────────────────────────
+# Seen 2026-12-09: databricks-connect 14.3 installed next to pyspark 4.1.1 and
+# delta-spark 4.3.1 had replaced their `pyspark` and `delta` files; `import delta`
+# failed with "cannot import name '_to_seq'", and the merge said to install
+# delta-spark, which was installed.
+
+
+def test_databricks_connect_next_to_pyspark_is_named():
+    found = _one(Stack(python=(3, 13), pyspark="4.1.1", java=17, databricks_connect="14.3.22"))
+    assert "databricks-connect 14.3.22" in found and "pip uninstall databricks-connect" in found
+
+
+def test_databricks_connect_alone_is_fine():
+    assert problems(Stack(python=(3, 13), databricks_connect="14.3.22")) == []
+
+
+def test_a_delta_that_does_not_import_says_why():
+    stack = Stack(
+        python=(3, 13),
+        pyspark="4.1.1",
+        delta="4.3.1",
+        java=17,
+        delta_import_error="ImportError: cannot import name '_to_seq'",
+    )
+    found = _one(stack)
+    assert "delta-spark 4.3.1 is installed but does not import" in found
+    assert "_to_seq" in found
+
+
+def test_delta_is_only_imported_when_delta_and_pyspark_are_installed(monkeypatch):
+    monkeypatch.setattr(runtime_check, "_version", lambda name: None)
+    monkeypatch.setattr(runtime_check, "_delta_import_error", lambda: pytest.fail("imported delta"))
+    assert runtime_check.detect().delta_import_error is None

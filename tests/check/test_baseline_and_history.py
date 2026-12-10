@@ -92,7 +92,7 @@ def test_incremental_volume_ignores_blocked_and_failed_runs():
     adapter = DFAdapter(pd.DataFrame({"a": range(300)}))
     result = IncrementalVolumeCheck().run(None, _config(_history=history), adapter, None)
     assert not result.passed
-    assert result.details["historical_mean"] == 1000.0
+    assert result.details["historical_median"] == 1000.0
 
 
 def test_get_score_does_not_invent_a_sanity_score(tmp_path):

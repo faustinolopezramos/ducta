@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from loguru import logger  # type: ignore
 
-from ducta.check import QualityOutputPath
 from ducta.gate.validators import is_safe_path_segment
 from ducta.setting.environments import normalize_environment
 from ducta.setting.exceptions import ConfigLoadError, ConfigValidationError
@@ -37,6 +36,7 @@ from ducta.setting.validators import (
 )
 
 if TYPE_CHECKING:  # mlrun imports setting at module level: importing it here made a cycle
+    from ducta.check import QualityOutputPath
     from ducta.mlrun.hyperparams import HyperparamConfig
 
 
@@ -484,7 +484,7 @@ class Context(MLConfigMixin):
         """Get pipeline raw configs filtered by type. Delegates to PipelineManager."""
         return self._pipeline_manager.get_pipelines_by_type(pipeline_type)
 
-    def add_quality_output_path(self, path: QualityOutputPath) -> None:
+    def add_quality_output_path(self, path: "QualityOutputPath") -> None:
         """Track a persisted quality report so pipeline-end aggregation can find it."""
         self.quality_output_paths.append(path)
         logger.debug(

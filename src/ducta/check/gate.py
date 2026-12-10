@@ -22,7 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger  # type: ignore
 
@@ -72,6 +72,75 @@ class GateResult:
         }
 
 
+def _limits(cfg: Dict[str, Any], gate_name: str) -> Tuple[int, int, float, float]:
+    """``(max_errors, max_warnings, min_pass_rate, score_threshold)`` of a gate config.
+
+    Each is independent and off by default except ``max_errors: 0``: the
+    out-of-the-box gate means exactly one thing, any ERROR blocks. A malformed
+    value (``max_errors: null``) is a QualityConfigError: a declared gate fails
+    closed, it never passes silently.
+    """
+    try:
+        return (
+            int(cfg.get("max_errors", 0)),
+            int(cfg.get("max_warnings", -1)),
+            float(cfg.get("min_pass_rate", 0.0)),
+            float(cfg.get("score_threshold", 0.0)),
+        )
+    except (TypeError, ValueError) as e:
+        raise QualityConfigError(
+            f"Invalid quality gate config for '{gate_name}': {e}. "
+            "'max_errors'/'max_warnings' must be integers, "
+            "'min_pass_rate'/'score_threshold' must be numbers."
+        ) from e
+
+
+def _behavior(cfg: Dict[str, Any], gate_name: str) -> GateBehavior:
+    """The gate's ``behavior``; an unknown one falls back to ``skip_downstream``."""
+    raw = str(cfg.get("behavior", GateBehavior.SKIP_DOWNSTREAM.value))
+    try:
+        return GateBehavior(raw)
+    except ValueError:
+        logger.warning(
+            "Unknown gate behavior '{}' for gate '{}'; falling back to '{}'. "
+            "Valid values: skip_downstream, stop_all, warn_only.",
+            raw,
+            gate_name,
+            GateBehavior.SKIP_DOWNSTREAM.value,
+        )
+        return GateBehavior.SKIP_DOWNSTREAM
+
+
+def _broken_rules(
+    report: QualityReport,
+    score: float,
+    limits: Tuple[int, int, float, float],
+    required_checks: List[str],
+) -> List[Tuple[str, bool]]:
+    """Each rule the report breaks, in order, with whether it blocks (else it warns)."""
+    max_errors, max_warnings, min_pass_rate, score_threshold = limits
+    broken: List[Tuple[str, bool]] = []
+    errors, warnings = report.errors_count, report.warnings_count
+    if max_errors >= 0 and errors > max_errors:
+        broken.append((f"{errors} ERROR failure(s) exceed max_errors {max_errors}", True))
+    if max_warnings >= 0 and warnings > max_warnings:
+        broken.append((f"{warnings} WARNING failure(s) exceed max_warnings {max_warnings}", False))
+    if min_pass_rate > 0 and report.results:
+        pass_rate = sum(1 for r in report.results if r.passed) / len(report.results)
+        if pass_rate < min_pass_rate:
+            broken.append((f"Pass rate {pass_rate:.4f} below min_pass_rate {min_pass_rate}", True))
+    if score_threshold > 0 and score < score_threshold:
+        broken.append((f"Score {score:.4f} below score_threshold {score_threshold}", True))
+    # A required check must pass; one that did not run also blocks.
+    outcome = {r.check_name: r.passed for r in report.results}
+    for check_name in required_checks:
+        if check_name not in outcome:
+            broken.append((f"Required check '{check_name}' did not run", True))
+        elif not outcome[check_name]:
+            broken.append((f"Required check '{check_name}' failed", True))
+    return broken
+
+
 class QualityGateEvaluator:
     """Evaluates quality gates based on report scores and thresholds."""
 
@@ -102,8 +171,7 @@ class QualityGateEvaluator:
         node_gate_cfg: Optional[Dict[str, Any]] = None,
         global_gate_cfg: Optional[Dict[str, Any]] = None,
     ) -> Optional[GateResult]:
-        """Evaluate a gate from combined configuration."""
-        # Merge configs (node takes precedence)
+        """The gate's decision on *report*: the node's config over the global one."""
         cfg = (global_gate_cfg or {}).copy()
         if node_gate_cfg and isinstance(node_gate_cfg, dict):
             cfg.update(node_gate_cfg)
@@ -112,87 +180,15 @@ class QualityGateEvaluator:
             return None
 
         gate_name = cfg.get("gate_name") or cfg.get("name") or "quality_gate"
-        weights = cfg.get("score_weights") or {}
-        # Coerced under one try/except so a malformed value (e.g. `max_errors:
-        # null` — a plausible typo when someone means "disable this") raises a
-        # clear, catchable QualityConfigError instead of a raw TypeError/
-        # ValueError. The caller (engine.py) must not swallow this: a gate the
-        # user explicitly configured has to fail closed, not silently pass,
-        # when it can't be evaluated.
-        try:
-            max_errors = int(cfg.get("max_errors", 0))
-            max_warnings = int(cfg.get("max_warnings", -1))
-            # Default 0.0 = off. It used to default to 1.0, which contradicted
-            # `max_warnings: -1` sitting right above it: the pass rate counts
-            # every failed check regardless of severity, so a gate configured
-            # with nothing but `enabled: true` blocked on the very warnings the
-            # other knob declared tolerable. Each knob is now independent, and
-            # the out-of-the-box gate means exactly one thing: any ERROR blocks.
-            min_pass_rate = float(cfg.get("min_pass_rate", 0.0))
-            score_threshold = float(cfg.get("score_threshold", 0.0))
-        except (TypeError, ValueError) as e:
-            raise QualityConfigError(
-                f"Invalid quality gate config for '{gate_name}': {e}. "
-                "'max_errors'/'max_warnings' must be integers, "
-                "'min_pass_rate'/'score_threshold' must be numbers."
-            ) from e
-        required_checks = cfg.get("required_checks") or []
-        raw_behavior = str(cfg.get("behavior", GateBehavior.SKIP_DOWNSTREAM.value))
-        try:
-            behavior = GateBehavior(raw_behavior)
-        except ValueError:
-            logger.warning(
-                "Unknown gate behavior '{}' for gate '{}'; falling back to '{}'. "
-                "Valid values: skip_downstream, stop_all, warn_only.",
-                raw_behavior,
-                gate_name,
-                GateBehavior.SKIP_DOWNSTREAM.value,
-            )
-            behavior = GateBehavior.SKIP_DOWNSTREAM
-
-        # Compute score
-        score = cls.compute_score(report, weights)
-
-        # Evaluate rules
-        triggered = []
-        action = GateAction.PASS
-        passed = True
-
-        def _block(rule: str) -> None:
-            nonlocal action, passed
-            action = GateAction.BLOCK
-            passed = False
-            triggered.append(rule)
-
-        def _warn(rule: str) -> None:
-            nonlocal action
-            if action != GateAction.BLOCK:
-                action = GateAction.WARN
-            triggered.append(rule)
-
-        errors = report.errors_count
-        warnings = report.warnings_count
-        if max_errors >= 0 and errors > max_errors:
-            _block(f"{errors} ERROR failure(s) exceed max_errors {max_errors}")
-
-        if max_warnings >= 0 and warnings > max_warnings:
-            _warn(f"{warnings} WARNING failure(s) exceed max_warnings {max_warnings}")
-
-        if min_pass_rate > 0 and report.results:
-            pass_rate = sum(1 for r in report.results if r.passed) / len(report.results)
-            if pass_rate < min_pass_rate:
-                _block(f"Pass rate {pass_rate:.4f} below min_pass_rate {min_pass_rate}")
-
-        if score_threshold > 0 and score < score_threshold:
-            _block(f"Score {score:.4f} below score_threshold {score_threshold}")
-
-        # required_checks must pass; a missing check also blocks.
-        for check_name in required_checks:
-            res = next((r for r in report.results if r.check_name == check_name), None)
-            if res is None:
-                _block(f"Required check '{check_name}' did not run")
-            elif not res.passed:
-                _block(f"Required check '{check_name}' failed")
+        score = cls.compute_score(report, cfg.get("score_weights") or {})
+        broken = _broken_rules(
+            report, score, _limits(cfg, gate_name), cfg.get("required_checks") or []
+        )
+        blocks = [rule for rule, blocking in broken if blocking]
+        passed = not blocks
+        action = GateAction.BLOCK if blocks else GateAction.WARN if broken else GateAction.PASS
+        triggered = [rule for rule, _ in broken]
+        behavior = _behavior(cfg, gate_name)
 
         return GateResult(
             gate_name=gate_name,
@@ -205,3 +201,28 @@ class QualityGateEvaluator:
             behavior=behavior,
             failed_checks=sorted({r.check_name for r in report.results if not r.passed}),
         )
+
+
+def score_and_gate(
+    report: QualityReport,
+    node_gate_cfg: Optional[Dict[str, Any]] = None,
+    global_gate_cfg: Optional[Dict[str, Any]] = None,
+) -> Optional[GateResult]:
+    """Score *report* and decide its gate: the one place both quality phases do it.
+
+    The score weighs each check by the gate's ``score_weights`` (the node's over the
+    global ones; none: every check weighs 1). A gate that is declared and enabled is
+    evaluated, marks the report as decided by it and is returned; otherwise ``None``.
+    A gate that cannot be evaluated raises: the node fails closed.
+    """
+    merged = dict(global_gate_cfg or {})
+    if isinstance(node_gate_cfg, dict):
+        merged.update(node_gate_cfg)
+    report.score = QualityGateEvaluator.compute_score(report, merged.get("score_weights") or {})
+    result = QualityGateEvaluator.from_config(
+        report, node_gate_cfg=node_gate_cfg, global_gate_cfg=global_gate_cfg
+    )
+    if result is not None:
+        report.score = result.score
+        report.gate_decided = True
+    return result

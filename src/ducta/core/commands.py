@@ -306,7 +306,7 @@ class MLNodeCommand(NodeCommand):
 
         try:
             logger.info(
-                f"Executing ML node '{self.node_name}' with model version: {self.model_version}"
+                f"Executing ML node '{self.node_name}' (pipeline model_version {self.model_version})"
             )
             logger.info(f"Description: {self.description}")
 

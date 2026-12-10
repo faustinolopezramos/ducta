@@ -113,13 +113,7 @@ def run_node_in_process(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _worker_mlops_context(context: Any, pipeline_name: Optional[str]) -> Any:
-    """The registry and tracker of the parent's run, rebuilt in the worker.
-
-    The parent tracks the run (``mlops_run_id``); the worker had no MLOps context, so
-    ``persist_model`` found no registry, wrote a local pickle and never registered
-    or promoted the model. Built from the worker's Context, which carries the
-    parent's ``mlops_path`` (a reproduction's scratch store included).
-    """
+    """The registry and tracker of the parent's run, rebuilt in the worker."""
     from ducta.mlrun.config import MLOpsContext
 
     mlops = MLOpsContext.from_context(context, pipeline_name=pipeline_name)
@@ -143,11 +137,7 @@ def build_node_payload(
     output_path: Optional[str] = None,
     overrides: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Build the picklable payload for one node run.
-
-    ``overrides`` is :func:`ducta.core.worker_bootstrap.capture_run_overrides` of the
-    parent's Context: what the run changed after loading it.
-    """
+    """Build the picklable payload for one node run."""
     safe_ml_info = {
         key: value
         for key, value in (ml_info or {}).items()
@@ -166,8 +156,6 @@ def build_node_payload(
             "project_name",
             "sweep_id",
             "sweep_index",
-            # The parent's tracked run: the worker logs to it and registers in its
-            # registry (a plain string; the integration object does not pickle).
             "mlops_run_id",
         }
     }
@@ -186,12 +174,7 @@ def build_node_payload(
 
 
 def run_node_in_child(payload: Dict[str, Any], conn: Any) -> None:
-    """Entry point of a dedicated node process: run the node, send the outcome.
-
-    One process per node (rather than a shared pool) is what lets a timed-out
-    node be terminated: a pool worker cannot be killed without killing the
-    pool, and every other node running in it.
-    """
+    """Entry point of a dedicated node process: run the node, send the outcome."""
     try:
         conn.send(run_node_in_process(payload))
     finally:

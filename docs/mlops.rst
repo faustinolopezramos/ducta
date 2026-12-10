@@ -15,8 +15,8 @@ Configuration
 -------------
 
 Ducta turns tracking on automatically for ``ml``-type pipelines — you don't call
-any setup function in your code. Three keys under ``settings`` in ``ducta.yaml``
-steer it:
+any setup function in your code. One block, ``settings.mlops`` in ``ducta.yaml``,
+steers it:
 
 .. list-table::
    :widths: 30 15 55
@@ -25,23 +25,30 @@ steer it:
    * - Key
      - Default
      - Description
-   * - ``mlops_enabled``
+   * - ``enabled``
      - auto
      - ``true`` or ``false`` forces tracking on or off. Left out, tracking is on
-       when the pipeline being run has an ML node. ``settings.mlops.enabled`` is
-       the same switch; when both are written, the nested one wins.
-   * - ``mlops_required``
+       when the pipeline being run has an ML node.
+   * - ``required``
      - ``false``
      - ``true`` aborts the run if tracking cannot start; ``false`` logs a warning
        and runs without it.
-   * - ``mlops_path``
+   * - ``path``
      - see below
      - Directory that holds the experiments and the model registry.
+   * - ``promotion_policy``
+     - none
+     - What a version needs to reach production (see `Model Registry`_).
+   * - ``gc``
+     - none
+     - What ``ducta model gc`` keeps: ``max_versions_per_model``,
+       ``model_retention_days``.
 
-Without ``mlops_path``, each pipeline keeps its tracking next to its data, in
+Without ``path``, each pipeline keeps its tracking next to its data, in
 ``<paths.output>/<env>/<schema>/<folder>/experiment_tracking`` and
 ``.../model_registry`` — for the pipeline ``ml.student_risk``, that is
-``data/dev/ml/student_risk/``.
+``data/dev/ml/student_risk/``. An environment overrides only the keys it writes: the
+``promotion_policy`` of the base project still applies in ``prod`` below.
 
 .. tab-set::
    :sync-group: ducta-format
@@ -59,15 +66,16 @@ Without ``mlops_path``, each pipeline keeps its tracking next to its data, in
          input = "data"
          output = "data"
 
-         [settings]
-         mlops_path = "models"
-         mlops_required = false
+         [settings.mlops]
+         path = "models"
+         required = false
+         promotion_policy = {metric = "val_auc", compare_to = "current_production", min_delta = 0.0}
 
-         [environments.dev.settings]
-         mlops_enabled = false
+         [environments.dev.settings.mlops]
+         enabled = false
 
-         [environments.prod.settings]
-         mlops_required = true
+         [environments.prod.settings.mlops]
+         required = true
 
    .. tab-item:: YAML
       :sync: yaml
@@ -79,13 +87,15 @@ Without ``mlops_path``, each pipeline keeps its tracking next to its data, in
          project: churn
          paths: {input: data, output: data}
          settings:
-           mlops_path: models           # one registry for every pipeline of the project
-           mlops_required: false
+           mlops:
+             path: models           # one registry for every pipeline of the project
+             required: false
+             promotion_policy: {metric: val_auc, compare_to: current_production, min_delta: 0.0}
          environments:
            dev:
-             settings: {mlops_enabled: false}      # fast iteration, no tracking
+             settings: {mlops: {enabled: false}}    # fast iteration, no tracking
            prod:
-             settings: {mlops_required: true}      # no tracking, no run
+             settings: {mlops: {required: true}}    # no tracking, no run
 
    .. tab-item:: JSON
       :sync: json
@@ -100,18 +110,29 @@ Without ``mlops_path``, each pipeline keeps its tracking next to its data, in
              "output": "data"
            },
            "settings": {
-             "mlops_path": "models",
-             "mlops_required": false
+             "mlops": {
+               "path": "models",
+               "required": false,
+               "promotion_policy": {
+                 "metric": "val_auc",
+                 "compare_to": "current_production",
+                 "min_delta": 0.0
+               }
+             }
            },
            "environments": {
              "dev": {
                "settings": {
-                 "mlops_enabled": false
+                 "mlops": {
+                   "enabled": false
+                 }
                }
              },
              "prod": {
                "settings": {
-                 "mlops_required": true
+                 "mlops": {
+                   "required": true
+                 }
                }
              }
            }
@@ -119,13 +140,13 @@ Without ``mlops_path``, each pipeline keeps its tracking next to its data, in
 
 .. note::
 
-   ``settings.mlops`` holds only ``enabled`` (the same switch as ``mlops_enabled``),
-   ``promotion_policy`` (see `Model Registry`_), ``gc`` (what ``ducta model gc``
-   keeps: ``max_versions_per_model``, ``model_retention_days``) and ``storage_path``
-   (where ``ducta experiment``/``ducta model`` look when no ``mlops_path`` resolves). Any
-   other key is an error that says where it goes — ``settings.mlops.required`` is
-   ``settings.mlops_required``; the backend and its tuning are the environment
-   variables below.
+   The flat keys ``settings.mlops_enabled``, ``settings.mlops_required`` and
+   ``settings.mlops_path`` still work, as aliases of ``mlops.enabled``,
+   ``mlops.required`` and ``mlops.path``. Both forms with different values are an
+   error that names them: which one wins would be a guess. ``mlops.storage_path`` is
+   where ``ducta experiment``/``ducta model`` look when no ``path`` resolves. Any
+   other key is an error; the backend and its tuning are the environment variables
+   below.
 
 **Tuning knobs, through the environment.** The retention, buffering, retry and
 backend options of the MLOps module are read from environment variables by
@@ -433,7 +454,7 @@ bound to apply it, **whether it did**, its model version and its hyperparameters
 split is recorded as applied only when the node really called ``split_dataframe``.
 
 **MLflow.** A model, metric or artifact that fails to reach MLflow is logged as an
-error. With ``settings.mlflow.required: true`` (or ``mlops_required: true``) it fails
+error. With ``settings.mlflow.required: true`` (or ``mlops.required: true``) it fails
 the node instead, so a run never reports success without the model it was meant to log.
 
 Tracking Inside a Node
@@ -498,11 +519,9 @@ steps, so the node is only the model:
            df.drop(columns="churned"),
            df["churned"],
            ml_context,
-           task="classification",
-           scoring="roc_auc",
-           baseline_metric="auc_roc",       # the gate: beat the trivial predictor...
+           task="classification",           # the objective (val_auc) is in hyperparams.yaml
+           baseline_metric="auc",           # the gate: beat the trivial predictor...
            min_delta=0.05,                  # ...by at least this much
-           extra_baselines={"baseline_auc_roc": 0.5},
            name="churn_model",              # registers the model; leave out to skip
        )
        return result.metrics_frame()
@@ -534,17 +553,27 @@ What comes from the pipeline file, and what an argument overrides:
    * - Folds and seed
      - ``ml_context.cv_folds`` and ``ml_context.node_seed`` (deterministic per node).
    * - The scorer
-     - ``scoring``, or the objective's ``metric`` in the search configuration. It is an
-       sklearn scorer name, so a loss is written ``neg_mean_squared_error``.
+     - ``scoring``, or the objective's ``metric`` in the search configuration, named as
+       the pipeline names it: ``val_auc``, ``auc`` or ``roc_auc`` score ROC AUC;
+       ``val_f1``/``f1``, ``accuracy``, ``precision``, ``recall``, ``rmse``, ``mae``,
+       ``mse`` and ``r2`` work the same way (macro-averaged on a multiclass target),
+       and any sklearn scorer name passes as it is. Any other name is a
+       ``ConfigurationError`` that lists these, before anything is fitted.
 
-The metrics are ``accuracy``, ``f1``, ``precision``, ``recall`` and, for a binary target
-with ``predict_proba``, ``auc_roc`` (classification), or ``rmse``, ``mae`` and ``r2``
-(regression), measured on the held-out rows. The search's own score is logged as
-``best_cv_score`` and as ``val_<metric>`` (``val_roc_auc`` for the objective
-``roc_auc``). A ``--sweep`` or ``--search`` reads ``val_<metric>`` first, then the bare
-name, which a node of your own may log. The held-out metrics keep their names, so
-``f1`` is always the test-set f1 and a search never picks a trial on it. A gate that
-fails raises ``ValueError`` before anything is registered.
+The metrics carry the partition they were measured on, as a node of your own names
+them: ``test_accuracy``, ``test_f1``, ``test_precision``, ``test_recall`` and, for a
+binary target with ``predict_proba``, ``test_auc`` (classification), or ``test_rmse``,
+``test_mae`` and ``test_r2`` (regression). When the split declares ``val_size``, the
+same metrics are measured on the validation rows as ``val_*``. The objective's score
+(``val_auc`` for the objective ``val_auc``) is the validation partition's when there is
+one, else the cross-validated score, which is also logged as ``best_cv_score``. A
+``--sweep`` or ``--search`` ranks trials on it; it never reads a ``test_*`` metric.
+
+``baseline_metric`` (``auc``, ``f1``, ``mae``…) is compared on the validation rows when
+there are some, else on the test rows, with the trivial predictor's score
+(``baseline_auc`` is 0.5). A name the model is not scored on is a
+``ConfigurationError``; a gate that fails raises ``ValueError`` before anything is
+registered.
 
 ``result.partition_frame(frame)`` adds a column saying which rows trained the model and
 which did not; see ``tag_partitions`` below.
@@ -636,11 +665,25 @@ Where a Model Is Saved
 ``persist_model`` registers the model in the registry when the run is tracked; if the
 registration fails, the node fails with the reason (the model is not quietly saved
 elsewhere while serving keeps the previous version). The name follows the registry's rule
-(letters, digits, ``_``, ``-``, ``.``) either way. With tracking off (``mlops_enabled: false``) it writes a local file instead:
+(letters, digits, ``_``, ``-``, ``.``) either way. With tracking off (``mlops.enabled: false``) it writes a local file instead:
 ``models/<name>/<version>/model.pkl``, with ``models/<name>/latest.txt`` pointing at the
 newest. ``<version>`` is the run id; when there is none it is the ``model_version`` label
 followed by a UTC timestamp, or the timestamp alone. Every call gets its own directory, so
 iterating in a ``dev`` environment never overwrites the model you trained a minute ago.
+
+A retrain that produces the same artifact, byte for byte (same data, code and
+hyperparameters), is not registered again: ``persist_model`` returns the version that
+already holds it (``unchanged: True``) and the log says "unchanged: same artifact as
+vN". Each trial of a ``--search`` or ``--sweep`` is registered with the tag
+``sweep_id``, stays in staging, and ``ducta model list`` marks it ``trial``. When the
+search ends it names the best version and the command that promotes it::
+
+   Best model: churn-model v6 (val_auc=0.9411) · promote it with: ducta model promote churn-model 6 production -e dev
+
+At the end of every run, after the execution summary, one line per model the run
+registered says where the version went and its validation score::
+
+   Model churn-model v2 → Production · val_auc 0.935
 
 A model is pickled by default, and a pickle needs ``trust_artifact: true`` to be scored.
 ``persist_model(..., framework="xgboost", native=True)`` (or ``"lightgbm"``) writes the
@@ -654,18 +697,23 @@ Comparing Runs
 
 .. code-block:: bash
 
-   ducta experiment list --env dev --pipeline ml.churn
-   ducta experiment runs <experiment_id> --env dev --pipeline ml.churn
-   ducta experiment compare <run_id> <run_id> --env dev --pipeline ml.churn
+   ducta experiment list --env dev
+   ducta experiment runs churn_model --env dev                # by pipeline name, or id
+   ducta experiment runs churn_model --env dev --sweep search-20261210054811-c7976b
+   ducta experiment compare --last 3 --experiment churn_model --env dev
+   ducta experiment compare 8f53f5d1 257df624 --env dev       # run ids, or prefixes
 
-``compare`` lays the parameters and final metrics of the runs side by side, so the
-effect of a hyperparameter is a column you read. See :doc:`cli_usage` for every flag.
+An ML pipeline's experiment is named after the pipeline. ``runs`` shows each run's
+validation (then test) metrics as columns and, for a trial, its search id; ``--sweep``
+keeps only one search's trials. ``compare`` lays the parameters and final metrics of the
+runs side by side, so the effect of a hyperparameter is a column you read. See
+:doc:`cli_usage` for every flag.
 
 One Table of All Your Runs
 --------------------------
 
-``experiment compare`` needs the ids of the runs you want to see. A table of every run is
-easier to rank, filter and share. ``ducta.mlrun.run_summary`` builds it: one row per
+``experiment runs`` and ``compare`` are for a terminal. A table of every run is easier to
+rank, filter and share. ``ducta.mlrun.run_summary`` builds it: one row per
 tracked run, joined with the model that run registered and with its run certificate.
 
 .. code-block:: python
@@ -728,7 +776,7 @@ A pipeline of its own writes it as a dataset, so *you* choose where and how it i
        says whether that certificate is on disk and unaltered.
 
 A column no run has a value for is left out. The pipeline that builds the table reads the
-tracking store of the others, so they must share ``settings.mlops_path`` (the template
+tracking store of the others, so they must share ``settings.mlops.path`` (the template
 sets one per environment). Outside a pipeline, pass the path itself:
 ``run_summary(pipeline="churn_model", mlops_path="data/dev/mlops")``.
 
@@ -801,7 +849,7 @@ registered (``nodes[].ml.registered``).
    # Clean up old versions past the retention window
    ducta model gc --dry-run --env prod
 
-``--env`` finds the registry of that environment (its ``settings.mlops_path``) and
+``--env`` finds the registry of that environment (its ``settings.mlops.path``) and
 its promotion policy; without it, ``ducta model`` looks in ``./mlops_data`` and
 applies the base project's policy. ``gc`` keeps the newest ``max_versions_per_model``
 versions of each model, any younger than ``model_retention_days``, the one in
@@ -866,7 +914,7 @@ never the training, so an unreviewed branch cannot promote its model. A push to
 ``main`` (or a manual run) also runs the training pipeline — whose model is promoted
 only through the policy — and the scoring pipeline, and keeps the run certificates as
 an artifact. The templates keep one registry per environment
-(``mlops_path: ${paths.output}/${env}/mlops``, so a model trained in ``dev`` is never
+(``mlops.path: ${paths.output}/${env}/mlops``, so a model trained in ``dev`` is never
 seen or promoted in ``prod``), except that ``staging`` and ``prod`` share
 ``${paths.output}/shared/mlops``: the promotion gate in CI compares against the real
 production model. On a CI runner, point that path at storage the runner shares with
@@ -1024,6 +1072,30 @@ register it in an earlier pipeline.
 **What the certificate proves.** The node's ``ml.model`` entry records the source,
 name, the version the run pinned, the stage it was resolved from and the artifact's
 hash; ``ducta certify diff`` reports when two runs scored with different models.
+
+From a Notebook
+---------------
+
+Outside a run — a notebook, a script — a registered model and a catalog dataset load the
+way a run loads them: the project is found as the CLI finds it (the current directory, or
+``path=``) with the environment's overrides applied, so it is the same registry and the
+same files.
+
+.. code-block:: python
+
+   import ducta
+   from ducta.mlrun import load_model
+
+   model = load_model("churn-model", env="dev", trust=True)   # the version in production
+   v3 = load_model("churn-model", version=3, env="dev", trust=True)
+   features = ducta.read_dataset("silver.churn.features", env="dev", as_pandas=True)
+
+``load_model`` takes ``stage`` (``production`` by default) or ``version``, checks the
+artifact against the hash recorded at registration, and returns the model itself. A
+pickle runs code when it is loaded, so it needs ``trust=True``, as a serving node needs
+``trust_artifact: true``. ``read_dataset`` reads with the dataset's format, options and
+filters; the frame comes from its engine, and ``as_pandas=True`` converts a Spark one
+(collecting it to this machine). An unknown name lists the catalog's datasets.
 
 Training at Scale
 -----------------

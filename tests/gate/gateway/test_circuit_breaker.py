@@ -1,6 +1,6 @@
 import threading
 
-from ducta.gate.gateway.circuit_breaker import CircuitBreaker, CircuitState
+from ducta.gate.gateway.circuit_breaker import CircuitBreaker
 
 
 class _FakeClock:
@@ -18,7 +18,6 @@ class TestCircuitBreakerClosed:
     def test_starts_closed(self):
         breaker = CircuitBreaker()
         assert breaker.is_open() is False
-        assert breaker.state_dict()["state"] == CircuitState.CLOSED.value
 
     def test_failures_below_threshold_stay_closed(self):
         breaker = CircuitBreaker(failure_threshold=3)
@@ -31,7 +30,9 @@ class TestCircuitBreakerClosed:
         breaker.record_failure()
         breaker.record_failure()
         breaker.record_success()
-        assert breaker.state_dict()["consecutive_failures"] == 0
+        # The count started again: two more failures still leave it closed.
+        breaker.record_failure()
+        breaker.record_failure()
         assert breaker.is_open() is False
 
 
@@ -42,7 +43,6 @@ class TestCircuitBreakerOpens:
         breaker.record_failure()
         breaker.record_failure()
         assert breaker.is_open() is True
-        assert breaker.state_dict()["state"] == CircuitState.OPEN.value
 
     def test_stays_open_before_cooldown(self):
         clock = _FakeClock()
@@ -59,7 +59,7 @@ class TestCircuitBreakerHalfOpen:
         breaker.record_failure()
         clock.advance(60.0)
         assert breaker.is_open() is False  # trial call allowed
-        assert breaker.state_dict()["state"] == CircuitState.HALF_OPEN.value
+        assert breaker.is_open() is True  # half-open: only that one trial goes through
 
     def test_half_open_success_closes(self):
         clock = _FakeClock()
@@ -68,8 +68,8 @@ class TestCircuitBreakerHalfOpen:
         clock.advance(60.0)
         breaker.is_open()  # move to half-open
         breaker.record_success()
-        assert breaker.state_dict()["state"] == CircuitState.CLOSED.value
         assert breaker.is_open() is False
+        assert breaker.is_open() is False  # closed, not half-open
 
     def test_half_open_failure_reopens(self):
         clock = _FakeClock()
@@ -78,7 +78,6 @@ class TestCircuitBreakerHalfOpen:
         clock.advance(60.0)
         breaker.is_open()  # move to half-open
         breaker.record_failure()
-        assert breaker.state_dict()["state"] == CircuitState.OPEN.value
         assert breaker.is_open() is True
 
     def test_only_one_thread_gets_the_trial_call(self):

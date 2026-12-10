@@ -178,7 +178,7 @@ class BaseTemplate:
 
         A pull request is only checked and tested: training promotes, and a branch
         nobody has reviewed must not put its model in production. Training and scoring
-        run on a push to main or by hand. Runs in the ``staging`` environment. Point staging's ``mlops_path`` at storage
+        run on a push to main or by hand. Runs in the ``staging`` environment. Point staging's ``mlops.path`` at storage
         the CI runner shares with production (a bucket, a volume), or each CI run
         starts from an empty registry and every model it trains is "the first".
         """
@@ -201,7 +201,7 @@ class BaseTemplate:
 #
 # A model reaches production only through settings.mlops.promotion_policy (ducta.yaml).
 # For that gate to compare against the real production model, `staging` and `prod`
-# share one mlops_path in ducta.yaml (data/shared/mlops); on this runner, point it at
+# share one mlops.path in ducta.yaml (data/shared/mlops); on this runner, point it at
 # storage the runner shares with production (a bucket, a volume).
 # A pull request is only checked and tested: it never trains, so an unreviewed branch
 # cannot promote its model. Training and scoring run on a push to main or by hand.

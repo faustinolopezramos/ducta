@@ -1,4 +1,4 @@
-"""Regression tests for the ``ducta.check`` review (2026-10-26)."""
+"""Check options and rules: misspellings, SQL null counts, drift keys, completeness, holidays."""
 
 from __future__ import annotations
 
@@ -22,127 +22,6 @@ from tests.check.test_validate_node_config import PIPELINE, _project
 
 def run_check(name: str, df: pd.DataFrame, **config):
     return QUALITY_CHECKS_REGISTRY[name]().run(df, SimpleNamespace(**config), DFAdapter(df))
-
-
-class TestSanityGateThatDoesNotDecide:
-    """A declared gate turns off fail-fast; if it never evaluates, nothing may be lost."""
-
-    FAILING = {"row_count": {"min": 1000}}
-
-    def _run(self, gate):
-        from ducta.check.core import QualityChecksFailed  # noqa: F401
-
-        runner = SanityPhaseRunner(fail_fast=True)
-        node = {"sanity_checks": {"checks": self.FAILING, "sanity_gate": gate}}
-        return runner.run_node_checks([pd.DataFrame({"id": [1, 2, 3]})], node, "n")
-
-    def test_a_disabled_gate_does_not_hide_the_error(self):
-        from ducta.check.core import QualityCheckError
-
-        with pytest.raises(QualityCheckError):
-            self._run({"enabled": False})
-
-    def test_a_gate_that_cannot_be_evaluated_fails_the_node(self):
-        with pytest.raises(QualityConfigError):
-            self._run({"max_errors": None})
-
-    def test_a_gate_that_evaluates_still_decides(self):
-        report = self._run({"behavior": "warn_only", "max_errors": 0})
-        assert report.gate_decided and not report.passed
-
-
-class TestCloudRoot:
-    def _backend(self, tmp_path, fmt, base):
-        context = SimpleNamespace(output_path=str(tmp_path))
-        return ContextAwareStorageBackend(context, format=fmt, base_path=base)
-
-    def test_a_cloud_uri_keeps_its_scheme(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        backend = self._backend(tmp_path, "parquet", "s3://bucket/quality")
-        assert str(backend._dataset_dir("ds", "pipe")) == "s3://bucket/quality/pipe/ds"
-        assert not (tmp_path / "s3:").exists()
-
-    def test_json_cannot_go_to_the_cloud_and_says_so(self, tmp_path):
-        with pytest.raises(QualityConfigError, match="parquet"):
-            self._backend(tmp_path, "json", "s3://bucket/quality")
-
-    def test_an_s3_output_path_is_not_collapsed(self, tmp_path, monkeypatch):
-        from ducta.check.engine import ValidationPhaseRunner
-
-        monkeypatch.chdir(tmp_path)
-        context = SimpleNamespace(
-            global_config={
-                "output_path": "s3://bucket/out",
-                "environment": "dev",
-                "quality": {"output": {"format": "parquet"}},
-            },
-            output_path="s3://bucket/out",
-        )
-        runner = ValidationPhaseRunner(context=context)
-        assert runner.workspace_path == "s3://bucket/out/dev/quality"
-
-    def _runner(self, tmp_path, monkeypatch, output):
-        from ducta.check.engine import ValidationPhaseRunner
-
-        monkeypatch.chdir(tmp_path)
-        context = SimpleNamespace(
-            global_config={
-                "output_path": "s3://bucket/out",
-                "environment": "dev",
-                "quality": {"output": output},
-            },
-            output_path="s3://bucket/out",
-        )
-        return ValidationPhaseRunner(context=context)
-
-    def test_no_format_on_a_cloud_output_path_gets_parquet(self, tmp_path, monkeypatch):
-        # JSON is the default format; a project that never chose one must not fail.
-        runner = self._runner(tmp_path, monkeypatch, {})
-        assert runner.storage.format == "parquet"
-
-    def test_json_chosen_for_a_cloud_output_path_still_fails(self, tmp_path, monkeypatch):
-        with pytest.raises(QualityConfigError, match="parquet"):
-            self._runner(tmp_path, monkeypatch, {"format": "json"})
-
-
-class TestHistoryIsAtomic:
-    def test_a_torn_history_is_moved_aside_and_the_run_continues(self, tmp_path):
-        backend = FileStorageBackend(str(tmp_path))
-        backend.append_history("ds", {"score": 1.0})
-        history = tmp_path / ".quality" / "_adhoc" / "ds" / "history.json"
-        history.write_text('[{"score": 1.0}, {"sco')  # a process died mid-write
-
-        assert backend.load_history("ds") is None  # no longer raises
-        backend.append_history("ds", {"score": 0.5})
-
-        assert [h["score"] for h in backend.load_history("ds")] == [0.5]
-        assert list(history.parent.glob("history.json.corrupt-*"))
-
-    def test_appends_accumulate_and_leave_no_temp_files(self, tmp_path):
-        backend = FileStorageBackend(str(tmp_path))
-        for score in (0.1, 0.2, 0.3):
-            backend.append_history("ds", {"score": score})
-        assert [h["score"] for h in backend.load_history("ds")] == [0.1, 0.2, 0.3]
-        folder = tmp_path / ".quality" / "_adhoc" / "ds"
-        assert not [p for p in folder.iterdir() if ".tmp-" in p.name]
-
-    def test_an_append_error_reaches_the_report_warnings(self, tmp_path):
-        from ducta.check.engine import ValidationPhaseRunner
-
-        runner = ValidationPhaseRunner(workspace_path=str(tmp_path))
-        runner.storage.append_history = MagicMock(side_effect=OSError("disk full"))
-        report = runner.run("ds", pd.DataFrame({"a": [1]}), {"checks": {"empty_dataset": {}}})
-        assert any("disk full" in w for w in report.persistence_warnings)
-
-    def test_an_unreadable_non_json_history_is_not_overwritten(self, tmp_path):
-        context = SimpleNamespace(output_path=str(tmp_path))
-        backend = ContextAwareStorageBackend(context, format="csv", base_path=str(tmp_path / "q"))
-        history_file = backend._dataset_dir("ds") / "history.csv"
-        history_file.write_text("garbage")
-        backend.load_history = lambda *a, **k: None  # a read error: None, like _read_with_io
-        with pytest.raises(RuntimeError, match="could not be read"):
-            backend.append_history("ds", {"score": 1.0})
-        assert history_file.read_text() == "garbage"
 
 
 class TestMisspelledOptionsAreErrors:
@@ -280,25 +159,3 @@ class TestHolidays:
         finally:
             monkeypatch.delenv("TZ", raising=False)
             time.tzset()
-
-
-class TestServiceFixes:
-    def test_the_summary_trend_is_the_scores(self, tmp_path):
-        from ducta.check.service import QualityService
-
-        backend = FileStorageBackend(str(tmp_path))
-        for score in (0.5, 0.75):
-            backend.append_history("ds", {"score": score})
-        backend.save_report({"score": 0.75, "passed": True}, "r1", "ds")
-        summary = QualityService.get_summary(workspace=str(tmp_path), storage=backend)
-        assert summary[0]["trend"] == [0.5, 0.75]
-
-    def test_a_named_instance_is_validated_by_its_type(self, tmp_path):
-        from ducta.check.service import QualityService
-
-        root = _project(tmp_path, extra="orders_nulls: {type: null_rate, columns: [order_id]}")
-        assert QualityService.validate_node_config("clean", root)["valid"]
-
-        bad = _project(tmp_path / "bad", extra="orders_nulls: {type: zzz_unknown}")
-        result = QualityService.validate_node_config("clean", bad)
-        assert not result["valid"] and "type 'zzz_unknown'" in result["errors"][0]

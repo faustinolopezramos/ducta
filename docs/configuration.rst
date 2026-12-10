@@ -276,12 +276,15 @@ Settings
      - Independent nodes run in parallel, up to this many (4).
    * - ``evidence_level``
      - ``off``, ``record`` (default: a Run Certificate per run), ``required``
-       (a run without its certificate fails) or ``signed`` (HMAC-signed; needs
-       ``DUCTA_CERTIFICATE_KEY``). See :doc:`tutorials/certificates`.
+       (a run without its certificate fails) or ``signed`` (needs
+       ``DUCTA_CERTIFICATE_KEY`` for HMAC or ``DUCTA_CERTIFICATE_PRIVATE_KEY`` for
+       Ed25519). See :doc:`tutorials/certificates`.
        Each certificate is written under the environment's output. With
        ``DUCTA_STORAGE_PATH`` (a folder) or ``DUCTA_STORAGE_BACKEND=s3``
        (``DUCTA_STORAGE_BUCKET``, ``DUCTA_STORAGE_PREFIX``) set, a copy also goes
-       to that store, which the web app reads back.
+       to that store, which the web app reads back. ``DUCTA_STORAGE_BACKEND=local``
+       without a path keeps it in ``~/.ducta/storage`` (``$DUCTA_HOME/storage``
+       when ``DUCTA_HOME`` is set).
    * - ``spark_config``
      - Spark session settings, e.g. ``{spark.sql.shuffle.partitions: 8}`` (a local
        session starts at 2). A local session always runs with
@@ -292,8 +295,10 @@ Settings
        ``spark_config``.
    * - ``log_level``
      - ``DEBUG``, ``INFO`` (default), ``WARNING``, ``ERROR``.
-   * - ``mlops_enabled`` / ``mlflow``
-     - Experiment tracking and the model registry — see :doc:`mlops`.
+   * - ``mlops`` / ``mlflow``
+     - Experiment tracking and the model registry: ``mlops: {enabled, required, path,
+       promotion_policy, gc}`` — see :doc:`mlops`. The flat ``mlops_enabled``,
+       ``mlops_required`` and ``mlops_path`` are aliases.
    * - ``fail_on_error``
      - ``true`` (default): a dataset the node could not write fails the node.
        ``false``: the error is logged, the node carries on, and the certificate
@@ -352,7 +357,7 @@ Settings
        pipeline's).
    * - ``mlops_storage_path``
      - Where ``ducta experiment``, ``ducta model`` and the server look for
-       tracking when the project has no ``mlops_path`` (tried before
+       tracking when the project has no ``mlops.path`` (tried before
        ``DUCTA_MLOPS_PATH``).
    * - ``format_policy``
      - Which formats streams may use: ``supported_inputs``, ``supported_outputs``,
@@ -368,9 +373,10 @@ names them (``mlflow: {tracking_urii: …}`` — did you mean ``tracking_uri``?)
 - ``run_lock``: ``enabled``, ``backend``, ``dir``, ``ttl_seconds``, ``on_conflict``,
   ``wait_timeout_seconds``.
 - ``chain``: ``reuse_materialized``, ``staleness_check``, ``state_dir``, ``on_gate_blocked``.
-- ``quality``: ``profiles``, ``gate``, ``extensions``, ``enabled``, ``output``.
-- ``mlops``: ``enabled``, ``promotion_policy``, ``gc`` (``max_versions_per_model``,
-  ``model_retention_days``), ``storage_path``.
+- ``quality``: ``profiles``, ``gate``, ``extensions``, ``enabled``, ``output``,
+  ``baseline_max_age_days``.
+- ``mlops``: ``enabled``, ``required``, ``path``, ``promotion_policy``, ``gc``
+  (``max_versions_per_model``, ``model_retention_days``), ``storage_path``.
 - ``ingestion``: ``sources_path``; ``format_policy``: the four keys above.
 
 ``ml_info`` is set by Ducta for each run and cannot be written in ``settings``.
@@ -692,8 +698,11 @@ Writing
 
 ``mode`` is ``overwrite`` (default), ``append``, ``ignore``, ``error`` or
 ``merge``. ``merge`` is an upsert on ``keys`` for Delta outputs; a batch with
-duplicate keys fails with the offending keys rather than Delta's own error, and
-a first run creates the table. For a Delta overwrite of one slice only, use
+duplicate keys fails with the offending keys rather than Delta's own error,
+unless ``merge.dedupe_order_by: <column>`` keeps the row with the highest value of
+that column per key (a stream writing the dataset needs it most: one micro-batch
+often holds two changes of a row). A first run creates the table, with the rows
+deduplicated the same way. For a Delta overwrite of one slice only, use
 ``overwrite_strategy: replaceWhere`` with ``partition_col`` or
 ``replace_predicate``; the run's ``--start-date``/``--end-date`` window is the
 slice when the dataset names none. For a partitioned file output
@@ -989,7 +998,9 @@ Pipeline keys
    * - ``depends_on``
      - Pipelines to run before this one, as a chain. With
        ``reuse_if_materialized: true`` an upstream whose outputs already exist
-       for the same inputs is skipped.
+       for the same inputs is skipped. A chain checks every pipeline's
+       ``requires_dates`` before the first one runs: without dates it stops at
+       once and names the pipeline that needs them.
    * - ``spark_config``
      - Spark settings for this pipeline only.
    * - ``model_version``, ``split``, ``hyperparams``, ``hyperparams_config``
@@ -1402,8 +1413,12 @@ sink's options are the dataset's ``write.options`` (else its ``options``), and
 ``defaults.stream.output`` / ``defaults.stream.input`` apply only to inline
 sources and sinks — a named one takes everything from the catalog. A
 stream reads ``delta``, ``parquet``, ``json``, ``csv`` and ``kafka`` datasets
-(file formats need a ``schema``) and writes the same formats with
-``write.mode`` ``append`` (the default) or ``merge`` (Delta). A batch pipeline
+(file formats need a ``schema``; a ``kafka`` dataset with a ``schema`` has its
+messages parsed as JSON of it, and ``on_malformed: quarantine | fail | keep`` on the
+dataset says what happens to one that does not match — quarantine by default) and
+writes the same formats with ``write.mode`` ``append`` (the default) or ``merge``
+(Delta; ``write.merge.dedupe_order_by`` keeps the latest row of a key repeated in
+a micro-batch). A batch pipeline
 reading a stream's dataset does not wait for the stream; in a ``hybrid``
 pipeline the batch nodes run before the streams, so one of them reading a
 stream of the same pipeline is an error.

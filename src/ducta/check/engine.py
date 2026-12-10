@@ -20,11 +20,13 @@ SPDX-License-Identifier: Apache-2.0
 
 import time
 import uuid
-from pathlib import Path
+from contextlib import ExitStack
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
 
 from loguru import logger  # type: ignore
 
+from ducta.check.baseline import BASELINE_META_KEY, baseline_max_age_days, build_baseline
 from ducta.check.core import (
     QUALITY_CHECKS_REGISTRY,
     CheckResult,
@@ -36,14 +38,18 @@ from ducta.check.core import (
     QualityGateBlocked,
     QualityReport,
 )
+from ducta.check.gate import GateBehavior, QualityGateEvaluator, score_and_gate
+from ducta.check.measure import measured_once, series_columns
 from ducta.check.profiles import QualityProfile, apply_auto_tune, resolve_checks_config
+from ducta.check.reporting import QualityReporter  # noqa: F401 — re-exported (ducta-server)
 from ducta.check.storage import (
     DEFAULT_PIPELINE_NAME,
     ContextAwareStorageBackend,
     FileStorageBackend,
     StorageBackend,
+    quality_root,
+    quality_settings,
 )
-from ducta.reporting import RunReporter, get_reporter
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -52,7 +58,6 @@ from ducta.reporting import RunReporter, get_reporter
 
 #: Default quality storage, under ``${output_path}/${environment}``: visible, so a
 #: project can browse or ship its reports (see "Ducta storage convention").
-QUALITY_DIR_NAME = "quality"
 
 
 def _config_value(config: Any, key: str, default: Any) -> Any:
@@ -168,10 +173,8 @@ def _build_execution_error_result(check_name: str, exc: Exception) -> "CheckResu
 
 
 def _build_unknown_check_type_result(check_name: str, registry_key: str) -> "CheckResult":
-    # A check referenced by a name/type not in QUALITY_CHECKS_REGISTRY used to
-    # just log a warning and be skipped — a typo in `type:` (or a quality
-    # extension that failed to load) silently dropped the check from the
-    # report entirely, so `report.passed`/`errors_count` never reflected it.
+    # A failed ERROR, not a skip: a typo in `type:` (or an extension that failed to
+    # load) must show in `report.passed` and `errors_count`.
     return CheckResult(
         check_name=check_name,
         passed=False,
@@ -182,6 +185,17 @@ def _build_unknown_check_type_result(check_name: str, registry_key: str) -> "Che
 
 
 #: Checks that read the stored baseline; the first two also read the history.
+def _shift_detected(report: QualityReport) -> bool:
+    """Whether a check of *report* found drift or an anomaly (not an inconclusive one)."""
+    for result in report.results:
+        if result.passed:
+            continue
+        for verdict in (result.details or {}).values():
+            if isinstance(verdict, dict) and (verdict.get("drifted") or verdict.get("anomalous")):
+                return True
+    return False
+
+
 _BASELINE_CHECKS = ("anomaly_detection", "incremental_volume", "drift_detection")
 _HISTORY_CHECKS = ("anomaly_detection", "incremental_volume")
 
@@ -216,12 +230,15 @@ def execute_check(
         check = check_class()
         # Named-instance entries carry ``type`` as an attribute; no built-in check
         # reads a ``type`` attribute, so it confuses nothing.
-        check_config = type("CheckConfig", (), check_config_dict)()
+        check_config = SimpleNamespace(**check_config_dict)
         # Looked up by type, so a named instance of a temporal check gets them too.
         if registry_key in _BASELINE_CHECKS:
             check_config._baseline = baseline
         if registry_key in _HISTORY_CHECKS:
             check_config._history = history if history is not None else []
+            # The name this entry reports under: the history says which checks failed
+            # by that name.
+            check_config._entry_name = check_name
         logger.debug(f"Executing check '{registry_key}' (as '{check_name}')")
         result = check.run(df, check_config, adapter, context_datasets)
     except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
@@ -236,6 +253,16 @@ def execute_check(
     return result
 
 
+def _check_error(result: CheckResult, node_name: str) -> QualityCheckError:
+    """The error a failed ERROR check of the sanity phase raises."""
+    return QualityCheckError(
+        check_name=result.check_name,
+        message=result.message,
+        node_name=node_name,
+        severity=result.severity.value,
+    )
+
+
 def _enabled_entries(checks_config: Dict[str, Any]) -> List[Any]:
     """The ``(name, config)`` entries that run: dicts without ``enabled: false``."""
     entries = []
@@ -247,139 +274,6 @@ def _enabled_entries(checks_config: Dict[str, Any]) -> List[Any]:
             continue
         entries.append((check_name, check_config_dict))
     return entries
-
-
-class QualityReporter:
-    def __init__(self) -> None:
-        self.rich_available = False
-        try:
-            from rich.console import Console  # noqa: F401
-
-            self.rich_available = True
-        except ImportError:
-            pass
-
-    def _rich(self):
-        from rich.console import Console  # type: ignore
-
-        return Console()
-
-    @staticmethod
-    def _reported(show: Callable[[RunReporter], bool]) -> bool:
-        """Whether the run's reporter showed it its own way (the CLI's compact view
-        counts passing checks on the node's line and prints only the ones that
-        fail or warn)."""
-        try:
-            return show(get_reporter())
-        except Exception:  # noqa: BLE001 — presentation must never break a check
-            return False
-
-    def render_report(self, report: QualityReport, verbose: bool = False) -> None:
-        if not report:
-            logger.warning("No quality report to render")
-            return
-        if self._reported(lambda reporter: reporter.quality_report(report)):
-            return
-
-        if self.rich_available:
-            from rich.table import Table  # type: ignore
-
-            console = self._rich()
-            table = Table(title=f"Quality Check Report: {report.dataset_name}")
-            table.add_column("Check", style="cyan")
-            table.add_column("Status", style="magenta")
-            table.add_column("Severity", style="yellow")
-            table.add_column("Message", style="white")
-            for r in report.results:
-                ok, sev = r.passed, r.severity
-                table.add_row(
-                    r.check_name,
-                    f"[{'green' if ok else 'red'}]{'✓ PASS' if ok else '✗ FAIL'}[/]",
-                    f"[{'red' if sev == CheckSeverity.ERROR else 'yellow'}]{sev.value}[/]",
-                    r.message[:80],
-                )
-            console.print(table)
-            console.print(
-                f"[{'green' if report.passed else 'red'}]Overall: {'PASS' if report.passed else 'FAIL'} ({report.errors_count} errors, {report.warnings_count} warnings) in {report.elapsed_seconds:.2f}s[/]"
-            )
-            if verbose:
-                for r in report.results:
-                    if r.details:
-                        console.print(f"  {r.check_name}: {r.details}")
-        else:
-            logger.info(
-                f"Quality Check Report: {report.dataset_name} [{'PASS' if report.passed else 'FAIL'}] ({report.errors_count} errors, {report.warnings_count} warnings, {report.elapsed_seconds:.2f}s)"
-            )
-            for r in report.results:
-                logger.log(
-                    "ERROR" if r.is_error else "WARNING" if r.is_warning else "INFO",
-                    f"  {'✓' if r.passed else '✗'} {r.check_name}: {r.message}",
-                )
-                if verbose and r.details:
-                    logger.debug(f"    Details: {r.details}")
-
-    def render_summary(self, reports: List[QualityReport], verbose: bool = False) -> None:
-        if not reports:
-            logger.warning("No quality reports to render")
-            return
-        if self._reported(lambda reporter: reporter.quality_summary(reports)):
-            return
-        total_passed = sum(1 for r in reports if r.passed)
-        total_errors = sum(r.errors_count for r in reports)
-        total_warnings = sum(r.warnings_count for r in reports)
-        if self.rich_available:
-            from rich.table import Table  # type: ignore
-
-            console = self._rich()
-            table = Table(title="Quality Check Summary")
-            table.add_column("Dataset", style="cyan")
-            table.add_column("Status", style="magenta")
-            table.add_column("Errors", style="red")
-            table.add_column("Warnings", style="yellow")
-            table.add_column("Checks", style="blue")
-            for r in reports:
-                table.add_row(
-                    r.dataset_name,
-                    f"[{'green' if r.passed else 'red'}]{'✓ PASS' if r.passed else '✗ FAIL'}[/]",
-                    str(r.errors_count),
-                    str(r.warnings_count),
-                    str(r.checks_count),
-                )
-            console.print(table)
-            console.print(
-                f"{'[green]ALL PASSED[/green]' if len(reports) == total_passed else '[red]SOME FAILED[/red]'} - {total_passed}/{len(reports)} datasets passed ({total_errors} total errors, {total_warnings} total warnings)"
-            )
-            if verbose:
-                for r in reports:
-                    for res in r.results:
-                        if not res.passed:
-                            console.print(f"  {r.dataset_name}.{res.check_name}: {res.message}")
-        else:
-            logger.info(
-                f"Quality Check Summary: {total_passed}/{len(reports)} passed ({total_errors} errors, {total_warnings} warnings)"
-            )
-            for r in reports:
-                logger.info(
-                    f"  {'✓ PASS' if r.passed else '✗ FAIL'} {r.dataset_name} ({r.errors_count} errors, {r.warnings_count} warnings)"
-                )
-                if verbose:
-                    for res in r.results:
-                        if not res.passed:
-                            logger.warning(f"    {res.check_name}: {res.message}")
-
-    def render_pipeline_summary(
-        self, reports: Any, show_details: bool = False, verbose: bool = False
-    ) -> None:
-        """Alias for render_summary that handles both dicts and lists of reports."""
-        if isinstance(reports, dict):
-            report_list = list(reports.values())
-        elif isinstance(reports, list):
-            report_list = reports
-        else:
-            logger.warning(f"Unsupported reports type for summary: {type(reports)}")
-            return
-
-        self.render_summary(report_list, verbose=show_details or verbose)
 
 
 class SanityPhaseRunner:
@@ -399,7 +293,6 @@ class SanityPhaseRunner:
         self.fail_fast = fail_fast
         self._profiles: Dict[str, QualityProfile] = profiles or {}
         self._global_gate_config: Optional[Dict[str, Any]] = global_gate_config
-        self._reporter = QualityReporter()
 
     def run_node_checks(
         self,
@@ -408,73 +301,19 @@ class SanityPhaseRunner:
         node_name: str,
         pipeline_name: str = DEFAULT_PIPELINE_NAME,
     ) -> QualityReport:
-        """Run sanity checks on a node's inputs.
+        """Run sanity checks on one of a node's inputs (``input_index``, default the first).
 
-        *pipeline_name* isn't used for persistence here today (this runner
-        doesn't call a StorageBackend directly — QualityOutputManager does
-        that, wired separately from node_executor.py), but is accepted and
-        threaded through so any future storage/advisor use inside this class
-        stays scoped per pipeline like the rest of ducta.check.
+        *pipeline_name* is accepted for symmetry with the validation phase; the
+        sanity report is persisted by the caller.
         """
         start_time = time.time()
-
-        # Get sanity checks config
-        sanity_config_dict = node_config.get("sanity_checks")
-        if not sanity_config_dict:
-            logger.debug(f"Node '{node_name}' has no sanity_checks config")
-            return QualityReport(
-                dataset_name=node_name,
-                passed=True,
-                results=[],
-                elapsed_seconds=0.0,
-            )
-
-        if not isinstance(sanity_config_dict, dict):
-            logger.warning(f"Invalid sanity_checks config for node '{node_name}'")
-            return QualityReport(
-                dataset_name=node_name,
-                passed=True,
-                results=[],
-                elapsed_seconds=0.0,
-            )
-
-        enabled = sanity_config_dict.get("enabled", True)
-        if not enabled:
-            logger.debug(f"Sanity checks disabled for node '{node_name}'")
-            return QualityReport(
-                dataset_name=node_name,
-                passed=True,
-                results=[],
-                elapsed_seconds=0.0,
-            )
-
-        # If no DataFrames, return early
-        if not dfs:
-            logger.warning(f"Node '{node_name}' has no input DataFrames")
-            return QualityReport(
-                dataset_name=node_name,
-                passed=True,
-                results=[],
-                elapsed_seconds=0.0,
-            )
-
-        input_index = sanity_config_dict.get("input_index", 0)
-        if (
-            isinstance(input_index, bool)
-            or not isinstance(input_index, int)
-            or not 0 <= input_index < len(dfs)
-        ):
-            # It used to fall back to input 0: the checks then passed on an input
-            # nobody asked about, and the one meant went unchecked.
-            raise QualityConfigError(
-                f"Node '{node_name}': sanity_checks.input_index={input_index!r} does not "
-                f"name one of its {len(dfs)} input(s) (0 to {len(dfs) - 1})"
-            )
-        df = dfs[input_index]
-
+        sanity: Any = node_config.get("sanity_checks")
+        df = self._checked_input(sanity, dfs, node_name)
+        if df is None:
+            return QualityReport(dataset_name=node_name, passed=True, results=[])
         try:
             adapter = DFAdapter(df)
-        except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
+        except Exception as e:  # noqa: BLE001 — logged: the node fails, the run does not crash here
             logger.error(f"Failed to create DFAdapter for node '{node_name}': {e}")
             return QualityReport(
                 dataset_name=node_name,
@@ -483,116 +322,85 @@ class SanityPhaseRunner:
                 elapsed_seconds=time.time() - start_time,
             )
 
-        # Execute checks
-        results = []
-        raw_checks_config = sanity_config_dict.get("checks", {})
-
-        # A node's own sanity_checks.fail_fast overrides the runner's
-        # constructor-time default for this call. node_executor.py's real
-        # per-node execution already constructs a fresh runner per node with
-        # this value, so this is a no-op there; run_preflight_checks reuses
-        # one runner across every node in the pipeline, so without this a
-        # node's fail_fast: false would be silently ignored during preflight.
-        fail_fast = sanity_config_dict.get("fail_fast", self.fail_fast)
-        configured_fail_fast = fail_fast
-
-        # A declared sanity_gate is the thing that decides what a failure means,
-        # so it must get to decide. `fail_fast` defaults to true for this phase,
-        # and its raise happens inside the per-check loop below — before the gate
-        # is ever evaluated. The result was that declaring
-        # `sanity_gate: {behavior: warn_only}` did nothing at all: the node
-        # hard-failed on the first ERROR regardless of the behavior the config
-        # asked for, and `skip_downstream` came back as a failed node rather than
-        # a blocked one. Collecting the results instead lets the gate rule, which
-        # is what the data_quality phase already does. With no gate declared,
-        # fail-fast is untouched.
-        gate_will_decide = bool(sanity_config_dict.get("sanity_gate") or self._global_gate_config)
-        if gate_will_decide and fail_fast:
-            logger.debug(
-                "Node '{}': sanity_gate declared, so its behavior decides the outcome "
-                "instead of fail_fast aborting on the first ERROR.",
-                node_name,
-            )
-            fail_fast = False
-
-        # Resolve profile: merge profile defaults with node-level checks
-        profile_name = sanity_config_dict.get("profile")
-        checks_config = resolve_checks_config(raw_checks_config, profile_name, self._profiles)
-
-        for check_name, check_config_dict in _enabled_entries(checks_config):
-            result = execute_check(check_name, check_config_dict, df, adapter, None)
-            results.append(result)
-            # Fail-fast mode: raise on the first error
-            if fail_fast and result.is_error:
-                raise QualityCheckError(
-                    check_name=check_name,
-                    message=result.message,
-                    node_name=node_name,
-                    severity=result.severity.value,
-                )
-
-        # Build report
-        elapsed = time.time() - start_time
+        # The node's own fail_fast wins over the runner's (preflight shares one
+        # runner across nodes). A declared gate decides what a failure means, so
+        # with one the checks all run and the gate rules, as in the data-quality phase.
+        configured_fail_fast = sanity.get("fail_fast", self.fail_fast)
+        gate_declared = bool(sanity.get("sanity_gate") or self._global_gate_config)
+        checks_config = resolve_checks_config(
+            sanity.get("checks", {}), sanity.get("profile"), self._profiles
+        )
+        results = self._run_entries(
+            df, adapter, checks_config, configured_fail_fast and not gate_declared, node_name
+        )
         report = QualityReport(
             dataset_name=node_name,
             passed=all(r.passed for r in results),
             results=results,
-            elapsed_seconds=elapsed,
+            elapsed_seconds=time.time() - start_time,
         )
-
-        # Compute weighted score and evaluate sanity gate if configured
-        # IMPORTANT: Gate evaluation happens BEFORE raising QualityChecksFailed
-        # in non-fail-fast mode so that gate result is always available
-        node_gate_cfg = sanity_config_dict.get("sanity_gate")
-        gate_result = None
-        try:
-            from ducta.check.gate import QualityGateEvaluator
-
-            if node_gate_cfg or self._global_gate_config:
-                gate_result = QualityGateEvaluator.from_config(
-                    report,
-                    node_gate_cfg=node_gate_cfg,
-                    global_gate_cfg=self._global_gate_config,
-                )
-                if gate_result is not None:
-                    report.score = gate_result.score
-                    report.gate_decided = True
-                    if not gate_result.passed:
-                        _raise_or_warn_gate(gate_result, node_name)
-                else:
-                    report.score = QualityGateEvaluator.compute_score(report, {})
-            else:
-                report.score = QualityGateEvaluator.compute_score(report, {})
-        except QualityGateBlocked:
-            raise
-        except ImportError:
-            pass
-        except Exception as e:
-            # A gate was declared and it could not be evaluated (`max_errors: null`, a
-            # bug): the node fails closed, as the data-quality phase already does. It
-            # used to fall back to a plain score, and since a declared gate also turns
-            # off fail_fast and the final raise, the errors passed silently.
-            logger.exception(f"Sanity gate evaluation failed for node '{node_name}': {e}")
-            if node_gate_cfg or self._global_gate_config:
-                raise
-
-        # Only a gate that actually evaluated has had its say: for `warn_only` that say
-        # was "log this and carry on". A gate that is disabled (`enabled: false`) decides
-        # nothing, so the node is judged as if none were declared: an ERROR fails it.
-        if not report.gate_decided:
-            errors = [r for r in results if r.is_error]
-            if errors:
-                if configured_fail_fast:
-                    first = errors[0]
-                    raise QualityCheckError(
-                        check_name=first.check_name,
-                        message=first.message,
-                        node_name=node_name,
-                        severity=first.severity.value,
-                    )
-                raise QualityChecksFailed(results, node_name)
-
+        self._decide(report, sanity.get("sanity_gate"), configured_fail_fast, node_name)
         return report
+
+    @staticmethod
+    def _checked_input(sanity: Any, dfs: List[Any], node_name: str) -> Any:
+        """The input the sanity checks run on, or None when there is nothing to check."""
+        if not sanity:
+            return None
+        if not isinstance(sanity, dict):
+            logger.warning(f"Invalid sanity_checks config for node '{node_name}'")
+            return None
+        if not sanity.get("enabled", True):
+            return None
+        if not dfs:
+            logger.warning(f"Node '{node_name}' has no input DataFrames")
+            return None
+        index = sanity.get("input_index", 0)
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(dfs):
+            # Never fall back to input 0: the input meant would go unchecked.
+            raise QualityConfigError(
+                f"Node '{node_name}': sanity_checks.input_index={index!r} does not "
+                f"name one of its {len(dfs)} input(s) (0 to {len(dfs) - 1})"
+            )
+        return dfs[index]
+
+    @staticmethod
+    def _run_entries(
+        df: Any, adapter: DFAdapter, checks_config: Dict[str, Any], fail_fast: bool, node_name: str
+    ) -> List[CheckResult]:
+        """Each enabled check's result; with *fail_fast* the first ERROR raises."""
+        results: List[CheckResult] = []
+        entries = _enabled_entries(checks_config)
+        with measured_once(df, adapter, entries):
+            for check_name, check_config_dict in entries:
+                result = execute_check(check_name, check_config_dict, df, adapter, None)
+                results.append(result)
+                if fail_fast and result.is_error:
+                    raise _check_error(result, node_name)
+        return results
+
+    def _decide(
+        self, report: QualityReport, node_gate_cfg: Any, fail_fast: bool, node_name: str
+    ) -> None:
+        """Score the report and let its gate decide; with no gate, an ERROR fails the node."""
+        try:
+            gate_result = score_and_gate(report, node_gate_cfg, self._global_gate_config)
+        except Exception as e:
+            # A declared gate that cannot be evaluated (`max_errors: null`) fails the
+            # node closed, as in the data-quality phase.
+            logger.exception(f"Sanity gate evaluation failed for node '{node_name}': {e}")
+            raise
+        if gate_result is not None and not gate_result.passed:
+            _raise_or_warn_gate(gate_result, node_name)
+        # A gate that evaluated has had its say (`warn_only`: carry on). A disabled
+        # gate decides nothing: the node is judged as if none were declared.
+        if report.gate_decided:
+            return
+        errors = [r for r in report.results if r.is_error]
+        if errors and fail_fast:
+            raise _check_error(errors[0], node_name)
+        if errors:
+            raise QualityChecksFailed(report.results, node_name)
 
     def _preflight_node(
         self,
@@ -644,6 +452,43 @@ class SanityPhaseRunner:
             merged.gate_decided = merged.gate_decided or report.gate_decided
         return merged
 
+    def _preflight_outcome(
+        self, dfs: List[Any], node_config: dict, node_name: str, pipeline_name: str
+    ) -> Optional[QualityReport]:
+        """One node's preflight verdict: its report, or a failed one when it raised."""
+        try:
+            return self._preflight_node(dfs, node_config, node_name, pipeline_name)
+        except QualityGateBlocked as e:
+            behavior = getattr(e.gate_result, "behavior", GateBehavior.STOP_ALL)
+            if behavior == GateBehavior.STOP_ALL:
+                raise
+            logger.warning(
+                f"Preflight gate blocked node '{node_name}' (behavior={behavior}); "
+                "continuing preflight — real per-node execution will enforce this gate."
+            )
+            return QualityReport(
+                dataset_name=node_name,
+                passed=False,
+                results=[],
+                score=getattr(e.gate_result, "score", 0.0),
+            )
+        except QualityChecksFailed as e:
+            return QualityReport(dataset_name=node_name, passed=False, results=e.results)
+        except QualityCheckError as e:
+            # The node's own fail_fast raised; only a fail-fast runner stops the scan.
+            if self.fail_fast:
+                raise
+            logger.warning(
+                f"Node '{node_name}' aborted its own checks early "
+                f"(sanity_checks.fail_fast): {e}. Continuing preflight for remaining nodes."
+            )
+            return QualityReport(dataset_name=node_name, passed=False, results=[])
+        except Exception as e:
+            logger.error(f"Preflight check failed for node '{node_name}': {e}")
+            if self.fail_fast:
+                raise
+            return None
+
     def run_preflight_checks(
         self,
         pipeline_config: dict,
@@ -652,32 +497,13 @@ class SanityPhaseRunner:
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
     ) -> Dict[str, QualityReport]:
-        """Run sanity checks on all nodes before pipeline execution.
+        """Run every node's sanity checks before the pipeline runs.
 
-        Loads each node's inputs the same way real execution does
-        (``InputLoader.load_inputs``, not a per-input dict loop keyed on a
-        nonexistent config shape) so checks actually run instead of silently
-        no-opping. A node whose inputs aren't available yet (e.g. it depends
-        on an earlier node in the same pipeline) is expected during a
-        whole-pipeline preflight pass and is skipped, not treated as failure.
-
-        ``run_node_checks`` always raises on a failing check (immediately as
-        ``QualityCheckError`` when ``fail_fast``, or collected as
-        ``QualityChecksFailed`` otherwise) — there is no silent-failure return
-        path. In ``fail_fast=False`` mode (used by 3 of the 4 real callers),
-        a single node's collected failure is caught here and turned into a
-        ``passed=False`` report so the rest of the pipeline still gets
-        preflighted, instead of aborting the whole run on the first bad node.
-
-        ``QualityGateBlocked`` is handled by its gate's ``behavior``: this is
-        a flat, whole-pipeline scan with no DAG/dependency awareness, so
-        ``skip_downstream`` has no "downstream" to skip here — only
-        ``stop_all`` aborts the entire preflight (and thus the pipeline run,
-        since callers don't catch it). ``skip_downstream``/``warn_only``
-        are recorded as a failed report and the loop continues; the *real*
-        skip-downstream enforcement (skip only this node's descendants)
-        happens correctly later, per-node, during actual DAG execution in
-        ``node_executor.py``, which evaluates the same gate again.
+        Inputs load as in a real run (``InputLoader``, in the run's date window);
+        a node whose input an earlier node produces is skipped. A node that fails
+        becomes a ``passed=False`` report and the scan goes on, unless the runner
+        fails fast or its gate says ``stop_all``. ``skip_downstream`` has no
+        downstream in this flat scan: the real run enforces it per node.
         """
         from ducta.gate.exceptions import MissingDependencyError
         from ducta.gate.input import InputLoader
@@ -715,48 +541,9 @@ class SanityPhaseRunner:
             if not dfs:
                 continue
 
-            try:
-                reports[node_name] = self._preflight_node(
-                    dfs, node_config, node_name, pipeline_name
-                )
-            except QualityGateBlocked as e:
-                from ducta.check.gate import GateBehavior
-
-                behavior = getattr(e.gate_result, "behavior", GateBehavior.STOP_ALL)
-                if behavior == GateBehavior.STOP_ALL:
-                    raise
-                logger.warning(
-                    f"Preflight gate blocked node '{node_name}' (behavior={behavior}); "
-                    "continuing preflight — real per-node execution will enforce this gate."
-                )
-                reports[node_name] = QualityReport(
-                    dataset_name=node_name,
-                    passed=False,
-                    results=[],
-                    score=getattr(e.gate_result, "score", 0.0),
-                )
-            except QualityChecksFailed as e:
-                reports[node_name] = QualityReport(
-                    dataset_name=node_name, passed=False, results=e.results
-                )
-            except QualityCheckError as e:
-                # A node's own sanity_checks.fail_fast (which run_node_checks lets
-                # override self.fail_fast per-node) can raise this even when this
-                # runner's own fail_fast is False — only abort the whole preflight
-                # when the runner itself is configured to fail fast; otherwise
-                # record this node as failed and keep preflighting the rest.
-                if self.fail_fast:
-                    raise
-                logger.warning(
-                    f"Node '{node_name}' aborted its own checks early "
-                    f"(sanity_checks.fail_fast override): {e}. Continuing preflight "
-                    "for remaining nodes."
-                )
-                reports[node_name] = QualityReport(dataset_name=node_name, passed=False, results=[])
-            except Exception as e:
-                logger.error(f"Preflight check failed for node '{node_name}': {e}")
-                if self.fail_fast:
-                    raise
+            report = self._preflight_outcome(dfs, node_config, node_name, pipeline_name)
+            if report is not None:
+                reports[node_name] = report
 
         return reports
 
@@ -776,39 +563,10 @@ class ValidationPhaseRunner:
     ) -> None:
         """Initialize validation phase runner."""
         if context is not None:
-            gs = getattr(context, "global_config", {}) or {}
-            if not isinstance(gs, dict):
-                gs = {}
-
-            # Enforce Ducta Standard: All I/O should be centralized in global_config
-            output_cfg = gs.get("quality", {}).get("output", {})
+            output_cfg = quality_settings(context)
             output_fmt = format or output_cfg.get("format", "json")
-            base_path = output_cfg.get("base_path")
             writer_options = output_cfg.get("writer_options", {})
-
-            if base_path and "${" in base_path:
-                from ducta.setting.interpolator import VariableInterpolator
-
-                base_path = VariableInterpolator.interpolate(base_path, gs)
-
-            if not base_path:
-                global_output = gs.get("output_path") or getattr(context, "output_path", None)
-                if not global_output:
-                    from ducta.check.core import QualityConfigError
-
-                    raise QualityConfigError(
-                        "Ducta Standard Violation: All data input/output must be explicitly configured. "
-                        "Missing 'output_path' in global_config or 'base_path' in global_config.quality.output."
-                    )
-                env = gs.get("environment", "base")
-                from ducta.gate.constants import is_cloud_path
-
-                if is_cloud_path(str(global_output)):
-                    # pathlib would collapse "s3://bucket" to "s3:/bucket"
-                    base_path = f"{str(global_output).rstrip('/')}/{env}/{QUALITY_DIR_NAME}"
-                else:
-                    base_path = str(Path(global_output) / env / QUALITY_DIR_NAME)
-
+            base_path = quality_root(context)
             if not format and not output_cfg.get("format"):
                 from ducta.gate.constants import is_cloud_path
 
@@ -827,9 +585,30 @@ class ValidationPhaseRunner:
         self.fail_fast = fail_fast
         self._profiles: Dict[str, QualityProfile] = profiles or {}
         self._global_gate_config: Optional[Dict[str, Any]] = global_gate_config
-        self._reporter = QualityReporter()
+        self.baseline_max_age_days = baseline_max_age_days(context)
 
         logger.debug(f"ValidationPhaseRunner initialized at {self.workspace_path}")
+
+    def _baseline_is_stale(self, baseline: Dict[str, Any]) -> bool:
+        """Whether *baseline* is older than ``baseline_max_age_days`` (0: never).
+
+        A baseline without a date predates the dated ones: it is renewed too, by the
+        next run that passes, which also gives its number columns the decile cuts
+        ``drift_detection`` needs.
+        """
+        if not self.baseline_max_age_days:
+            return False
+        from datetime import datetime, timedelta, timezone
+
+        meta = baseline.get(BASELINE_META_KEY)
+        created = meta.get("created_at") if isinstance(meta, dict) else None
+        try:
+            taken = datetime.fromisoformat(str(created))
+        except ValueError:
+            return True
+        if taken.tzinfo is None:
+            taken = taken.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) - taken > timedelta(days=self.baseline_max_age_days)
 
     def run(
         self,
@@ -859,6 +638,7 @@ class ValidationPhaseRunner:
             f"(pipeline '{pipeline_name}')"
         )
 
+        held = ExitStack()
         try:
             adapter = DFAdapter(df)
             logger.debug(f"Detected DataFrame engine: {adapter.engine}")
@@ -892,9 +672,11 @@ class ValidationPhaseRunner:
             )
             # As in the sanity phase: a declared gate decides what the failures mean,
             # so fail_fast must not abort before it is evaluated (a `warn_only` gate
-            # used to be overruled by the first ERROR). A gate that turns out to be
+            # would be overruled by the first ERROR). A gate that turns out to be
             # disabled decides nothing, and the errors raise below as without one.
             fail_fast = self.fail_fast and not (node_gate_cfg or self._global_gate_config)
+            # Held until the baseline and the history are written: they measure too.
+            held.enter_context(measured_once(df, adapter, _enabled_entries(checks_config)))
             results = self._run_checks(
                 df,
                 adapter,
@@ -918,14 +700,24 @@ class ValidationPhaseRunner:
                 elapsed_seconds=time.perf_counter() - start_time,
             )
             report.persistence_warnings.extend(read_warnings)
-            report.score = self._score(report, node_gate_cfg)
-            self._persist_report(report, run_id, dataset_name, pipeline_name)
-            dq_gate_result = self._evaluate_gate(
-                report, node_gate_cfg, run_id, dataset_name, pipeline_name
-            )
-            if not baseline and baseline_readable:
+            try:
+                dq_gate_result = score_and_gate(report, node_gate_cfg, self._global_gate_config)
+            except Exception as e:
+                logger.exception(f"Quality gate evaluation failed: {e}")
+                raise
+            finally:
+                self._persist_report(report, run_id, dataset_name, pipeline_name)
+            if dq_gate_result is not None:
+                self._save_gate_result(dq_gate_result, report, run_id, dataset_name, pipeline_name)
+            if baseline_readable and (not baseline or self._baseline_is_stale(baseline)):
                 self._save_first_baseline(
-                    report, dq_gate_result, df, adapter, dataset_name, pipeline_name
+                    report,
+                    dq_gate_result,
+                    df,
+                    adapter,
+                    dataset_name,
+                    pipeline_name,
+                    renewing=bool(baseline),
                 )
 
             # Appended AFTER the gate so its action is recorded.
@@ -936,6 +728,7 @@ class ValidationPhaseRunner:
                     report=report,
                     gate_action=dq_gate_result.action.value if dq_gate_result else None,
                     pipeline_name=pipeline_name,
+                    metric_columns=series_columns(_enabled_entries(checks_config)),
                 )
                 logger.debug(f"Updated history for '{dataset_name}'")
             except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
@@ -963,6 +756,8 @@ class ValidationPhaseRunner:
         except Exception as e:
             logger.exception(f"Validation runner failed: {e}")
             raise
+        finally:
+            held.close()
 
     def _run_checks(
         self,
@@ -1015,24 +810,6 @@ class ValidationPhaseRunner:
             global_gate_cfg=self._global_gate_config,
         )
 
-    def _score(self, report: QualityReport, node_gate_cfg: Any) -> float:
-        """The weighted score, with the node's weights or else the global ones (1.0 if it fails)."""
-        try:
-            from ducta.check.gate import QualityGateEvaluator  # lazy import
-
-            weights: Dict[str, float] = {}
-            if node_gate_cfg and isinstance(node_gate_cfg, dict):
-                weights = node_gate_cfg.get("score_weights") or {}
-            elif self._global_gate_config:
-                weights = self._global_gate_config.get("score_weights") or {}
-            return QualityGateEvaluator.compute_score(report, weights)
-        except ImportError:
-            logger.debug("Quality gate module not available, using default score")
-            return 1.0
-        except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
-            logger.warning(f"Failed to compute quality score: {e}")
-            return 1.0
-
     def _read_state(
         self,
         what: str,
@@ -1074,19 +851,29 @@ class ValidationPhaseRunner:
         adapter: DFAdapter,
         dataset_name: str,
         pipeline_name: str,
+        *,
+        renewing: bool = False,
     ) -> None:
-        """Save the baseline from this run, if it is one to compare later runs with.
+        """Save (or renew) the baseline from this run, if it is one to compare with.
 
-        The baseline is kept from then on, so it must come from data that passed: it
-        used to be taken from the very first run whatever its verdict, and a first
-        load the gate blocked became the reference — every good load after it then
-        read as an anomaly, for good. A run with ERROR failures, or one its gate did
+        Called when there is none yet, or when the one there is older than
+        ``baseline_max_age_days``. It must come from data that passed: a load the
+        gate blocked, as the reference, would make every good load after it read as
+        an anomaly, for good. A run with ERROR failures, or one its gate did
         not pass (``warn_only`` included), leaves it for the next run.
         """
         if report.errors_count or (gate_result is not None and not gate_result.passed):
             logger.warning(
                 f"No baseline saved for '{dataset_name}': this run did not pass; "
-                "the first run that passes will set it"
+                "the next run that passes will save it"
+            )
+            return
+        if renewing and _shift_detected(report):
+            # Drift or an anomaly reported at WARNING still passes the gate; renewing
+            # from this data would make the shift the reference and hide it.
+            logger.warning(
+                f"Baseline of '{dataset_name}' not renewed: this run's data drifted "
+                "from it; the next run without drift renews it"
             )
             return
         try:
@@ -1096,46 +883,22 @@ class ValidationPhaseRunner:
             logger.warning(f"Failed to create baseline: {e}")
             report.persistence_warnings.append(f"Failed to create baseline: {e}")
 
-    def _evaluate_gate(
+    def _save_gate_result(
         self,
+        gate_result: Any,
         report: QualityReport,
-        node_gate_cfg: Any,
         run_id: str,
         dataset_name: str,
         pipeline_name: str,
-    ) -> Any:
-        """The gate's decision, or None when no gate is configured.
-
-        A configured gate that cannot be evaluated raises: the node fails closed,
-        it does not carry on as if the gate had passed.
-        """
-        if not (node_gate_cfg or self._global_gate_config):
-            return None
+    ) -> None:
+        """Keep the gate's decision next to the report; a failed save is a report warning."""
         try:
-            from ducta.check.gate import QualityGateEvaluator  # lazy import
-
-            dq_gate_result = QualityGateEvaluator.from_config(
-                report,
-                node_gate_cfg=node_gate_cfg,
-                global_gate_cfg=self._global_gate_config,
+            self.storage.save_gate_result(
+                gate_result.to_dict(), run_id, dataset_name, pipeline_name
             )
-            if dq_gate_result is not None:
-                # Gate score supersedes the pre-computed uniform score
-                report.score = dq_gate_result.score
-                try:
-                    self.storage.save_gate_result(
-                        dq_gate_result.to_dict(), run_id, dataset_name, pipeline_name
-                    )
-                except Exception as ge:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
-                    logger.warning(f"Failed to save gate result: {ge}")
-                    report.persistence_warnings.append(f"Failed to save gate result: {ge}")
-            return dq_gate_result
-        except ImportError:
-            logger.debug("Quality gate module not available, skipping gate evaluation")
-            return None
-        except Exception as e:
-            logger.exception(f"Quality gate evaluation failed: {e}")
-            raise
+        except Exception as e:  # noqa: BLE001 — reported on the report, the gate still decides
+            logger.warning(f"Failed to save gate result: {e}")
+            report.persistence_warnings.append(f"Failed to save gate result: {e}")
 
     def _abort_with_failure(
         self,
@@ -1159,31 +922,12 @@ class ValidationPhaseRunner:
             workspace_path=self.workspace_path,
             elapsed_seconds=elapsed,
         )
-        self._assign_best_effort_score(report)
+        # Unweighted: the node's gate (and its weights) is not resolved yet here.
+        report.score = QualityGateEvaluator.compute_score(report, {})
         # A failed save is logged, not raised: it would replace the check failure
         # (the reason the node stops) with a storage error.
         self._persist_report(report, run_id, dataset_name, pipeline_name)
         raise QualityChecksFailed([failing_result], dataset_name, run_id)
-
-    @staticmethod
-    def _assign_best_effort_score(report: QualityReport) -> None:
-        """Set ``report.score`` from its own results before an early (fail-fast) save.
-
-        Without this, a report saved on a fail-fast abort keeps the ``QualityReport``
-        dataclass default of ``1.0`` regardless of the failure that triggered the
-        abort — persisted reports would show a perfect score alongside ``passed:
-        false``. Unweighted scoring (no ``score_weights``) is used here, same as
-        the ImportError/Exception fallback further down in this method, since the
-        node's gate config (with any real weights) isn't resolved yet at this point.
-        """
-        try:
-            from ducta.check.gate import QualityGateEvaluator
-
-            report.score = QualityGateEvaluator.compute_score(report, {})
-        except Exception as e:  # noqa: BLE001
-            logger.warning(
-                "Quality score could not be computed; the report keeps its default: {}", e
-            )
 
     def _create_and_save_baseline(
         self,
@@ -1192,42 +936,8 @@ class ValidationPhaseRunner:
         dataset_name: str,
         pipeline_name: str = DEFAULT_PIPELINE_NAME,
     ) -> None:
-        """Create initial baseline from current data."""
-        # For Spark, sample to avoid transferring full dataset to driver
-        _MAX_BASELINE_ROWS = 100_000
-        import pandas as pd  # lazy import — only needed for baseline creation
-
-        if adapter.engine == "spark" and adapter.count() > _MAX_BASELINE_ROWS:
-            fraction = _MAX_BASELINE_ROWS / adapter.count()
-            pdf = df.sample(fraction=fraction, seed=42).toPandas()
-            logger.debug(
-                f"Baseline sampled {_MAX_BASELINE_ROWS} rows ({fraction:.1%}) from Spark DataFrame"
-            )
-        else:
-            pdf = adapter.to_pandas()
-        baseline: Dict[str, Dict[str, Any]] = {}
-
-        for column in pdf.columns:
-            try:
-                col_data = pdf[column].dropna()
-
-                if pd.api.types.is_numeric_dtype(col_data):
-                    baseline[column] = {
-                        "mean": float(col_data.mean()),
-                        "std": float(col_data.std()),
-                    }
-                else:
-                    # Convert keys to str to ensure JSON serializability
-                    # (e.g. pd.Timestamp keys from datetime columns)
-                    baseline[column] = {
-                        "value_counts": {
-                            str(k): int(v) for k, v in col_data.value_counts().head(100).items()
-                        },
-                    }
-            except Exception as e:  # noqa: BLE001 — logged: one check's failure is a result, not a crash of the gate
-                logger.warning(f"Failed to profile column '{column}': {e}")
-
-        self.storage.save_baseline(baseline, dataset_name, pipeline_name)
+        """Save today's data as the reference the baseline checks compare with."""
+        self.storage.save_baseline(build_baseline(adapter), dataset_name, pipeline_name)
 
     def _append_to_history(
         self,
@@ -1236,9 +946,15 @@ class ValidationPhaseRunner:
         report: Optional[QualityReport] = None,
         gate_action: Optional[str] = None,
         pipeline_name: str = DEFAULT_PIPELINE_NAME,
+        metric_columns: Optional[List[str]] = None,
     ) -> None:
         """Append run metrics to history. Errors propagate: the caller records them in
-        ``report.persistence_warnings``."""
+        ``report.persistence_warnings``.
+
+        ``metrics`` keeps, per column in *metric_columns* (those ``anomaly_detection``
+        watches), its mean and null rate on this run: the series the next runs are
+        compared with. They come from the measurements the checks already took.
+        """
         from datetime import datetime, timezone
 
         metric_entry: Dict[str, Any] = {
@@ -1249,22 +965,13 @@ class ValidationPhaseRunner:
             "warnings_count": report.warnings_count if report is not None else 0,
             "gate_action": gate_action or "none",
         }
+        if metric_columns:
+            metric_entry["metrics"] = adapter.column_metrics(metric_columns)
+        if report is not None:
+            # ERROR failures only: a warning (a stale baseline, a drift kept at
+            # WARNING) does not make the run's metrics untrustworthy, and counting it
+            # kept anomaly_detection's series empty for as long as it lasted.
+            metric_entry["failed_checks"] = sorted(
+                {r.check_name for r in report.results if r.is_error}
+            )
         self.storage.append_history(dataset_name, metric_entry, pipeline_name)
-
-    def render_report(self, report: QualityReport, verbose: bool = False) -> None:
-        """Render a validation report.
-
-        Args:
-            report: QualityReport to render
-            verbose: If True, show detailed results
-        """
-        self._reporter.render_report(report, verbose)
-
-    def render_summary(self, reports: List[QualityReport], verbose: bool = False) -> None:
-        """Render summary of multiple reports.
-
-        Args:
-            reports: List of QualityReport objects
-            verbose: If True, show detailed results
-        """
-        self._reporter.render_summary(reports, verbose)

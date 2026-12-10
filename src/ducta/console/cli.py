@@ -453,6 +453,7 @@ class UnifiedCLI:
                 parsed_args.storage_path,
                 limit=getattr(parsed_args, "limit", None),
                 status=getattr(parsed_args, "status", None),
+                sweep_id=getattr(parsed_args, "sweep_id", None),
                 output_format=output_format,
                 **where,
             )
@@ -469,6 +470,8 @@ class UnifiedCLI:
                 parsed_args.storage_path,
                 output_format=output_format,
                 show_internal=getattr(parsed_args, "show_internal", False),
+                last=getattr(parsed_args, "last", None),
+                experiment=getattr(parsed_args, "experiment", None),
                 **where,
             )
         logger.error("Unknown experiment command: {}", cmd)
@@ -533,6 +536,15 @@ class UnifiedCLI:
                     env=getattr(parsed_args, "env", "base") or "base",
                     transforms_modules=getattr(parsed_args, "transforms_module", []) or [],
                     format_type=getattr(parsed_args, "output_format", "table"),
+                )
+            elif stream_cmd == "reset":
+                return execution.reset_streaming_pipeline_cli(
+                    config=getattr(parsed_args, "config", None),
+                    pipeline=parsed_args.pipeline,
+                    env=getattr(parsed_args, "env", "base") or "base",
+                    nodes=getattr(parsed_args, "node", None) or [],
+                    yes=bool(getattr(parsed_args, "yes", False)),
+                    dry_run=bool(getattr(parsed_args, "dry_run", False)),
                 )
             elif stream_cmd == "status":
                 validate_stream_status_arguments(parsed_args)

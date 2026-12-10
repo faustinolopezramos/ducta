@@ -30,7 +30,7 @@ other function.
 
 from __future__ import annotations
 
-from typing import Any, Iterable, List, Optional, Tuple
+from typing import Any, Iterable, Optional, Tuple
 
 import sqlglot
 from sqlglot import exp
@@ -183,10 +183,6 @@ def sql_type(name: str, where: str) -> str:
         f"{where}: '{name}' is not a type a stage casts to "
         f"({', '.join(sorted(TYPES))} or decimal(p, s))."
     )
-
-
-def columns_in(tree: Tree) -> List[str]:
-    return [c.name for c in tree.find_all(exp.Column)]
 
 
 def first_aggregate(tree: Tree) -> Optional[Tree]:

@@ -127,7 +127,6 @@ class StreamingExecutor(BaseExecutor):
         max_streaming_pipelines = self.settings.max_streaming_pipelines
         self._max_streaming_pipelines = max_streaming_pipelines
         self._exit_stack = ExitStack()
-        self._active_execution_id: Optional[str] = None
         #: Called with a stream's ``finished`` event once its outcome is in the ledger;
         #: the facade seals an asynchronous run's certificate from it.
         self.on_finished: Optional[Callable[[Dict[str, Any]], None]] = None
@@ -188,7 +187,6 @@ class StreamingExecutor(BaseExecutor):
                 logger.warning("Failed to start MLflow run for streaming: {}", e)
 
         execution_id = self.streaming_manager.start_pipeline(pipeline_name, pipeline, run_id=run_id)
-        self._active_execution_id = execution_id
 
         logger.info(
             "Streaming pipeline '{}' started with execution_id: {}",
@@ -207,11 +205,6 @@ class StreamingExecutor(BaseExecutor):
         ends with :meth:`shutdown`), so the executor can run again."""
         if getattr(self.streaming_manager, "is_shut_down", False):
             self.streaming_manager = self._new_manager()
-
-    @property
-    def active_execution_id(self) -> Optional[str]:
-        """Return the ID of the current (or last) streaming execution."""
-        return self._active_execution_id
 
     def shutdown(self) -> None:
         """Shutdown streaming executor and close MLflow run."""

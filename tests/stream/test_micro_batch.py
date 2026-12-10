@@ -241,7 +241,7 @@ class TestWrites:
                 self.df = df
 
             def run(self, create):
-                create()
+                create(self.df)  # the rows DeltaMerge left: deduplicated when asked
 
         monkeypatch.setattr("ducta.gate.writers.DeltaMerge", FakeMerge)
         sink = self._sink(context, DELTA_MERGE)

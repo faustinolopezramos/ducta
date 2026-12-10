@@ -102,11 +102,14 @@ Ducta follows a "pay-for-what-you-use" approach with its dependencies. You can i
    * - ``ducta[boost]``
      - XGBoost and LightGBM. On macOS both need the OpenMP runtime, which pip
        cannot install: ``brew install libomp`` (without it ``import xgboost``
-       fails with ``Library not loaded: @rpath/libomp.dylib``). Also part of
-       ``all``.
+       fails with ``Library not loaded: @rpath/libomp.dylib``). scikit-learn
+       bundles a libomp of its own: a process that trains with both (with
+       several threads, sklearn first) has been seen to crash on macOS with a
+       segmentation fault; ``OMP_NUM_THREADS=1`` avoids it. Also part of ``all``.
    * - ``ducta[databricks]``
-     - Databricks Connect. Not part of ``all``: it replaces PySpark, so install
-       it in an environment of its own.
+     - Databricks Connect. Not part of ``all``: it replaces PySpark (and
+       Delta's ``delta`` package), so install it in an environment of its own.
+       ``ducta check`` warns when both are installed.
    * - ``ducta[all]``
      - Every extra above except ``databricks``.
 

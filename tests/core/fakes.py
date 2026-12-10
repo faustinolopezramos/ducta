@@ -149,17 +149,6 @@ class FakeOutputManager:
         return None
 
 
-class FakeQualityOutputManager:
-    """Accepts persistence calls and remembers them, writing nothing."""
-
-    def __init__(self):
-        self.persisted: List[Dict[str, Any]] = []
-
-    def persist_quality_report(self, **kwargs: Any) -> None:
-        self.persisted.append(kwargs)
-        return None
-
-
 # ── Node functions a test can point a node config at ─────────────────────────
 
 #: Registry the fake module loader resolves against.

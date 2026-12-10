@@ -89,6 +89,8 @@ def trivial_baseline_metrics(y_true: Any, task: str = "classification") -> Dict[
         "baseline_f1": f1,
         "baseline_precision": precision,
         "baseline_recall": recall,
+        # A constant score ranks no row above another: chance.
+        "baseline_auc": 0.5,
         "majority_fraction": majority_fraction,
     }
 

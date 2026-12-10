@@ -84,12 +84,12 @@ settings:
   # exact model version that produced every score.
   evidence_level: @@EVIDENCE@@
   random_seed: 42
-@@SPARK@@  # Experiments, runs and the model registry the score pipeline reads from.
-  mlops_enabled: true
-  mlops_required: false
-  # One registry per environment: a model trained in dev is not seen, or promoted, in prod.
-  mlops_path: ${paths.output}/${env}/mlops
+@@SPARK@@  # Experiments, runs and the model registry the score pipeline reads from: one block.
   mlops:
+    enabled: true
+    required: false
+    # One registry per environment: a model trained in dev is not seen, or promoted, in prod.
+    path: ${paths.output}/${env}/mlops
     # The gate a new model passes to reach production: train's persist_model
     # promotes through it, and so does `ducta model promote`.
     promotion_policy: {metric: val_auc, compare_to: current_production, min_delta: 0.0}
@@ -105,9 +105,11 @@ environments:
     # What CI runs (.github/workflows/ml.yml): tracked, like production. It shares
     # production's registry, so a new model is promoted against the real production one.
     # On a CI runner, point both at storage they share (a bucket, a volume).
-    settings: {mlops_required: true, mlops_path: "${paths.output}/shared/mlops"}
+    settings:
+      mlops: {required: true, path: "${paths.output}/shared/mlops"}
   prod:
-    settings: {mlops_required: true, mlops_path: "${paths.output}/shared/mlops"}
+    settings:
+      mlops: {required: true, path: "${paths.output}/shared/mlops"}
 """
             + self._sandbox_note()
             + """

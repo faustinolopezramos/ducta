@@ -11,9 +11,6 @@ test kept passing because the mock stood in for the very class that was broken.
 
 from __future__ import annotations
 
-import os
-import shutil
-import sys
 from pathlib import Path
 
 import pytest
@@ -55,14 +52,6 @@ def people_df(spark):
     )
 
 
-@pytest.fixture
-def project_dir(tmp_path_factory):
-    """An isolated directory for scaffold-and-run tests."""
-    path = tmp_path_factory.mktemp("ducta_project")
-    yield path
-    shutil.rmtree(path, ignore_errors=True)
-
-
 @pytest.fixture(scope="session")
 def ducta_cli() -> list:
     """Argv prefix that invokes the Ducta CLI in this interpreter.
@@ -81,10 +70,3 @@ def ducta_cli() -> list:
         "from ducta.console.wrapper import main; sys.exit(main())"
     )
     return [sys.executable, "-c", code]
-
-
-def find_written_files(root: Path, suffix: str) -> list:
-    """Collect data files Spark wrote under *root*, ignoring _SUCCESS/.crc markers."""
-    return [
-        p for p in root.rglob(f"*{suffix}") if not p.name.startswith((".", "_")) and p.is_file()
-    ]

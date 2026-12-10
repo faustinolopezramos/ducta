@@ -650,10 +650,6 @@ class QualityGateSchema(BaseModel):
         default_factory=dict,
         description="Per-check weights used to compute the quality score",
     )
-    consume_from: Optional[str] = Field(
-        default=None,
-        description="Accepted but not used: the engine does not read it",
-    )
     behavior: Literal["skip_downstream", "stop_all", "warn_only"] = Field(
         default="skip_downstream",
         description=(
@@ -690,6 +686,14 @@ class QualityGlobalConfig(BaseModel):
         description=(
             "Default Quality Gate applied to all nodes. "
             "Can be overridden per-node via data_quality.quality_gate."
+        ),
+    )
+    baseline_max_age_days: int = Field(
+        default=30,
+        ge=0,
+        description=(
+            "Days a dataset's quality baseline is kept; a run that passes after that "
+            "renews it. 0 keeps the first one for good."
         ),
     )
 

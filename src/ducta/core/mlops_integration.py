@@ -90,12 +90,6 @@ class MLOpsExecutorIntegration:
             and self.mlops_context.model_registry is not None
         )
 
-    # Every public method here opens with `if not self.is_available(): return`,
-    # after which the tracker and registry are known to exist. A type checker
-    # cannot see through that method call, so each of the ~17 uses below read as
-    # a possible `AttributeError` on None — noise dense enough to hide a genuine
-    # one. These two accessors state the post-guard invariant in a single place.
-
     @property
     def _tracker(self) -> Any:
         """The experiment tracker, for use past an :meth:`is_available` guard."""
@@ -141,8 +135,6 @@ class MLOpsExecutorIntegration:
                 }
             )
 
-            # One experiment per pipeline, each execution a run in it — not a
-            # new experiment of the same name on every execution.
             existing = next(
                 (e for e in self._tracker.list_experiments() if e.get("name") == pipeline_name),
                 None,

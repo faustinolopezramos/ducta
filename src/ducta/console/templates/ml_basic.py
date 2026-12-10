@@ -89,12 +89,16 @@ settings:
   # Seeds random / numpy and gives every node its own deterministic seed
   # (ml_context["node_seed"]), so a run can be repeated exactly.
   random_seed: 42
-@@SPARK@@  # Experiments, runs and the model registry. `type: ml` pipelines are tracked
-  # automatically; mlops_required: true aborts a run that cannot be tracked.
-  mlops_enabled: true
-  mlops_required: false
-  # One registry per environment: a model trained in dev is not seen, or promoted, in prod.
-  mlops_path: ${paths.output}/${env}/mlops
+@@SPARK@@  # Experiments, runs and the model registry: one block. `type: ml` pipelines are
+  # tracked automatically; required: true aborts a run that cannot be tracked.
+  mlops:
+    enabled: true
+    required: false
+    # One registry per environment: a model trained in dev is not seen, or promoted, in prod.
+    path: ${paths.output}/${env}/mlops
+    # What a version needs to reach production: a better val_auc than the one there.
+    # `ducta model promote` and persist_model(promote="production") both go through it.
+    promotion_policy: {metric: val_auc, compare_to: current_production, min_delta: 0.0}
 
 # Values a dataset or node gets unless it sets its own: the format per layer.
 defaults:
@@ -110,10 +114,12 @@ environments:
     # What CI runs (.github/workflows/ml.yml): tracked, like production. It shares
     # production's registry, so a new model is promoted against the real production one.
     # On a CI runner, point both at storage they share (a bucket, a volume).
-    settings: {mlops_required: true, mlops_path: "${paths.output}/shared/mlops"}
+    settings:
+      mlops: {required: true, path: "${paths.output}/shared/mlops"}
   prod:
     # In production a model that cannot be tracked must not be shipped.
-    settings: {mlops_required: true, mlops_path: "${paths.output}/shared/mlops"}
+    settings:
+      mlops: {required: true, path: "${paths.output}/shared/mlops"}
 """
             + self._sandbox_note()
             + """
@@ -208,7 +214,7 @@ nodes:
 # The leaderboard: one table with a row per churn_model run, joining what was
 # tracked (hyperparameters, metrics), the model it registered and its run
 # certificate. Run it after training; read it with Spark, pandas or a BI tool.
-# It sees churn_model's runs because both share `mlops_path` in ducta.yaml.
+# It sees churn_model's runs because both share `mlops.path` in ducta.yaml.
 description: "Churn: a table of every training run, best first"
 type: ml
 requires_dates: false
@@ -326,7 +332,7 @@ def prepare_features(
 
 
 def train(features: Any, ml_context: Any = None) -> Any:
-    """Train a random forest and register it if it beats the majority-class baseline."""
+    """Train a random forest; register it, and promote it if it beats production."""
     import pandas as pd
     from sklearn.dummy import DummyClassifier
     from sklearn.ensemble import RandomForestClassifier
@@ -334,63 +340,53 @@ def train(features: Any, ml_context: Any = None) -> Any:
 
     from ducta.mlrun import persist_model, split_dataframe
 
-    ml_context = ml_context or {}
     # Declared once, in pipelines/churn_model.yaml (`hyperparams`), and overridden
     # per run by --hyperparams, a --sweep or a --search trial: no copy here.
     params = dict(ml_context.get("hyperparams") or {})
-    seed = ml_context.get("node_seed", 42)
+    seed = ml_context.get("node_seed")
 
-    # The model needs pandas. Converting here, not in the catalog, works whether
-    # the dataset is read back from disk or handed over in memory.
+    # The model needs pandas; one-hot encode `plan` (three fixed values: no leak).
     if hasattr(features, "toPandas"):
         features = features.toPandas()
-
-    # One-hot encode `plan`; it has three fixed values, so doing it before the
-    # split leaks nothing.
     data = pd.get_dummies(features.drop(columns=["customer_id"]), columns=["plan"], dtype=int)
 
-    # The split is declared in pipelines/churn_model.yaml. Passing ml_context
-    # lets the run certificate prove this is the split that actually ran.
-    train_df, val_df, test_df = split_dataframe(
-        data, ml_context.get("split"), default_seed=seed, ml_context=ml_context
-    )
+    # The split declared in pipelines/churn_model.yaml, with this node's seed; the run
+    # certificate records that this is the split that ran.
+    train_df, val_df, test_df = split_dataframe(data, ml_context)
     target = "churned"
     x_train, y_train = train_df.drop(columns=[target]), train_df[target]
     x_val, y_val = val_df.drop(columns=[target]), val_df[target]
     x_test, y_test = test_df.drop(columns=[target]), test_df[target]
 
-    baseline = DummyClassifier(strategy="prior").fit(x_train, y_train)
-    baseline_auc = roc_auc_score(y_val, baseline.predict_proba(x_val)[:, 1])  # 0.5: no signal
-
     model = RandomForestClassifier(**params, random_state=seed).fit(x_train, y_train)
-    val_auc = roc_auc_score(y_val, model.predict_proba(x_val)[:, 1])
-    # Scored once, after the model is chosen: never used to tune or to decide.
-    test_auc = roc_auc_score(y_test, model.predict_proba(x_test)[:, 1])
-    test_f1 = f1_score(y_test, model.predict(x_test))
-    logger.info("AUC val={:.3f} test={:.3f} (baseline {:.3f})", val_auc, test_auc, baseline_auc)
-
-    # A gate relative to the baseline, not an absolute threshold: on imbalanced
-    # data the majority-class predictor can clear almost any fixed bar.
-    if val_auc < baseline_auc + 0.05:
-        raise ValueError(
-            f"The model does not beat the baseline: val AUC {val_auc:.3f} vs {baseline_auc:.3f}"
-        )
-
+    baseline = DummyClassifier(strategy="prior").fit(x_train, y_train)
     metrics = {
-        "val_auc": float(val_auc),
-        "test_auc": float(test_auc),
-        "test_f1": float(test_f1),
-        "baseline_auc": float(baseline_auc),
+        # Model selection (and the promotion policy) look at validation...
+        "val_auc": roc_auc_score(y_val, model.predict_proba(x_val)[:, 1]),
+        "baseline_auc": roc_auc_score(y_val, baseline.predict_proba(x_val)[:, 1]),  # 0.5
+        # ...the test set is scored once, for an honest estimate, never to decide.
+        "test_auc": roc_auc_score(y_test, model.predict_proba(x_test)[:, 1]),
+        "test_f1": f1_score(y_test, model.predict(x_test)),
     }
+    metrics = {name: float(value) for name, value in metrics.items()}
+    logger.info("AUC val={val_auc:.3f} test={test_auc:.3f} (baseline {baseline_auc:.3f})", **metrics)
+
+    # Relative to the baseline, not an absolute bar: on imbalanced data the
+    # majority-class predictor clears almost any fixed threshold.
+    if metrics["val_auc"] < metrics["baseline_auc"] + 0.05:
+        raise ValueError(f"The model does not beat the baseline: {metrics}")
+
+    # Registered every time; promoted to production only through
+    # settings.mlops.promotion_policy (a better val_auc than production's).
     persist_model(
         model,
         ml_context,
         name="churn-model",
-        framework="sklearn",
         metrics=metrics,
         hyperparameters=params,
         X=x_train,
         y=y_train,
+        promote="production",
     )
     return pd.DataFrame([metrics])
 

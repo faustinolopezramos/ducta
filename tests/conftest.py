@@ -33,6 +33,18 @@ import pytest
 # and crashed for anyone running it locally. Setting it here fixes both, and
 # keeps the two from drifting apart again. An operator-supplied value wins.
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# One OpenMP thread for the whole suite.
+#
+# scikit-learn's wheel bundles its own libomp, xgboost links the one beside it
+# (conda's llvm-openmp, Homebrew's libomp). Once a sklearn test has trained with
+# several threads, the next xgboost fit in the same process can segfault on macOS
+# (seen 2026-12-09: tests/mlrun/test_serving.py, then test_persistence.py killed the
+# whole run). One thread avoids the clash; it must be set before either library
+# loads, hence here. An operator-supplied value wins.
+# ---------------------------------------------------------------------------
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
 os.environ.setdefault(
     "COVERAGE_RCFILE", str(Path(__file__).resolve().parent.parent / "pyproject.toml")
 )
@@ -182,28 +194,3 @@ def _silence_loguru_atexit():
         logger.remove()
     except Exception:  # noqa: BLE001 — teardown: loguru may already be gone
         pass
-
-
-@pytest.fixture
-def fake_spark():
-    """A stand-in SparkSession good enough for Context construction.
-
-    Passing this as ``spark_session=`` to :class:`~ducta.setting.contexts.Context`
-    avoids the real ``SparkSessionFactory.get_session`` call (which would import
-    pyspark). It exposes just the attributes Ducta touches defensively.
-    """
-
-    class _FakeCatalog:
-        def clearCache(self):  # noqa: N802 - Spark API name
-            return None
-
-    class _FakeSparkContext:
-        def setLocalProperty(self, *_args, **_kwargs):  # noqa: N802
-            return None
-
-    class _FakeSpark:
-        version = "fake-3.5.0"
-        catalog = _FakeCatalog()
-        sparkContext = _FakeSparkContext()
-
-    return _FakeSpark()

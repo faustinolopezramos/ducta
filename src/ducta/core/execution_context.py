@@ -16,19 +16,6 @@ License for the specific language governing permissions and limitations
 under the License.
 
 SPDX-License-Identifier: Apache-2.0
-
-Execution context variables propagated from the event loop into worker threads.
-
-asyncio.to_thread() copies the current Context snapshot into the worker thread,
-giving each execution thread an isolated view of these variables without manual
-set/reset in runner.py.
-
-These live in ``core`` rather than in the web server on purpose. The executor tags
-its log lines with the current node so the server can stream them per node, but
-``ducta`` never imports the web server (``ducta_server.server``, in the separate ducta-server
-package, which pulls in the whole FastAPI surface), and ``core`` is the layer the CLI runs on. Two ContextVars
-with no dependencies are the right thing to share; ``ducta_server.server.execution.context``
-re-exports them for the API side.
 """
 
 from __future__ import annotations

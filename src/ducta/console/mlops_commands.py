@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 """
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger  # type: ignore
 
@@ -224,6 +224,44 @@ def _latest_metrics(run: Any) -> Dict[str, Any]:
     return out
 
 
+def _resolve_experiments(tracker: ExperimentTracker, ref: str) -> List[str]:
+    """The experiment ids *ref* names: an id (or a unique prefix of one) or a name.
+
+    An ML pipeline's experiment is named after the pipeline, so `experiment runs
+    churn_model` works without looking the UUID up first.
+    """
+    index = tracker._load_experiments_index()
+    ids = [str(i) for i in index["experiment_id"]]
+    if ref in ids:
+        return [ref]
+    named = [
+        str(i) for i, n in zip(index["experiment_id"], index["name"], strict=True) if str(n) == ref
+    ]
+    if named:
+        return named
+    prefixed = [i for i in ids if i.startswith(ref)]
+    if len(prefixed) == 1:
+        return prefixed
+    names = sorted({str(n) for n in index["name"]})
+    raise ValueError(f"No experiment '{ref}' (experiments: {', '.join(names) or 'none yet'})")
+
+
+def _score_columns(runs: List[Dict[str, Any]], limit: int = 3) -> List[str]:
+    """The metrics worth a column: validation ones first, those most runs logged."""
+    counts: Dict[str, int] = {}
+    for run in runs:
+        for key in run.get("metrics") or {}:
+            counts[key] = counts.get(key, 0) + 1
+    rank = {"val_": 0, "test_": 1}
+    ordered = sorted(counts, key=lambda k: (rank.get(k[: k.find("_") + 1], 2), -counts[k], k))
+    return [k for k in ordered if not k.startswith(("hp_", "_"))][:limit]
+
+
+def _latest_values(run: Dict[str, Any]) -> Dict[str, Any]:
+    """``list_runs(with_metrics=True)``'s metric history as each metric's latest value."""
+    return {k: (v[-1]["value"] if v else None) for k, v in (run.get("metrics") or {}).items()}
+
+
 def experiment_runs(
     experiment_id: str,
     storage_path: Optional[str],
@@ -232,12 +270,22 @@ def experiment_runs(
     pipeline_name: Optional[str] = None,
     status: Optional[str] = None,
     output_format: str = "rich",
+    sweep_id: Optional[str] = None,
 ) -> int:
-    """List the runs of one experiment, newest first."""
+    """The runs of one experiment (by name or id), newest first, with their scores."""
     tracker, resolved_path = _tracker_for(storage_path, env, pipeline_name)
     try:
         status_filter = RunStatus(status.upper()) if status else None
-        runs: List[Dict[str, Any]] = tracker.list_runs(experiment_id, status_filter=status_filter)
+        runs: List[Dict[str, Any]] = []
+        for exp in _resolve_experiments(tracker, experiment_id):
+            runs += tracker.list_runs(
+                exp,
+                status_filter=status_filter,
+                tag_filter={"sweep_id": sweep_id} if sweep_id else None,
+                with_metrics=True,
+            )
+        for run in runs:
+            run["metrics"] = _latest_values(run)
         runs.sort(key=lambda r: str(r.get("created_at", "")), reverse=True)
         if limit is not None:
             runs = runs[:limit]
@@ -245,17 +293,26 @@ def experiment_runs(
             print(json.dumps(runs, indent=2, default=str))
             return 0
         print(f"\nRuns of experiment {experiment_id} (Storage: {resolved_path})")
-        print("-" * 60)
+        print("-" * 72)
         if not runs:
-            print("No runs found. `ducta experiment list` shows the experiment ids.")
+            print("No runs found.")
             return 0
+        columns = _score_columns(runs)
+        print(f"{'run':<10} {'status':<10} {'created':<20}" + "".join(f"{c:>14}" for c in columns))
         for run in runs:
-            duration = run.get("duration_seconds")
-            print(
-                f"{run['run_id']} | {run['status']:<9} | {run.get('created_at', 'N/A')} | "
-                f"{'-' if duration is None else f'{duration:.1f}s'} | {run.get('name', '')}"
+            scores = run["metrics"]
+            cells = "".join(
+                f"{scores[c]:>14.4f}" if isinstance(scores.get(c), (int, float)) else f"{'-':>14}"
+                for c in columns
             )
-        print("-" * 60)
+            sweep = (run.get("tags") or {}).get("sweep_id")
+            print(
+                f"{str(run['run_id'])[:8]:<10} {run['status']:<10} "
+                f"{str(run.get('created_at', ''))[:19]:<20}{cells}"
+                + (f"  {sweep}" if sweep and not sweep_id else "")
+            )
+        print("-" * 72)
+        print("ducta experiment show RUN  ·  ducta experiment compare --last 3 --experiment NAME")
         return 0
     except Exception as e:  # noqa: BLE001 — mapped to an exit code
         return _lookup_failed(e, resolved_path)
@@ -303,6 +360,17 @@ def experiment_show(
         return _lookup_failed(e, resolved_path)
 
 
+def _last_runs(tracker: ExperimentTracker, count: int, experiment: Optional[str]) -> List[str]:
+    """The ids of the newest *count* runs, of *experiment* (name or id) or of all."""
+    index = tracker._load_runs_index()
+    if experiment:
+        index = index[
+            index["experiment_id"].astype(str).isin(_resolve_experiments(tracker, experiment))
+        ]
+    index = index.sort_values("created_at", ascending=False)
+    return [str(r) for r in index["run_id"].head(count)]
+
+
 def experiment_compare(
     run_ids: List[str],
     storage_path: Optional[str],
@@ -310,19 +378,24 @@ def experiment_compare(
     pipeline_name: Optional[str] = None,
     output_format: str = "rich",
     show_internal: bool = False,
+    last: Optional[int] = None,
+    experiment: Optional[str] = None,
 ) -> int:
-    """Parameters and final metrics of several runs side by side.
+    """Parameters and final metrics of several runs side by side (``last``: the newest
+    N, of ``experiment`` or of every experiment).
 
     The parameters Ducta records itself (``param__code_hash``,
     ``param__environment_snapshot``, the fingerprints …) are left out unless
     *show_internal*: one of them runs to thousands of characters, and the table
     printed rows 11,000 characters wide.
     """
-    if len(run_ids) < 2:
-        logger.error("compare needs at least two run ids")
-        return ExitCode.VALIDATION_ERROR.value
     tracker, resolved_path = _tracker_for(storage_path, env, pipeline_name)
     try:
+        if last:
+            run_ids = list(run_ids) + _last_runs(tracker, last, experiment)
+        if len(run_ids) < 2:
+            logger.error("compare needs at least two runs: give run ids or --last N")
+            return ExitCode.VALIDATION_ERROR.value
         frame = tracker.compare_runs([_resolve_run_id(tracker, r) for r in run_ids])
         if not show_internal:
             frame = frame[[c for c in frame.columns if not str(c).startswith("param__")]]
@@ -352,6 +425,64 @@ def _parse_model_version(text: Any) -> int:
     return int(number)
 
 
+def _main_metric(metrics: Dict[str, Any]) -> Optional[Tuple[str, float]]:
+    """The metric a version is judged by: its first ``val_*``, else its first number."""
+    numbers = {k: v for k, v in (metrics or {}).items() if isinstance(v, (int, float))}
+    for key in sorted(numbers, key=lambda k: (not k.startswith("val_"), k)):
+        return key, float(numbers[key])
+    return None
+
+
+def _version_summary(registry: Any, name: str, version: int) -> Tuple[str, str]:
+    """``("val_auc 0.941", "  trial s-…")`` for one version (blank when unknown)."""
+    try:
+        meta = registry.get_model_version(name, version).metadata
+    except Exception:  # noqa: BLE001 — a listing never fails on one unreadable version
+        return "", ""
+    main = _main_metric(meta.metrics)
+    score = f"{main[0]} {main[1]:.3f}" if main else ""
+    sweep = (meta.tags or {}).get("sweep_id")
+    return score, f"  trial {sweep}" if sweep else ""
+
+
+def search_winner(
+    search_id: str,
+    metric: str,
+    direction: str,
+    env: Optional[str] = None,
+    pipeline_name: Optional[str] = None,
+) -> Optional[Tuple[str, int, float]]:
+    """``(model, version, score)`` of the best version a search registered, if any.
+
+    Every trial registers its model (tagged ``sweep_id``); this is the one to promote.
+    """
+    from ducta.mlrun.search import validation_metric_name
+
+    try:
+        registry = _build_registry(_build_storage(_resolve_storage_path(None, env, pipeline_name)))
+        models = registry.list_models()
+    except Exception:  # noqa: BLE001 — a courtesy: the search's outcome stands without it
+        return None
+    keys = (validation_metric_name(metric), metric)
+    found: List[Tuple[str, int, float]] = []
+    for model in models:
+        name = str(model["name"])
+        for v in registry.list_model_versions_lite(name):
+            try:
+                meta = registry.get_model_version(name, int(v["version"])).metadata
+            except Exception:  # noqa: BLE001
+                continue
+            if (meta.tags or {}).get("sweep_id") != search_id:
+                continue
+            score = next((meta.metrics[k] for k in keys if k in (meta.metrics or {})), None)
+            if isinstance(score, (int, float)):
+                found.append((name, int(v["version"]), float(score)))
+    if not found:
+        return None
+    pick = max if direction == "maximize" else min
+    return pick(found, key=lambda item: item[2])
+
+
 def model_list(
     storage_path: Optional[str],
     env: Optional[str] = None,
@@ -376,7 +507,11 @@ def model_list(
         for v in registry.list_model_versions_lite(name):
             stage = str(v.get("stage") or "?")
             marker = "  <- production" if stage == ModelStage.PRODUCTION.value else ""
-            print(f"  v{v['version']:<4} {stage:<11} {str(v.get('created_at', ''))[:19]}{marker}")
+            score, trial = _version_summary(registry, name, int(v["version"]))
+            print(
+                f"  v{v['version']:<4} {stage:<11} {str(v.get('created_at', ''))[:19]}  "
+                f"{score:<18}{trial}{marker}"
+            )
     print("-" * 72)
     print("ducta model show NAME [--version N]  shows one version's metrics and lineage")
     return ExitCode.SUCCESS.value

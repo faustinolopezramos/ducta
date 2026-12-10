@@ -604,6 +604,37 @@ class UnifiedArgumentParser:
             help="Output format",
         )
 
+        reset_parser = stream_subparsers.add_parser(
+            "reset",
+            help="Start stream nodes from scratch: remove their checkpoints",
+            description="Remove the checkpoint of each stream node (and the batch log of a "
+            "native file sink), so the next run reads its source from the start: after "
+            "changing a node's stateful logic, or to reprocess. Data, quarantine and the "
+            "stream journal are kept. Shows what it removes and asks first; refuses while a "
+            "run of the pipeline is alive. Cloud paths are listed, not deleted.",
+        )
+        reset_parser.add_argument("--config", "-c", help=HELP_CONFIG_FILE)
+        reset_parser.add_argument("--pipeline", "-p", required=True, help="Pipeline to reset")
+        reset_parser.add_argument(
+            "--env", "-e", default="base", help="Execution environment (base, dev, prod, …)"
+        )
+        reset_parser.add_argument(
+            "--node",
+            "-n",
+            action="append",
+            metavar="NODE",
+            help="Reset only this stream node (repeatable; default: every stream node)",
+        )
+        reset_parser.add_argument(
+            "--yes", "-y", action="store_true", help="Do not ask before removing"
+        )
+        reset_parser.add_argument(
+            "--dry-run",
+            dest="dry_run",
+            action="store_true",
+            help="Show what would be removed, remove nothing",
+        )
+
         status_parser = stream_subparsers.add_parser(
             "status", help="Check streaming pipeline status"
         )
@@ -673,7 +704,8 @@ class UnifiedArgumentParser:
                 "How much evidence each run must leave (written to global_config): "
                 "off = no certificate; record = certificate, a write failure only warns "
                 "(default); required = a run without its certificate fails; signed = "
-                "required + HMAC signature, preflight fails without DUCTA_CERTIFICATE_KEY"
+                "required + a signature, preflight fails without DUCTA_CERTIFICATE_KEY "
+                "or DUCTA_CERTIFICATE_PRIVATE_KEY"
             ),
         )
 
@@ -1019,7 +1051,10 @@ class UnifiedArgumentParser:
             "override is set."
         )
         runs_p = exp_sub.add_parser("runs", help="List the runs of one experiment")
-        runs_p.add_argument("experiment_id", help="Experiment id (see `experiment list`)")
+        runs_p.add_argument(
+            "experiment_id",
+            help="Experiment name (an ML pipeline's is the pipeline's name) or id",
+        )
         UnifiedArgumentParser._add_mlops_resolution_args(runs_p, pipeline_help=pipeline_help)
         runs_p.add_argument(
             "--status",
@@ -1029,6 +1064,13 @@ class UnifiedArgumentParser:
         )
         runs_p.add_argument(
             "--limit", type=int, help="Maximum number of runs (newest first)", default=None
+        )
+        runs_p.add_argument(
+            "--sweep",
+            dest="sweep_id",
+            metavar="ID",
+            default=None,
+            help="Only the trials of one --search or --sweep (its search/sweep id)",
         )
         UnifiedArgumentParser._add_output_format_arg(
             runs_p, "Output format: a text table or JSON (default: rich)"
@@ -1042,7 +1084,16 @@ class UnifiedArgumentParser:
         )
 
         cmp_p = exp_sub.add_parser("compare", help="Compare the parameters and metrics of runs")
-        cmp_p.add_argument("run_ids", nargs="+", help="Two or more run ids (or unique prefixes)")
+        cmp_p.add_argument(
+            "run_ids", nargs="*", help="Run ids (or unique prefixes); or use --last N"
+        )
+        cmp_p.add_argument("--last", type=int, metavar="N", default=None, help="The newest N runs")
+        cmp_p.add_argument(
+            "--experiment",
+            metavar="NAME",
+            default=None,
+            help="With --last: only this experiment's runs (name or id)",
+        )
         UnifiedArgumentParser._add_mlops_resolution_args(cmp_p, pipeline_help=pipeline_help)
         UnifiedArgumentParser._add_output_format_arg(
             cmp_p, "Output format: a text table or JSON (default: rich)"

@@ -139,3 +139,55 @@ class TestForegroundOutput:
         assert "rate 5 rows/s -> memory   every 1 s" in out
         assert "is running (execution ID" not in out  # one start block, not three
         assert "NODE" in out and "ROWS/s" in out  # the live table, at least once
+
+
+class TestStreamResetCommand:
+    """`ducta stream reset`: shows what it removes, asks, and keeps the data."""
+
+    def _checkpoint(self, project) -> Path:
+        ckpt = project / "data" / "dev" / "_ckpt" / "events_stream" / "ingest_events"
+        (ckpt / "offsets").mkdir(parents=True)
+        (ckpt / "metadata").write_text('{"id": "q"}')
+        return ckpt
+
+    def test_the_parser_knows_it(self):
+        args = UnifiedArgumentParser.create().parse_args(
+            ["stream", "reset", "-p", "events", "--node", "a", "--node", "b", "--yes"]
+        )
+        assert (args.stream_command, args.node, args.yes, args.dry_run) == (
+            "reset",
+            ["a", "b"],
+            True,
+            False,
+        )
+
+    def test_dry_run_lists_and_removes_nothing(self, project, capsys):
+        ckpt = self._checkpoint(project)
+        code = execution.reset_streaming_pipeline_cli(None, "events_stream", "dev", dry_run=True)
+        out = capsys.readouterr().out
+        assert code == ExitCode.SUCCESS.value
+        assert "ingest_events" in out and "clean_events" in out
+        assert "checkpoint  data/dev/_ckpt/events_stream/ingest_events" in out
+        assert ckpt.exists()
+
+    def test_yes_removes_only_the_named_node(self, project, capsys):
+        ckpt = self._checkpoint(project)
+        code = execution.reset_streaming_pipeline_cli(
+            None, "events_stream", "dev", nodes=["ingest_events"], yes=True
+        )
+        out = capsys.readouterr().out
+        assert code == ExitCode.SUCCESS.value
+        assert "removed  data/dev/_ckpt/events_stream/ingest_events" in out
+        assert not ckpt.exists() and "clean_events" not in out
+
+    def test_without_a_terminal_it_asks_for_yes(self, project, monkeypatch):
+        ckpt = self._checkpoint(project)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        code = execution.reset_streaming_pipeline_cli(None, "events_stream", "dev")
+        assert code == ExitCode.VALIDATION_ERROR.value and ckpt.exists()
+
+    def test_an_unknown_node_is_a_validation_error(self, project):
+        code = execution.reset_streaming_pipeline_cli(
+            None, "events_stream", "dev", nodes=["nope"], yes=True
+        )
+        assert code == ExitCode.VALIDATION_ERROR.value

@@ -1,10 +1,4 @@
-"""check review 2026-12-09.
-
-- ``range`` on numbers stored as text compared them as text on pandas: ``"100"`` sat
-  below ``"7"``, and a 100 passed ``max: 50``. Spark raised instead.
-- A column that is missing gave a raw ``KeyError`` message in range/duplicates.
-- ``range`` on an all-null column said "values within range" having compared nothing.
-"""
+"""Checks compare numeric text as numbers and name missing or empty columns."""
 
 from __future__ import annotations
 
@@ -29,9 +23,6 @@ def _spark():
     from pyspark.sql import SparkSession
 
     return SparkSession.builder.master("local[1]").getOrCreate()
-
-
-# ── numbers stored as text ───────────────────────────────────────────────────
 
 
 def test_pandas_range_compares_numeric_text_as_numbers():
@@ -85,9 +76,6 @@ def test_prediction_contract_on_text_fails_clearly():
         df, _config(column="score", min=0, max=1), DFAdapter(df), None
     )
     assert not result.passed and "is not numeric" in result.message
-
-
-# ── missing column, all-null column ──────────────────────────────────────────
 
 
 def test_range_on_a_missing_column_names_it():

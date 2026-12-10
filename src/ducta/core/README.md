@@ -44,7 +44,7 @@ Ducta Core is the orchestration layer, implementing:
 *   **Dependency resolution**: explicit `dependencies` merged with dataset-inferred edges, cycle detection, and topological sorting (`dependency_resolver.py`; the dataset-inferred edges come from `setting/dependency_inference.py`).
 *   **Validation & preflight**: DAG/schema validation and a configuration preflight that fails fast with clear errors before any node runs (`pipeline_validator.py`, `split_validator.py`, `preflight.py`). `validate_pipeline(..., static=True)` checks only what the files say — no node function imported, no model registry asked — for code nobody has reviewed yet (AI drafts); `root=` names the folder relative files are read from.
 *   **MLOps integration**: auto-detection of ML workloads, MLflow tracking, and experiment/run lifecycle wiring (`mlops_integration.py`, `mlops_auto_config.py`, `mlflow_node_executor.py`, `ml_context.py`).
-*   **Security & integrity**: `SecureModuleImporter` (whitelist prefixes, path-traversal guards, bounded cache) and HMAC-signed, hash-verified `RunCertificate`s (`import_security.py`, `certificate.py`).
+*   **Security & integrity**: `SecureModuleImporter` (whitelist prefixes, path-traversal guards, bounded cache) and hash-verified `RunCertificate`s, signed with HMAC or Ed25519 (`signing.py`) (`import_security.py`, `certificate.py`).
 *   **Resources & resilience**: managed resource lifecycle, retry policy, and hyperparameter sweep expansion (`resource_manager.py`, `resilience.py`, `sweep.py`).
 
 ---
@@ -57,7 +57,7 @@ Core does not read project files — it consumes the `Context` that `ducta.setti
 *   **`execution_timeout_seconds` / `node_timeout_seconds`**: Whole-pipeline and per-node time limits (capped at 24h).
 *   **`preflight_enabled`** (*bool*, default `true`): Run configuration preflight before execution.
 *   **`run_certificate_dir`**: Where Run Certificates are written. See "Ducta storage convention" below for the default.
-*   **`evidence_level`** (`off` | `record` | `required` | `signed`, default `record`): How much evidence each run must leave — the project's choice. `off` writes no certificate; `record` writes one and only warns if it cannot; `required` fails a run that cannot write its certificate; `signed` also requires an HMAC signature, and preflight fails without a key. Recorded inside the certificate, so `certify verify` holds a `signed` certificate to that policy.
+*   **`evidence_level`** (`off` | `record` | `required` | `signed`, default `record`): How much evidence each run must leave — the project's choice. `off` writes no certificate; `record` writes one and only warns if it cannot; `required` fails a run that cannot write its certificate; `signed` also requires a signature (HMAC from `DUCTA_CERTIFICATE_KEY`, or Ed25519 from `DUCTA_CERTIFICATE_PRIVATE_KEY`), and preflight fails without a key. Recorded inside the certificate, so `certify verify` holds a `signed` certificate to that policy.
 *   **`certificate_signing_key`** / `DUCTA_CERTIFICATE_KEY` env: Optional HMAC key for certificate attribution (prefer the env var).
 *   **`mlops_enabled` / `mlops_required`**: Toggle experiment tracking and whether its failure aborts the run.
 *   **`random_seed`**: Global reproducibility seed applied at pipeline start.
@@ -220,7 +220,7 @@ from pathlib import Path
 from ducta.core import verify_certificate, resolve_signing_key
 
 key = resolve_signing_key(context)   # None if unsigned
-result = verify_certificate(Path(".Ducta/runs/<run_id>/certificate.json"), key)
+result = verify_certificate(Path("data/dev/.ducta/runs/<run_id>/certificate.json"), key)   # <paths.output>/<env>/.ducta/runs
 print(result.ok, result.reason, result.signature)   # e.g. True "hash matches and signature valid" valid
 ```
 

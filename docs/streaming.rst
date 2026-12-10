@@ -157,10 +157,22 @@ pipeline's ``type`` can be left out: it is deduced from its nodes.
      - The source: ``format`` (``kafka``, ``kinesis``, ``delta_stream``,
        ``file_stream`` with ``file_format``, ``rate``, ``socket``), ``options``
        passed to Spark, and for file streams a ``schema`` (a DDL string such as
-       ``"id INT, ts TIMESTAMP"``). A ``kafka`` source with ``parse_json: true`` and a
+       ``"id INT, ts TIMESTAMP"``). A stream cannot infer it: ``ducta stream plan``
+       reports a ``file_stream`` without one as an error (unless
+       ``settings.spark_config`` turns ``spark.sql.streaming.schemaInference`` on;
+       ``text`` files need none). At run time a session or cluster whose own conf
+       turns it on starts anyway. A ``kafka`` source with ``parse_json: true`` and a
        ``json_schema`` (a DDL string) parses the message ``value`` into columns, next
-       to ``timestamp``, ``topic``, ``partition`` and ``offset``; without a valid
-       ``json_schema`` the raw Kafka columns are kept and a warning is logged. A ``delta_stream``
+       to ``key`` (as a string), ``timestamp``, ``topic``, ``partition``, ``offset``
+       (and ``headers`` with ``includeHeaders``); a message field named like one of
+       those wins, and that Kafka column is left out. A kafka catalog dataset with a
+       ``schema`` is parsed this way. ``on_malformed`` says what happens to a
+       message that is not JSON or holds a value of the wrong type:
+       ``quarantine`` (default) writes it whole, in ``_ducta_malformed``, to the
+       node's quarantine (so the node is written per micro-batch, and its sink must
+       be one of those, see below); ``fail`` stops the query on it; ``keep`` writes
+       it with the fields it could not read as NULL. Without a valid
+       ``json_schema`` the raw Kafka columns are kept and a warning is logged. A ``delta_stream
        streams the table's appended data; set ``options: {readChangeFeed: true}`` to
        stream its change data feed instead (``auto_enable_cdf``, on by default,
        then turns the feed on for a table without it — Ducta never alters a table
@@ -177,7 +189,10 @@ pipeline's ``type`` can be left out: it is deduced from its nodes.
    * - ``output``
      - The sink: ``format`` (``delta``, ``parquet``, ``json``, ``csv``, ``kafka``,
        ``console``, ``memory``), ``path``, ``options`` and, for the file and Delta
-       sinks, ``partitionBy`` (a column name or a list of them).
+       sinks, ``partitionBy`` (a column name or a list of them). A ``kafka`` sink
+       sends the ``value`` column; when the node's output has none, each row is
+       sent as the JSON of its columns (``key``, ``topic``, ``partition`` and
+       ``headers`` stay Kafka's own).
    * - ``streaming``
      - ``checkpoint_location``, ``output_mode``, ``trigger`` and
        ``watermark``. Omitted keys default to a ``processing_time`` trigger
@@ -197,9 +212,9 @@ existing Spark checkpoint therefore starts from scratch; point it at the parent
 the old checkpoint lives under, or move the old one into that layout.
 
 Node-level keys (``description``, ``after``, ``metadata``…) work as on any
-node — except ``quality``: the streaming engine runs no checks, and preflight
-warns about a ``quality`` block on a stream node. Check a stream's output with a
-batch node (or pipeline) that reads it. Stream nodes that depend on each other run in order: order them
+node. A stream node's ``quality`` runs on every micro-batch (see `Merge, quarantine and
+quality`_); ``input_checks`` and the input datasets' contracts do not, and preflight
+warns about them. Stream nodes that depend on each other run in order: order them
 with ``after`` when one reads the other's output path.
 
 .. important::
@@ -275,13 +290,20 @@ Each batch goes through these steps, in order:
 3. **What passed** is appended or merged into the sink.
 
 ``merge`` takes the catalog's merge block (``keys``, ``when_matched``,
-``when_not_matched``, ``delete_when``, ``schema_evolution``) and needs a Delta sink.
-``dedupe_order_by`` keeps one row per key, the latest by that column; without it,
-a batch that repeats a key fails the query.
+``when_not_matched``, ``delete_when``, ``schema_evolution``, ``dedupe_order_by``) and
+needs a Delta sink. ``dedupe_order_by`` keeps one row per key, the latest by that
+column (in a catalog dataset's ``write.merge`` too, for batch writes as well);
+without it, a batch that repeats a key fails the query, and is not restarted.
+``ducta stream plan`` warns about an ``append`` stream merging without it (an
+``update`` aggregation already gives one row per key).
 
 Quarantined rows go to ``quarantine.path``, by default
 ``<output_path>/<environment>/quarantine/<pipeline>/<node>``, in the sink's format.
 The micro-batch path writes ``delta``, ``parquet``, ``json`` and ``csv`` sinks.
+A parquet, JSON or CSV folder that still has the ``_spark_metadata`` log of Spark's
+own sink (the node gained merge, quarantine or quality, or a Kafka source that
+quarantines) is refused at start: Spark readers of the folder would skip every new
+file. ``ducta stream reset`` removes that log; the data stays.
 
 **Writes are idempotent per batch.** Spark runs a batch again, with the same id,
 when the query failed before committing it. A Delta append tagged with the query's
@@ -600,8 +622,9 @@ Fault tolerance
 - **Checkpoint reservation**: a query whose checkpoint another query already
   uses is rejected, instead of both corrupting it.
 - **Exactly-once** end to end with idempotent sinks such as Delta Lake.
-- **Retries** of transient Delta start-up errors (e.g. schema not yet
-  initialised).
+- **Retries** of transient start-up errors: a Delta table not initialised yet,
+  and a ``file_stream`` folder that a node it depends on (``after``) has not
+  written yet.
 - **A node that ends can start again**: a query that failed or finished frees its
   checkpoint, so ``restart_node`` (and the next run) can start it again.
 - **A query that fails while running is restarted**: after
@@ -614,7 +637,21 @@ Fault tolerance
   restart is a ``restart`` line in the journal and a ``stream_restarted`` event; a
   query that then runs ten minutes without failing starts its count again. A stop
   cancels a scheduled restart, and a query that ends cleanly (``once``,
-  ``available_now``) is not restarted.
+  ``available_now``) is not restarted. Nor is a failure a restart cannot fix — a
+  state that no longer matches the node's logic, a merge batch with a repeated key,
+  a configuration or analysis error, a ``on_malformed: fail`` message: the node
+  fails at once as ``failed (not restarted: the same error would repeat): <error>``,
+  with what to do when there is one thing to do.
+- **Starting over**: ``ducta stream reset -p <pipeline> [--node <node>]`` removes
+  each node's checkpoint, and the ``_spark_metadata`` batch log of a parquet, JSON
+  or CSV sink (without it Spark would skip the new query's batches as already
+  written, or never list a micro-batch node's new files).
+  Use it after changing a stateful node's logic, or to reprocess a source from the
+  start. It shows what it removes and asks first (``--yes`` skips the question,
+  ``--dry-run`` removes nothing), refuses while a run of the pipeline is alive, and
+  keeps the data, the quarantine and the journal; old files of a native file sink
+  are no longer in its log, so Spark readers ignore them. Cloud paths are listed
+  for you to delete.
 - **A failed terminating upstream stops its dependants**: nodes ordered ``after`` a
   ``once``/``available_now`` node that died are skipped, not started on its
   partial output.
@@ -662,7 +699,9 @@ pipeline definition (it holds connector credentials);
 ``manager.clear_pipeline_checkpoints("events")`` deletes the checkpoints of a pipeline
 that is not running — the project default and every node's own
 ``checkpoint_location`` — and lists those on cloud storage under ``manual`` for
-you to delete.
+you to delete. To start nodes over, prefer ``ducta stream reset`` (or
+``ducta.stream.reset.reset_targets`` + ``apply_reset``): it also removes a file
+sink's ``_spark_metadata``, without which Spark skips the replayed batches.
 
 Next steps
 ----------

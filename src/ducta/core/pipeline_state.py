@@ -352,11 +352,7 @@ class UnifiedPipelineState:
             return node.status if node else None
 
     def list_nodes(self, node_type: Optional[NodeType] = None) -> List[str]:
-        """Registered node names, optionally narrowed to one node type.
-
-        Callers that need "which batch nodes are in this run" were otherwise
-        reaching into ``_nodes`` directly, outside the lock that guards it.
-        """
+        """Registered node names, optionally narrowed to one node type."""
         with self._lock:
             return [
                 name
@@ -529,19 +525,12 @@ class UnifiedPipelineState:
     def cleanup(self, stop_streaming: bool = True) -> None:
         """Reset the state and, unless *stop_streaming* is false, stop the active
         streaming queries.
-
-        A hybrid run that returns while its streams are meant to keep going
-        (asynchronous mode) releases its bookkeeping and leaves them running.
         """
         with self._lock:
             queries_to_stop = list(self._streaming_queries.items())
             self._reset_state()
             logger.debug("Pipeline state has been reset")
 
-        # Stopping queries can block (e.g. Spark waits for the current
-        # micro-batch) — done outside the lock, same pattern as stop_dependent_streaming_nodes, so
-        # another thread touching pipeline state isn't blocked for however
-        # long these take.
         if stop_streaming:
             for node_name, query in queries_to_stop:
                 self._stop_query(node_name, query)

@@ -35,6 +35,7 @@ from ducta.core.errors import (
     ChainStepNotRefreshedError,
 )
 from ducta.core.executors._executor_state import _ExecutorState
+from ducta.core.pipeline_validator import PipelineValidator
 from ducta.core.results import PipelineRunResult, RunStatus
 from ducta.core.settings import CHAIN_ON_GATE_BLOCKED_CONTINUE
 from ducta.core.utils import extract_pipeline_nodes
@@ -95,6 +96,7 @@ class _ChainMixin(_ExecutorState):
             pipeline_name, pipelines_config, depends_on_map
         )
         logger.info("Pipeline chain resolved: {}", " → ".join(chain))
+        self._check_chain_dates(chain, start_date, end_date)
 
         last_result = PipelineRunResult(pipeline=pipeline_name)
         for step, current_pipeline in enumerate(chain, 1):
@@ -151,6 +153,27 @@ class _ChainMixin(_ExecutorState):
 
         last_result.reused_pipelines = list(self.reused_pipelines)
         return last_result
+
+    def _check_chain_dates(
+        self, chain: List[str], start_date: Optional[str], end_date: Optional[str]
+    ) -> None:
+        """Refuse the chain before step 1 when any pipeline in it lacks its dates.
+
+        Otherwise the upstream pipelines run (and write their outputs) and the chain
+        fails later, at the first pipeline that needs a date window."""
+        eff_start, eff_end = self._effective_dates(start_date, end_date)
+        for name in chain:
+            pipeline = self.batch_executor.get_pipeline_config(name)
+            if pipeline.get("type", PipelineType.BATCH.value) == PipelineType.STREAMING.value:
+                continue
+            PipelineValidator.validate_required_params(
+                name,
+                eff_start,
+                eff_end,
+                None,
+                None,
+                requires_dates=pipeline.get("requires_dates", True),
+            )
 
     def _enforce_chain_step_outcome(
         self,

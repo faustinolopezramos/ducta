@@ -42,8 +42,9 @@ Core CLI Commands
    * - ``ducta experiment list|runs|show|compare``
      - Lists experiments and their runs, shows one run, or compares runs side by side
        (``--output-format json`` for scripts).
-   * - ``ducta model promote|gc``
-     - Moves a registered model version to a stage, or removes old versions.
+   * - ``ducta model list|show|promote|gc``
+     - Lists registered versions with their score, shows one, moves a version to a
+       stage (through the promotion policy), or removes old versions.
    * - ``ducta certify verify --public-key``
      - Verifies an Ed25519 signature with the public key.
    * - ``ducta certify verify --require-signature``

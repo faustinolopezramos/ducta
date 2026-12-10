@@ -51,12 +51,12 @@ the reports (default: the node's name).
 
 | Category | Checks |
 |---|---|
-| Structural | `schema` (`expected_columns`, `strict`), `row_count` (`min`, `max`), `null_rate` (`columns`, `threshold`), `empty_dataset`, `duplicates` (`columns`, `max_duplicate_rate`), `range` (`column`, `min`, `max`), `referential_integrity`, `schema_drift` |
-| Temporal | `freshness`, `incremental_volume`, `anomaly_detection` (a column's mean vs. its baseline); `freshness` fails on a value over 1h in the future |
-| Distribution | `drift_detection`, `statistical` |
-| Cross-table | `cross_table_referential`, `dataset_completeness` |
-| Business | `business_rules` — SQL predicates every row must satisfy (`rule_type: python`: lambdas on the driver, refused above `max_rows`, default 5,000,000) |
-| Model output | `prediction_contract`, `prediction_rate`, `prediction_drift` |
+| Structural | `schema` (`expected_columns`, `expected_schema`, `strict`), `row_count` (`min`, `max`), `null_rate` (`columns`, `threshold`), `empty_dataset`, `duplicates` (`columns`, `max_duplicate_rate`; several columns = the combination), `range` (`column`, `min`, `max`), `accepted_values` (`column`, `values`, `max_rate`, `ignore_nulls`), `referential_integrity` (`column`, `reference_dataset`, `reference_column`, `allow_null`), `schema_drift` (`baseline_schema`, `detect_missing_cols`, `detect_new_cols`, `allow_type_changes`) |
+| Temporal | `freshness` (`column`, `max_age_hours` or `max_age_business_days` + `holidays`, `weekends_included`; fails on a value over 1h in the future), `incremental_volume` (median of the last `window` passing runs; `min_threshold_ratio`, `min_historical_samples`), `anomaly_detection` (a column's `mean`, or `null_rate` with `metrics`, vs. the last `window` runs, robust z-score over `z_score_threshold`; while fewer than `min_history`, relative change over `max_relative_change`) |
+| Distribution | `drift_detection` (numbers: PSI on the baseline's deciles, `psi_threshold`; text: category shares, `jensen_shannon_threshold`; `columns`, `min_categories`, `topk_categories`, `use_scipy`), `statistical` (`test_type: shapiro\|ks\|chi_square`, `columns`, `alpha`, `min_samples`, `max_rows`) |
+| Cross-table | `cross_table_referential` (`column`, `reference_dataset`, `reference_column`, `allow_null`), `dataset_completeness` (`column`, `reference_dataset`, `reference_column`, `direction: a->b\|b->a\|bidirectional`, `distinct_limit`) |
+| Business | `business_rules` — `rules`, SQL predicates every row must satisfy, `max_failures_allowed` rows tolerated (`rule_type: python`: lambdas on the driver, refused above `max_rows`, default 5,000,000) |
+| Model output | `prediction_contract` (`column`, `min`, `max`, `allow_null`), `prediction_rate` (`column`, `threshold`, `min`, `max`), `prediction_drift` (`column`, `reference`, `reference_column`, `method: psi\|ks`, `threshold`) |
 
 A `${...}` in a SQL rule is refused: Spark would replace it with an environment
 variable or a session setting. Write the value, or use `${params.<name>}`.
@@ -132,7 +132,9 @@ ducta quality run --input data.parquet --config checks.yaml   # a checks file on
 ```
 
 `profile` reads the file (parquet, csv, json; no project, no Spark) and proposes the
-checks it already satisfies — review before adopting.
+checks it already satisfies, with room for the next normal load: no range on key
+columns, bounds with a margin (`balanced` 10 %), one `duplicates` per key,
+`accepted_values` for short category lists — review before adopting.
 
 ## Custom checks
 
@@ -176,12 +178,15 @@ Pass `--pipeline` (the pipeline the node belongs to): reports are scoped per pip
 A dataset name with a `/` gets its own folder (`raw/orders` → `raw__orders`). The history
 keeps the last 1,000 runs.
 
-`baseline.json` (what `anomaly_detection` and `drift_detection` compare with) is saved
-from the first run that **passes** and then kept; a first load that fails does not become
-the reference. A baseline or history that cannot be read is reported in the report's
-`persistence_warnings`, not overwritten. `anomaly_detection` measures in the baseline's
-row-level standard deviations: `z_score_threshold: 3` catches gross shifts (a unit change,
-a column filled with a default), not a few percent.
+`baseline.json` (what `drift_detection` compares with) is saved from the first run that
+**passes** and renewed by a passing run once older than
+`settings.quality.baseline_max_age_days` (default 30, `0` = never); a load that fails never
+becomes the reference. `history.json` keeps per run the row count, score, failed checks
+and the mean/null rate of the columns `anomaly_detection` watches. That check compares a
+run with the median of the last `window` (30) runs by robust z-score (`z_score_threshold`
+3); a lasting change of level becomes the norm after half the window, a one-off spike
+does not move it. A baseline or history that cannot be read is reported in the report's
+`persistence_warnings`, not overwritten.
 Without `--env`, these commands read the standalone `--workspace` store (`.quality/` of
 `ducta quality run`) instead of the project's.
 

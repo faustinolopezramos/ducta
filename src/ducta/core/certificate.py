@@ -35,29 +35,11 @@ from ducta.core.context_utils import get_context_value as _ctx_get
 from ducta.fsio import atomic_write_text
 from ducta.redaction import redact_text
 
-# 1.6: an ML node that scored with a registered model records it under ``ml.model``
-# (source, name, the version the run pinned, artifact hash).
-# 1.7: ``mlops_run_id``, the tracked run of an ML pipeline (absent when there is none).
-# 1.8: a stream node's entry carries ``stream`` (state, totals, batches, rows read,
-# written and quarantined, gate verdicts), and an asynchronous streaming run is
-# certified when it ends.
-# 1.9: ``run_window`` (the --start-date/--end-date the run used) and
-# ``reproduction_of`` (the run a ``--reproduce`` re-ran), each only when set.
-# 1.10: ``triggered_by`` (the run whose failed checks started this one through its
-# pipeline's ``retrain:``), and an ML node's ``ml.registered`` (the versions it
-# registered), each only when set.
-# 1.11: ``started_by`` — who started the run: ``{"via": "server", "user_id": ...}`` (the
-# API server's user; no id when auth is off) or ``{"via": "cli", "user": <OS user>}``.
-# 1.12: ``compiled_from``, written by Ducta 0.4 development builds; no longer written.
 SCHEMA_VERSION = "1.12"
 _HASH_PREFIX = "sha256:"
 _SIG_PREFIX = "hmac-sha256:"
 _SIGNING_KEY_ENV = "DUCTA_CERTIFICATE_KEY"
-#: Set to ``server`` by the API server in the environment of a run's own process: the run
-#: writes its certificate unsigned and the server signs it once the process has ended
-#: (:func:`sign_certificate_file`). The key never reaches the pipeline's code.
 SIGNER_ENV = "DUCTA_CERTIFICATE_SIGNER"
-#: The context attribute listing the certificates this process wrote for the server to sign.
 TO_SIGN_ATTR = "_certificates_to_sign"
 
 
@@ -245,8 +227,7 @@ class RunCertificate:
             "signed": self.signed,
             "evidence_level": self.evidence_level,
         }
-        # Only when there is a tracked run: a certificate without one keeps the exact
-        # content (and hash) it always had.
+
         if self.mlops_run_id:
             data["mlops_run_id"] = self.mlops_run_id
         if self.run_window:
@@ -401,8 +382,6 @@ def certificate_dir(context: Any, run_id: str) -> Path:
     """Resolve the run certificate directory for this run."""
     from ducta.core.settings import CoreSettings
 
-    # A reproduction writes its datasets elsewhere but its certificate with the
-    # real ones (``core.scratch.prepare_reproduction`` pins the directory).
     pinned = getattr(context, "pinned_certificate_dir", None)
     if isinstance(pinned, str) and pinned:
         return Path(pinned) / run_id
@@ -450,15 +429,7 @@ def candidate_runs_dirs(
     envs: Iterable[str],
     runs_dir_for: Callable[[str], Optional[Path]],
 ) -> List[Tuple[Optional[str], Path]]:
-    """``[(env, runs_dir), ...]`` to search for a project's run certificates.
-
-    ``runs_dir_for(env)`` is the environment's configured ``run_certificate_dir``
-    (None when it can't be resolved). A relative one is looked for under the
-    project root, where ``ducta start`` runs, and under ``<project>/<env>``,
-    where the API server runs a project whose relative paths only exist there
-    (``ducta.runs.context.select_execution_cwd``). The CLI and the web
-    UI used to search one each, so neither saw the other's runs.
-    """
+    """``[(env, runs_dir), ...]`` to search for a project's run certificates."""
     dirs: List[Tuple[Optional[str], Path]] = []
     seen: set = set()
     for env in envs:
@@ -484,12 +455,7 @@ def is_enabled(context: Any) -> bool:
 
 
 def _storage_configured() -> bool:
-    """Whether a StorageBackend was chosen (``DUCTA_STORAGE_BACKEND`` or ``DUCTA_STORAGE_PATH``).
-
-    The copy there is for a shared store (S3, a team folder) the API reads back. Without
-    one it went to ``~/.ducta/storage`` on every run, never pruned: thousands of
-    certificates of every project on the machine, kept nowhere a user looks.
-    """
+    """Whether a StorageBackend was chosen (``DUCTA_STORAGE_BACKEND`` or ``DUCTA_STORAGE_PATH``)."""
     return bool(os.environ.get("DUCTA_STORAGE_BACKEND") or os.environ.get("DUCTA_STORAGE_PATH"))
 
 
@@ -502,13 +468,7 @@ def write_certificate(cert: RunCertificate, run_dir: Path) -> Path:
 
 
 def sign_certificate_file(path: Path, key: bytes, run_id: str) -> Path:
-    """Sign the unsigned certificate at *path*, written by run *run_id*'s own process.
-
-    For the API server, which keeps the signing key out of that process. Refused
-    (``ValueError``) when the file is not that run's certificate, is already signed, or
-    was altered after it was written (its hash no longer matches): the server signs only
-    the certificate of a run it started, as that run wrote it.
-    """
+    """Sign the unsigned certificate at *path*, written by run *run_id*'s own process."""
     path = Path(path)
     if path.name != "certificate.json" or path.parent.name != run_id:
         raise ValueError(f"{path} is not the certificate of run {run_id}")
@@ -637,11 +597,6 @@ def verify_certificate_data(
                 ),
             )
         if signing_key is not None:
-            # A genuinely unsigned certificate stays valid (a project may adopt a key
-            # later), but a key was given and there is nothing to check it against: say so
-            # instead of the generic line, since a signed certificate rewritten as unsigned
-            # (hash recomputed) looks exactly like this. `evidence_level: signed` is what
-            # makes a missing signature a failure.
             return VerifyResult(
                 ok=True,
                 run_id=run_id,

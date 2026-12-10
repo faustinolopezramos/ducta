@@ -18,14 +18,10 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 """
 
-import os
-import re
-import shutil
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -37,13 +33,19 @@ except ImportError:
     StreamingQuery = Any  # type: ignore
 
 from ducta.setting.dependency_inference import get_node_dependencies
-from ducta.stream.checkpoints import CheckpointManager
+from ducta.stream.checkpoints import _CheckpointCleanupMixin
 from ducta.stream.context_utils import get_active_env, get_context_value
 from ducta.stream.exceptions import (
     StreamingError,
     StreamingPipelineError,
     create_error_context,
     handle_streaming_error,
+)
+from ducta.stream.health import (  # noqa: F401 — QueryHealthMonitor re-exported
+    QueryHealthMonitor,
+    hint_for,
+    is_retryable,
+    short_error,
 )
 from ducta.stream.journal import StreamRunJournal, journal_base, recent_trigger_ms, summarize
 from ducta.stream.node_state import derive_node_state, node_names
@@ -56,7 +58,6 @@ from ducta.stream.progress_listener import (
 from ducta.stream.query_manager import (
     StreamingQueryManager,
     get_query_exception,
-    is_query_active,
     single_spec,
 )
 from ducta.stream.validators import StreamingValidator
@@ -72,133 +73,7 @@ _TRANSIENT_DELTA_ERROR_TOKENS = frozenset(
 )
 
 
-_PYTHON_ERROR_LINE = re.compile(r"^\s*([A-Za-z_][\w.]*(?:Error|Exception)): (.+)$")
-
-
-def short_error(error: Any, limit: int = 500) -> str:
-    """One readable line for a query's failure.
-
-    Spark wraps an error raised in a Python UDF/transform in a JVM stack trace whose
-    first thousand characters never reach the Python line that says what happened
-    (``ValueError: poison record 5``); that line is kept next to the first one.
-    """
-    text = str(error or "")
-    lines = [line for line in text.splitlines() if line.strip()]
-    first = lines[0].strip() if lines else ""
-    cause = None
-    for line in reversed(lines):
-        match = _PYTHON_ERROR_LINE.match(line)
-        if match and not match.group(1).startswith(("org.", "java.", "scala.")):
-            cause = f"{match.group(1)}: {match.group(2).strip()}"
-            break
-    if cause and cause not in first:
-        first = f"{cause} ({first[: max(0, limit - len(cause) - 3)]})"
-    return first[:limit]
-
-
-class QueryHealthMonitor:
-    """Monitor health of streaming queries."""
-
-    def __init__(self, query: Any, query_name: str, timeout_seconds: float = 300):
-        self.query = query
-        self.query_name = query_name
-        self.timeout_seconds = timeout_seconds
-        # None until the first batch arrives; we don't start the stall-timer before that.
-        self.last_progress_time: Optional[float] = None
-        self.last_batch_id = None
-        # ``timestamp`` of the last progress report seen. An idle query keeps its
-        # batchId (no new batch runs) but Spark still reports progress every few
-        # seconds, so a moving timestamp is proof of life that batchId alone is not.
-        self.last_progress_stamp: Optional[str] = None
-        self.error_message: Optional[str] = None
-        self._lock = Lock()
-
-    def _is_query_active(self) -> bool:
-        return is_query_active(self.query)
-
-    def _get_query_exception(self) -> Optional[Exception]:
-        return get_query_exception(self.query)
-
-    def _check_progress(self) -> bool:
-        with self._lock:
-            try:
-                last_progress = getattr(self.query, "lastProgress", None)
-                if not last_progress:
-                    return True
-
-                current_batch_id = last_progress.get("batchId")
-                current_stamp = last_progress.get("timestamp")
-                current_time = time.time()
-
-                batch_advanced = (
-                    current_batch_id is not None and current_batch_id != self.last_batch_id
-                )
-                stamp_advanced = (
-                    current_stamp is not None and current_stamp != self.last_progress_stamp
-                )
-                if batch_advanced or stamp_advanced:
-                    self.last_batch_id = current_batch_id
-                    self.last_progress_stamp = current_stamp
-                    self.last_progress_time = current_time
-                    return True
-
-                if self.last_progress_time is None:
-                    self.last_progress_time = current_time
-                    return True
-
-                return (current_time - self.last_progress_time) <= self.timeout_seconds
-            except (AttributeError, RuntimeError) as e:
-                logger.debug(f"Query '{self.query_name}' progress check failed: {str(e)}")
-                return False
-            except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
-                # Unexpected error - log but don't fail the health check
-                logger.warning(
-                    f"Unexpected error checking progress for '{self.query_name}': {str(e)}"
-                )
-                return True
-
-    def _build_health_check_result(self) -> Tuple[bool, Optional[str]]:
-        is_active = self._is_query_active()
-        if not is_active:
-            exception = self._get_query_exception()
-            if exception:
-                self.error_message = f"Query failed with exception: {str(exception)}"
-                return False, self.error_message
-            self.error_message = None
-            return False, None
-
-        if not self._check_progress():
-            elapsed = time.time() - (self.last_progress_time or time.time())
-            self.error_message = (
-                f"Query stalled: no progress for {elapsed:.1f}s (timeout: {self.timeout_seconds}s)"
-            )
-            return False, self.error_message
-
-        self.error_message = None
-        return True, None
-
-    def check_health(self) -> Tuple[bool, Optional[str]]:
-        try:
-            return self._build_health_check_result()
-        except Exception as e:  # noqa: BLE001 — falls back: one query's failure must not stop the stream manager
-            self.error_message = f"Error checking query health: {str(e)}"
-            logger.error(f"Health check failed for '{self.query_name}': {self.error_message}")
-            return False, self.error_message
-
-    def get_status_dict(self) -> Dict[str, Any]:
-        try:
-            return {
-                "query_name": self.query_name,
-                "is_active": self._is_query_active(),
-                "error": self.error_message,
-                "last_batch_id": self.last_batch_id,
-                "last_progress": getattr(self.query, "lastProgress", None),
-            }
-        except Exception:  # noqa: BLE001 — falls back: one query's failure must not stop the stream manager
-            return {"query_name": self.query_name, "error": "Failed to get status"}
-
-
-class StreamingPipelineManager:
+class StreamingPipelineManager(_CheckpointCleanupMixin):
     """Manages streaming pipelines with lifecycle control and monitoring."""
 
     def __init__(
@@ -335,6 +210,14 @@ class StreamingPipelineManager:
         if not isinstance(input_config, dict):
             return False
         input_format = str(input_config.get("format", "")).strip().lower()
+        if input_format == "file_stream":
+            # A folder an upstream node of this pipeline has not written yet: it
+            # appears with that node's first batch (a source with no upstream
+            # would wait for nothing).
+            if not get_node_dependencies(node_config):
+                return False
+            text = str(exc).upper() + str(getattr(exc, "cause", "") or "").upper()
+            return "PATH_NOT_FOUND" in text or "PATH DOES NOT EXIST" in text
         if input_format not in ("delta_stream", "delta"):
             return False
 
@@ -729,6 +612,24 @@ class StreamingPipelineManager:
                     continue
                 attempts = int((record or {}).get("attempts") or 0)
                 message = short_error(error)
+                if not is_retryable(error):
+                    # Same checkpoint, same code, same batch: it would fail again.
+                    hint = hint_for(error, str(info.get("pipeline_name") or "?"), node)
+                    reason = f"failed (not restarted: the same error would repeat): {message}"
+                    if hint:
+                        reason = f"{reason}. {hint}"
+                    restarts[node] = {
+                        **(record or {}),
+                        "attempts": attempts,
+                        "pending": False,
+                        "gave_up": True,
+                        "retryable": False,
+                        "last_error": message,
+                    }
+                    info.setdefault("failed_nodes", {})[node] = reason
+                    info["error"] = reason
+                    gave_up.append((node, attempts, reason))
+                    continue
                 if attempts >= self.restart_max_attempts:
                     restarts[node] = {
                         **(record or {}),
@@ -759,9 +660,12 @@ class StreamingPipelineManager:
                     delay,
                 )
         for node, attempts, message in gave_up:
-            logger.error(
-                f"Stream node '{node}' failed again after {attempts} restart(s): {message}"
-            )
+            if message.startswith("failed (not restarted"):
+                logger.error(f"Stream node '{node}' {message}")
+            else:
+                logger.error(
+                    f"Stream node '{node}' failed again after {attempts} restart(s): {message}"
+                )
         for node, attempt, message in due:
             self._restart_failed_node(execution_id, node, attempt, message)
         if due:
@@ -1865,156 +1769,6 @@ class StreamingPipelineManager:
         except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
             logger.error(f"Failed to restart node '{node_name}': {str(e)}")
             return False
-
-    #: What a Spark checkpoint directory contains; a tree with none of these is
-    #: not one, and ``clear_pipeline_checkpoints`` will not delete it.
-    _CHECKPOINT_MARKERS = frozenset({"offsets", "commits", "metadata"})
-
-    def _checkpoint_bases_for(self, pipeline_name: str) -> List[str]:
-        """Every base directory under which *pipeline_name*'s checkpoints can live.
-
-        The project-wide default, plus each node's own ``streaming.checkpoint_location``
-        (a node's value is a base too: the pipeline and node names are appended).
-        """
-        bases: List[str] = []
-
-        def add(base: Any) -> None:
-            if isinstance(base, str) and base and base not in bases:
-                bases.append(base)
-
-        try:
-            add(self.query_manager._determine_checkpoint_base(None))
-        except Exception:  # noqa: BLE001 — ignored: one query's failure must not stop the stream manager
-            pass  # no project-wide default configured; node-level ones may exist
-
-        configs: List[Any] = []
-        with self._lock:
-            configs.extend(
-                info.get("pipeline_config")
-                for info in self._running_pipelines.values()
-                if info.get("pipeline_name") == pipeline_name
-            )
-        defined = (get_context_value(self.context, "pipelines_config", {}) or {}).get(pipeline_name)
-        configs.append(defined)
-
-        for config in configs:
-            if not isinstance(config, dict):
-                continue
-            for idx, node in enumerate(config.get("nodes", []) or []):
-                try:
-                    resolved = self._get_node_config(node, idx)
-                except Exception:  # noqa: BLE001 — skipped: one query's failure must not stop the stream manager
-                    continue
-                add(((resolved.get("streaming") or {}).get("checkpoint_location")))
-        return bases
-
-    def _looks_like_checkpoint_tree(self, directory: Any) -> bool:
-        """Whether *directory* holds Spark checkpoint data, or no data at all.
-
-        A tree of empty folders (a checkpoint directory created for a query that
-        failed before writing anything) qualifies; one with files that are not a
-        checkpoint's does not.
-        """
-        has_files = False
-        for _root, dirs, files in os.walk(directory):
-            if self._CHECKPOINT_MARKERS & (set(dirs) | set(files)):
-                return True  # stops at the first marker, so a real checkpoint is cheap
-            has_files = has_files or bool(files)
-        return not has_files
-
-    def clear_pipeline_checkpoints(self, pipeline_name: str) -> Dict[str, Any]:
-        """Clear all checkpoint directories for a given pipeline.
-
-        Covers the project default and every node-level ``checkpoint_location``.
-        Checkpoints on cloud storage are not deleted (this manager does not
-        reach it); they are listed under ``manual`` for the caller to remove.
-        """
-        try:
-            with self._lock:
-                candidates = [
-                    eid
-                    for eid, info in self._running_pipelines.items()
-                    if info.get("pipeline_name") == pipeline_name
-                ]
-            # Any execution with a query still up, whatever its status says (a
-            # "stopped" one whose stop failed for a query still writes there).
-            active = [
-                eid
-                for eid in candidates
-                if self.is_query_active(eid) or self._has_live_queries(eid)
-            ]
-            if active:
-                return {
-                    "status": "error",
-                    "message": (
-                        f"Refusing to clear checkpoints: pipeline '{pipeline_name}' has "
-                        f"active execution(s) {active}. Stop them first."
-                    ),
-                }
-
-            bases = self._checkpoint_bases_for(pipeline_name)
-            if not bases:
-                return {"status": "error", "message": "Could not determine checkpoint base"}
-
-            safe_pipeline = self.query_manager._sanitize_path_component(pipeline_name)
-            cleared: List[str] = []
-            manual: List[str] = []
-            refused: List[str] = []
-
-            for base in bases:
-                if CheckpointManager.is_cloud_path(base):
-                    manual.append(f"{base.rstrip('/')}/{safe_pipeline}")
-                    continue
-                local_base = base[len("file://") :] if base.startswith("file://") else base
-                base_resolved = Path(local_base).resolve()
-                target = (base_resolved / safe_pipeline).resolve()
-
-                # Containment check: the resolved target must live strictly under the
-                # checkpoint base. Defends against traversal even if sanitisation changes.
-                if base_resolved not in target.parents:
-                    refused.append(f"{target} (outside its checkpoint base)")
-                    continue
-                if not target.exists():
-                    continue
-                # Defense in depth: only a directory that holds checkpoint data (or
-                # nothing at all) is deleted.
-                if not self._looks_like_checkpoint_tree(target):
-                    refused.append(f"{target} (does not look like a checkpoint directory)")
-                    continue
-                shutil.rmtree(target)
-                cleared.append(str(target))
-                logger.info(f"Cleared checkpoints for pipeline '{pipeline_name}' at {target}")
-
-            result: Dict[str, Any] = {"cleared": cleared}
-            if manual:
-                result["manual"] = manual
-            if refused:
-                result["refused"] = refused
-
-            if refused or (manual and not cleared):
-                problems = refused + [f"{m} (cloud storage: delete it manually)" for m in manual]
-                result.update(
-                    status="error",
-                    message=f"Could not clear every checkpoint of '{pipeline_name}': {problems}",
-                )
-            elif cleared:
-                suffix = f" Delete these on cloud storage yourself: {manual}." if manual else ""
-                result.update(
-                    status="success",
-                    message=f"Cleared all checkpoints for pipeline '{pipeline_name}'.{suffix}",
-                    path=cleared[0],
-                )
-            else:
-                result.update(
-                    status="success",
-                    message=f"No checkpoint directory found for pipeline '{pipeline_name}'",
-                    path=str((Path(bases[0]) / safe_pipeline)),
-                )
-            return result
-
-        except Exception as e:  # noqa: BLE001 — logged: one query's failure must not stop the stream manager
-            logger.error(f"Failed to clear checkpoints for '{pipeline_name}': {e}")
-            return {"status": "error", "message": str(e)}
 
     def list_pipelines(self) -> List[Dict[str, Any]]:
         """Status of every pipeline this manager has started, whatever its state.

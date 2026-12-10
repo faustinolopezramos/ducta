@@ -79,8 +79,7 @@ class MLOpsAutoConfigurator:
         """Read a node's ML lifecycle stage, accepting both spellings in the wild."""
         if not isinstance(node_config, dict):
             return ""
-        # A validated config holds the MLStage enum, whose str() is "MLStage.TRAINING";
-        # the value ("training") is what every caller compares against.
+
         flat = node_config.get("ml_stage")
         if flat:
             return str(getattr(flat, "value", flat))
@@ -152,19 +151,7 @@ class MLOpsAutoConfigurator:
     def should_init_mlops_for_pipeline(
         cls, nodes_config: Dict[str, Dict[str, Any]], global_config: Dict[str, Any]
     ) -> bool:
-        """Whether this pipeline's nodes warrant experiment tracking.
-
-        ``nodes_config`` must hold **the nodes of the pipeline being run**, not
-        every node in the project. Handed the whole project, one ML node
-        anywhere turns tracking on for every batch pipeline that shares the
-        configuration.
-
-        An explicit setting always wins over detection. Both spellings are
-        accepted, and the nested one wins, matching
-        ``CoreSettings.resolve_mlops_enabled`` — this used to read only
-        ``mlops.enabled``, so the flat ``mlops_enabled`` that
-        ``GlobalConfigSchema`` documents did nothing here.
-        """
+        """Whether this pipeline's nodes warrant experiment tracking."""
         mlops_section = global_config.get("mlops") or {}
         explicit = mlops_section.get("enabled")
         if explicit is None:

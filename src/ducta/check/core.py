@@ -209,9 +209,115 @@ _SPARK_NUMERIC_TYPES = ("tinyint", "smallint", "int", "bigint", "float", "double
 
 
 class DFAdapter:
+    """One frame seen the same way on pandas and Spark.
+
+    On Spark every measurement is an action that re-reads the frame, so the adapter
+    remembers what it measured: ``count`` and ``get_schema`` once, and
+    :meth:`prefetch` computes the row count, null counts and min/max/mean/std of many
+    columns in one job. The methods below answer from that cache when it holds the
+    answer and measure as before when it does not. The frame must not change under
+    the adapter (it never does: a check reads, it does not write).
+    """
+
     def __init__(self, df: Any) -> None:
         self.df = df
         self.engine = self._detect_engine()
+        self._count: Optional[int] = None
+        self._schema: Optional[Dict[str, str]] = None
+        self._nulls: Dict[str, int] = {}
+        self._extremes: Dict[str, Tuple[Any, Any]] = {}
+        self._moments: Dict[str, Tuple[Optional[float], Optional[float]]] = {}
+
+    def prefetch(
+        self,
+        null_columns: Optional[List[str]] = None,
+        minmax_columns: Optional[List[str]] = None,
+        moment_columns: Optional[List[str]] = None,
+    ) -> None:
+        """Measure, in one Spark job, what the checks about to run will ask for.
+
+        The row count always; null counts of *null_columns*; min/max of
+        *minmax_columns* (numbers, dates, timestamps); mean and standard deviation of
+        *moment_columns* (numbers). A column that is not in the frame, or whose type
+        does not fit, is left out: its check measures (and reports) it as before. On
+        pandas only the count is kept: the rest is already in memory.
+        """
+        if self.engine != "spark":
+            self.count()
+            return
+        nulls, extremes, moments = self._not_yet_measured(
+            null_columns or [], minmax_columns or [], moment_columns or []
+        )
+        F = self._spark()
+        exprs = [] if self._count is not None else [F.count(F.lit(1)).alias("_rows")]
+        for i, column in enumerate(nulls):
+            missing = F.isnull(F.col(column))
+            if self._is_spark_floating(column):
+                missing = missing | F.isnan(F.col(column))
+            exprs.append(F.sum(F.when(missing, 1).otherwise(0)).alias(f"_n{i}"))
+        for i, column in enumerate(extremes):
+            values = self._without_nan(column)
+            exprs += [F.min(values).alias(f"_lo{i}"), F.max(values).alias(f"_hi{i}")]
+        for i, column in enumerate(moments):
+            values = self._without_nan(column)
+            exprs += [F.avg(values).alias(f"_m{i}"), F.stddev(values).alias(f"_s{i}")]
+        if not exprs:
+            return
+        try:
+            row = self.df.select(*exprs).collect()[0]
+        except Exception as e:  # noqa: BLE001 — an optimization: the checks measure on their own
+            logger.debug("Quality prefetch failed, the checks measure one by one: {}", e)
+            return
+        if self._count is None:
+            self._count = int(row["_rows"])
+        for i, column in enumerate(nulls):
+            self._nulls[column] = int(row[f"_n{i}"] or 0)
+        for i, column in enumerate(extremes):
+            self._extremes[column] = (row[f"_lo{i}"], row[f"_hi{i}"])
+        for i, column in enumerate(moments):
+            self._moments[column] = (row[f"_m{i}"], row[f"_s{i}"])
+
+    def _not_yet_measured(
+        self, null_columns: List[str], minmax_columns: List[str], moment_columns: List[str]
+    ) -> Tuple[List[str], List[str], List[str]]:
+        """The columns of each kind that exist, fit the measure and are not cached yet."""
+        types = dict(self.df.dtypes)
+
+        def numeric(column: str) -> bool:
+            dtype = types.get(column, "")
+            return dtype in _SPARK_NUMERIC_TYPES or dtype.startswith("decimal")
+
+        def orderable(column: str) -> bool:
+            return numeric(column) or types.get(column) in ("date", "timestamp", "timestamp_ntz")
+
+        def pick(
+            columns: List[str], fits: Callable[[str], bool], done: Dict[str, Any]
+        ) -> List[str]:
+            return [c for c in dict.fromkeys(columns) if fits(c) and c not in done]
+
+        return (
+            pick(null_columns, lambda c: c in types, self._nulls),
+            pick(minmax_columns, orderable, self._extremes),
+            pick(moment_columns, numeric, self._moments),
+        )
+
+    def is_numeric(self, column: str) -> bool:
+        """Whether *column* holds numbers by type (booleans are numbers on pandas)."""
+        if self.engine == "spark":
+            dtype = dict(self.df.dtypes).get(column, "")
+            return dtype in _SPARK_NUMERIC_TYPES or dtype.startswith("decimal")
+        import pandas as pd
+
+        return bool(pd.api.types.is_numeric_dtype(self.df[column]))
+
+    def _without_nan(self, column: str) -> Any:
+        """*column* with NaN as null: Spark orders NaN above every number and averages it
+        into NaN, where pandas leaves it out."""
+        F = self._spark()
+        values = F.col(column)
+        if self._is_spark_floating(column):
+            values = F.when(~F.isnan(values), values)
+        return values
 
     def _detect_engine(self) -> str:
         mod = type(self.df).__module__
@@ -233,18 +339,25 @@ class DFAdapter:
         return f
 
     def count(self) -> int:
-        return self.df.count() if self.engine == "spark" else len(self.df)
+        if self._count is None:
+            self._count = int(self.df.count()) if self.engine == "spark" else len(self.df)
+        return self._count
 
     def get_columns(self) -> List[str]:
         return self.df.columns if self.engine == "spark" else list(self.df.columns)
 
     def get_schema(self) -> Dict[str, str]:
         """Return {column_name: type_as_string}, comparable across pandas/Spark."""
-        if self.engine == "spark":
-            return {field.name: str(field.dataType) for field in self.df.schema.fields}
-        return {col: str(dtype) for col, dtype in self.df.dtypes.items()}
+        if self._schema is None:
+            if self.engine == "spark":
+                self._schema = {field.name: str(field.dataType) for field in self.df.schema.fields}
+            else:
+                self._schema = {col: str(dtype) for col, dtype in self.df.dtypes.items()}
+        return dict(self._schema)
 
     def null_count(self, column: str) -> int:
+        if column in self._nulls:
+            return self._nulls[column]
         if self.engine == "spark":
             F = self._spark()
 
@@ -260,6 +373,8 @@ class DFAdapter:
         """
         if not columns:
             return {}
+        if all(column in self._nulls for column in columns):
+            return {column: self._nulls[column] for column in columns}
         if self.engine == "spark":
             F = self._spark()
             exprs = []
@@ -269,7 +384,8 @@ class DFAdapter:
                     missing = missing | F.isnan(F.col(column))
                 exprs.append(F.sum(F.when(missing, 1).otherwise(0)).alias(f"_n{i}"))
             row = self.df.select(*exprs).collect()[0]
-            return {column: int(row[i] or 0) for i, column in enumerate(columns)}
+            self._nulls.update({column: int(row[i] or 0) for i, column in enumerate(columns)})
+            return {column: self._nulls[column] for column in columns}
         counts = self.df[columns].isna().sum()
         return {column: int(counts[column]) for column in columns}
 
@@ -277,15 +393,16 @@ class DFAdapter:
         return dict(self.df.dtypes).get(column) in ("double", "float")
 
     def min_max(self, column: str) -> Tuple[Optional[float], Optional[float]]:
+        if column in self._extremes:
+            return self._extremes[column]
         if self.engine == "spark":
             F = self._spark()
-            values = F.col(column)
-            if self._is_spark_floating(column):
-                # Spark orders NaN above every number, so one NaN made max() NaN, and
-                # `NaN > max` is False: a 1e9 next to a NaN passed `range`. NaN is left
-                # out, as pandas leaves it out (null_count counts it as missing).
-                values = F.when(~F.isnan(values), values)
+            # Spark orders NaN above every number, so one NaN made max() NaN, and
+            # `NaN > max` is False: a 1e9 next to a NaN passed `range`. NaN is left
+            # out, as pandas leaves it out (null_count counts it as missing).
+            values = self._without_nan(column)
             r = self.df.select(F.min(values), F.max(values)).collect()[0]
+            self._extremes[column] = (r[0], r[1])
             return r[0], r[1]
         import pandas as pd
 
@@ -376,14 +493,39 @@ class DFAdapter:
         and a NaN z-score is never above its threshold: a column gone entirely null
         passed ``anomaly_detection``.
         """
+        if column in self._moments:
+            return self._moments[column]
         if self.engine == "spark":
             F = self._spark()
-            values = F.col(column)
-            if self._is_spark_floating(column):
-                values = F.when(~F.isnan(values), values)
+            values = self._without_nan(column)
             r = self.df.select(F.avg(values), F.stddev(values)).collect()[0]
+            self._moments[column] = (r[0], r[1])
             return r[0], r[1]
         return _none_if_nan(self.df[column].mean()), _none_if_nan(self.df[column].std())
+
+    def column_metrics(self, columns: List[str]) -> Dict[str, Dict[str, Optional[float]]]:
+        """``{column: {"mean", "null_rate"}}`` for the *columns* in the frame.
+
+        The figures one run contributes to a column's history (``anomaly_detection``
+        compares a run with that series). ``mean`` is ``None`` for a column that is
+        not a number or has no values; ``null_rate`` is ``None`` on no rows. Read from
+        what :meth:`prefetch` measured when it did.
+        """
+        present = [c for c in dict.fromkeys(columns) if c in self.get_columns()]
+        rows = self.count()
+        nulls = self.null_counts(present)
+        metrics: Dict[str, Dict[str, Optional[float]]] = {}
+        for column in present:
+            try:
+                mean, _std = self.mean_std(column)
+                mean = float(mean) if mean is not None else None
+            except Exception:  # noqa: BLE001 — a text column has no mean
+                mean = None
+            metrics[column] = {
+                "mean": _none_if_nan(mean),
+                "null_rate": (nulls[column] / rows) if rows else None,
+            }
+        return metrics
 
     def distinct_values(self, column: str, limit: Optional[int] = 1000) -> List[Any]:
         if self.engine == "spark":
@@ -527,10 +669,8 @@ class QualityReport:
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     elapsed_seconds: float = 0.0
     score: float = 1.0
-    # Persistence failures (report/baseline/history) used to only log a
-    # warning — invisible to whatever's reading the execution response. Not a
-    # check failure (the data quality result itself is still valid), but a
-    # real operational problem (e.g. a full disk) that was easy to miss.
+    # Persistence failures (report/baseline/history): not a check failure (the
+    # result still holds) but an operational problem (a full disk) the caller sees.
     persistence_warnings: List[str] = field(default_factory=list)
     # True once a quality gate actually evaluated this report (not merely declared): the
     # gate, not the individual ERRORs, then decides whether the node fails.
@@ -601,9 +741,8 @@ class BaseQualityCheck(ABC):
     #: parameter *before* the run instead of letting it fall through to the
     #: check's default. `QualityCheckEntrySchema` is `extra="allow"` on purpose
     #: — plugin checks registered through `register_check` define their own
-    #: parameters and nothing here can know them — which is exactly why a typo
-    #: like `row_count: {minimum: 400}` used to validate clean and then run the
-    #: check with no minimum at all.
+    #: parameters and nothing here can know them — so without this a typo like
+    #: `row_count: {minimum: 400}` would validate clean and run with no minimum.
     #:
     #: `None` means "undeclared": preflight validates the check's *name* but
     #: leaves its parameters alone. Every built-in check declares a set;
@@ -623,10 +762,14 @@ class BaseQualityCheck(ABC):
     def run(
         self, df: Any, config: Any, adapter: Any, context_datasets: Optional[Dict[str, Any]] = None
     ) -> CheckResult:
-        """Execute this check, converting any exception into a failed result
-        instead of propagating it. Every concrete check previously repeated
-        this exact try/except around its own logic — factored here once so
-        subclasses implement only :meth:`_run_impl`."""
+        """Execute this check; an exception becomes a failed result, not a raise.
+
+        A config with ``enabled: false`` passes without running (the engine skips
+        such entries; this covers a check called directly). Subclasses implement
+        only :meth:`_run_impl`.
+        """
+        if not getattr(config, "enabled", True):
+            return self._create_result(True, "Check disabled")
         try:
             return self._run_impl(df, config, adapter, context_datasets)
         except Exception as e:  # noqa: BLE001 — logged: quality reporting is best-effort
@@ -658,11 +801,9 @@ class BaseQualityCheck(ABC):
     def _missing_columns_result(self, columns: List[str], adapter: Any) -> Optional[CheckResult]:
         """Fail when a configured column does not exist in the dataset.
 
-        Per-column checks used to catch the lookup error for a misspelled or
-        dropped column, log it, and move on — so `null_rate` on `columns: [idd]`
-        reported "all columns within threshold" having checked nothing. A column
-        the user named explicitly and that is not there is a failed check, not
-        a skipped one.
+        A column the user named and that is not there is a failed check, not a
+        skipped one: `null_rate` on `columns: [idd]` must not report "all columns
+        within threshold" having checked nothing.
         """
         available = set(adapter.get_columns())
         missing = [c for c in columns if c not in available]

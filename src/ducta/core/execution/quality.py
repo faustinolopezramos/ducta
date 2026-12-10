@@ -437,7 +437,9 @@ class QualityCheckExecutor:
             output_path = self.quality_output_manager.persist_quality_report(
                 report=report,
                 node_name=node_name,
-                run_id=ml_info.get("run_id", f"run_{int(time.time())}"),
+                # The run's own id, the one its reports, history and certificate
+                # carry, so the export joins them.
+                run_id=report.run_id or self._ledger.run_id or f"run_{int(time.time())}",
                 config=output_config,
                 report_type=report_type,
                 **persist_kwargs,

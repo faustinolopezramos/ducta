@@ -63,6 +63,12 @@ CHECK_PARAMS: Dict[str, Dict[str, Dict[str, Any]]] = {
         "columns": _p(_STRINGS, "Columns that identify a row"),
         "max_duplicate_rate": _p(_RATE, "Largest allowed share of duplicate rows (default 0)"),
     },
+    "accepted_values": {
+        "column": _p({"type": "string"}, "The column to check"),
+        "values": _p({"type": "array"}, "The values allowed"),
+        "max_rate": _p(_RATE, "Largest allowed share of rows with another value (default 0)"),
+        "ignore_nulls": _p({"type": "boolean"}, "Nulls are not violations (default true)"),
+    },
     "range": {
         "column": _p({"type": "string"}, "The column to check"),
         "min": _p(_BOUND, "Smallest allowed value"),
@@ -89,12 +95,31 @@ CHECK_PARAMS: Dict[str, Dict[str, Dict[str, Any]]] = {
     "anomaly_detection": {
         "columns": _p(_STRINGS, "Numeric columns to compare with their history"),
         "z_score_threshold": _p(
-            {"type": "number", "exclusiveMinimum": 0}, "Standard deviations that make an outlier"
+            {"type": "number", "exclusiveMinimum": 0},
+            "Standard deviations of the recent runs' metric that make an anomaly (default 3)",
+        ),
+        "metrics": _p(
+            {"type": "array", "items": {"type": "string", "enum": ["mean", "null_rate"]}},
+            "What to compare per column (default [mean])",
+        ),
+        "window": _p(
+            {"type": "integer", "minimum": 2}, "Recent passing runs compared (default 30)"
+        ),
+        "min_history": _p(
+            {"type": "integer", "minimum": 2},
+            "Passing runs before the series is used; until then the baseline (default 5)",
+        ),
+        "max_relative_change": _p(
+            {"type": "number", "exclusiveMinimum": 0},
+            "Until then: largest change of the mean against the baseline (default 0.3)",
         ),
     },
     "incremental_volume": {
-        "min_threshold_ratio": _p(_RATE, "Smallest share of the historical average to accept"),
+        "min_threshold_ratio": _p(_RATE, "Smallest share of the recent median to accept"),
         "min_historical_samples": _p({"type": "integer", "minimum": 1}, "Runs needed first"),
+        "window": _p(
+            {"type": "integer", "minimum": 1}, "Recent passing runs compared (default 30)"
+        ),
     },
     "freshness": {
         "column": _p({"type": "string"}, "Timestamp column"),
@@ -105,9 +130,17 @@ CHECK_PARAMS: Dict[str, Dict[str, Dict[str, Any]]] = {
     },
     "drift_detection": {
         "columns": _p(_STRINGS, "Columns to compare with the baseline"),
-        "jensen_shannon_threshold": _p(_RATE, "Largest allowed divergence (default 0.1)"),
+        "jensen_shannon_threshold": _p(
+            _RATE, "Text columns: largest allowed divergence (default 0.1)"
+        ),
+        "psi_threshold": _p(
+            {"type": "number", "exclusiveMinimum": 0},
+            "Number columns: largest allowed PSI over the baseline's deciles (default 0.2)",
+        ),
         "use_scipy": _p({"type": "boolean"}, "Use SciPy for the divergence"),
-        "min_categories": _p({"type": "integer", "minimum": 1}, "Fewest categories to compare"),
+        "min_categories": _p(
+            {"type": "integer", "minimum": 1}, "Fewest categories to compare (default 2)"
+        ),
         "topk_categories": _p({"type": "integer", "minimum": 1}, "Categories kept per column"),
     },
     "statistical": {

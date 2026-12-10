@@ -423,7 +423,8 @@ process: set ``run_in_process: true`` on such nodes.
 (a database, an API); not on nodes whose failure means bad data.
 
 **Keep the evidence.** With ``evidence_level: required`` a run without its
-certificate fails; ``signed`` adds an HMAC signature (``DUCTA_CERTIFICATE_KEY``).
+certificate fails; ``signed`` adds a signature (HMAC with ``DUCTA_CERTIFICATE_KEY``, or Ed25519 with
+``DUCTA_CERTIFICATE_PRIVATE_KEY``).
 ``ducta certify verify --run-id …`` proves later what ran, on which data and
 configuration, and with what quality outcome.
 

@@ -88,7 +88,7 @@ def is_query_active(query: Any) -> bool:
     objects that don't expose a callable ``isActive`` (e.g. test doubles).
 
     Shared by :class:`StreamingQueryManager` and
-    :class:`~ducta.stream.pipeline_manager.QueryHealthMonitor`, which
+    :class:`~ducta.stream.health.QueryHealthMonitor`, which
     previously each carried an independent copy of this same check.
     """
     is_active = getattr(query, "isActive", None)
@@ -104,7 +104,7 @@ def is_query_active(query: Any) -> bool:
 def get_query_exception(query: Any) -> Optional[Exception]:
     """Safely retrieve a streaming query's terminating exception, if any.
 
-    Shared by :class:`~ducta.stream.pipeline_manager.QueryHealthMonitor` and
+    Shared by :class:`~ducta.stream.health.QueryHealthMonitor` and
     :class:`~ducta.stream.pipeline_manager.StreamingPipelineManager`, which
     previously each carried an independent copy of this same "call
     query.exception() if callable, else use the attribute" logic.
@@ -331,6 +331,7 @@ class StreamingQueryManager:
             input_df = self._load_streaming_input(node_config)
             models, serving = self._serving_model(node_config)
             transformed_df = self._apply_transformations(input_df, node_config, serving)
+            transformed_df = self._prepare_for_sink(transformed_df, node_config)
             query, checkpoint_location = self._configure_and_start_query(
                 transformed_df, node_config, execution_id, pipeline_name
             )
@@ -487,6 +488,41 @@ class StreamingQueryManager:
                     error_code="WATERMARK_ERROR",
                     cause=e,
                 ) from e
+
+    def _prepare_for_sink(self, df: DataFrame, node_config: Dict[str, Any]) -> DataFrame:
+        """What the sink needs from the node's output, checked before the query starts.
+
+        A node quarantining malformed Kafka messages needs ``_ducta_malformed`` to
+        reach its sink: a transform that drops it would let them through as NULLs.
+        A Kafka sink needs a ``value`` column: without one the row becomes its JSON.
+        """
+        from ducta.stream.micro_batch import quarantines_malformed
+        from ducta.stream.readers import MALFORMED_COLUMN
+        from ducta.stream.writers import kafka_payload
+
+        columns = list(getattr(df, "columns", []) or [])
+        if quarantines_malformed(node_config) and columns and MALFORMED_COLUMN not in columns:
+            raise StreamingConfigurationError(
+                f"Stream node '{node_config.get('name', 'unknown')}' quarantines malformed "
+                f"Kafka messages, but its transform drops the '{MALFORMED_COLUMN}' column "
+                "that marks them. Keep that column in the transform's output, or set "
+                "input.on_malformed: fail (stop on one) or keep (write it with NULLs).",
+                config_section="input.on_malformed",
+            )
+        output = single_spec(node_config, "output")
+        if (
+            isinstance(output, dict)
+            and str(output.get("format") or "").lower() == "kafka"
+            and columns
+            and "value" not in columns
+        ):
+            logger.info(
+                "Stream node '{}' writes to Kafka without a 'value' column: each row is "
+                "sent as the JSON of its columns",
+                node_config.get("name", "unknown"),
+            )
+            return cast(DataFrame, kafka_payload(df))
+        return df
 
     def _serving_model(self, node_config: Dict[str, Any]) -> Tuple[Any, Any]:
         """The node's ``model:``, resolved and loaded for this query (None without one)."""
@@ -868,9 +904,29 @@ class StreamingQueryManager:
                         config_section="output.format",
                     )
 
-                from ducta.stream.micro_batch import MicroBatchSink, needs_micro_batch
+                from ducta.stream.micro_batch import (
+                    MicroBatchSink,
+                    leftover_sink_log,
+                    needs_micro_batch,
+                    quarantines_malformed,
+                )
 
                 if needs_micro_batch(node_config):
+                    stale_log = leftover_sink_log(node_config)
+                    if stale_log:
+                        raise StreamingConfigurationError(
+                            f"Stream node '{node_name}' now writes its file sink batch by "
+                            f"batch, but {stale_log} is left from Spark's own sink: Spark "
+                            "readers of the folder would skip every new file. Run "
+                            f"`ducta stream reset -p {pipeline_name} --node {node_name}` "
+                            "(or delete that folder; the data stays)."
+                            + (
+                                " Or set input.on_malformed: keep to write as before."
+                                if quarantines_malformed(node_config)
+                                else ""
+                            ),
+                            config_section="output.path",
+                        )
                     # Merge, quarantine or quality: each micro-batch is handled
                     # like a small batch run (see ducta.stream.micro_batch).
                     sink = MicroBatchSink(

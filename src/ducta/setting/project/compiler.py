@@ -250,6 +250,13 @@ def _stream_source(name: str, catalog: Dict[str, CatalogEntry]) -> Dict[str, Any
         source["schema"] = compiled.get("schema")
     if stream_format != "kafka":
         source["path"] = compiled.get("filepath")
+    else:
+        # A kafka dataset with a schema says what its messages hold: JSON of it.
+        json_schema = compiled.get("json_schema") or compiled.get("schema")
+        if json_schema and compiled.get("parse_json") is not False:
+            source["parse_json"] = True
+            source["json_schema"] = json_schema
+            source["on_malformed"] = compiled.get("on_malformed")
     source["options"] = compiled.get("options") or {}
     return _drop_empty(source)
 
@@ -308,9 +315,44 @@ def _input_contracts(node: TransformNode, catalog: Dict[str, CatalogEntry]) -> D
     return contracts
 
 
+#: ``settings.mlops`` keys and the flat settings the engine reads them as.
+MLOPS_FLAT_KEYS = {"enabled": "mlops_enabled", "required": "mlops_required", "path": "mlops_path"}
+
+
+def _normalize_mlops(settings: Dict[str, Any]) -> None:
+    """``settings.mlops.{enabled, required, path}`` as the flat keys the engine reads.
+
+    One block configures MLOps; the flat ``mlops_enabled``/``mlops_required``/
+    ``mlops_path`` still work. Both spelled with different values is an error: which
+    one wins would be a guess.
+    """
+    from ducta.core.errors import ConfigurationError
+
+    block = settings.get("mlops")
+    if not isinstance(block, dict):
+        return
+    for key, flat in MLOPS_FLAT_KEYS.items():
+        if key not in block:
+            continue
+        value = block[key]
+        expected = str if key == "path" else bool
+        if not isinstance(value, expected):
+            raise ConfigurationError(
+                f"settings.mlops.{key} must be {'a path' if key == 'path' else 'true or false'}, "
+                f"got {value!r}"
+            )
+        if flat in settings and settings[flat] != value:
+            raise ConfigurationError(
+                f"settings.mlops.{key} ({value!r}) and settings.{flat} ({settings[flat]!r}) "
+                f"disagree: keep one (settings.mlops.{key} is the recommended form)"
+            )
+        settings[flat] = value
+
+
 def compile_project(project: Project) -> Dict[str, Dict[str, Any]]:
     """The five engine documents for a validated project."""
     settings = copy.deepcopy(project.project.settings)
+    _normalize_mlops(settings)
     quality = settings.get("quality")
     if isinstance(quality, dict) and quality.get("gate") is not None:
         quality["gate"] = _gate(GateSpec.model_validate(quality["gate"]))

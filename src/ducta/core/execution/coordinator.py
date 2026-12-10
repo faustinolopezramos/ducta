@@ -157,8 +157,18 @@ class ParallelCoordinator:
                 f"{len(rows)} node{'' if len(rows) == 1 else 's'}",
             )
             get_reporter().run_summary(rows)
+            registered = self._registered_models()
+            if registered:
+                get_reporter().models_registered(registered)
         except Exception:  # noqa: BLE001 — the summary is a courtesy: it never changes the outcome
             logger.debug("Could not print the execution summary", exc_info=True)
+
+    def _registered_models(self) -> List[Dict[str, Any]]:
+        """The model versions this run's training nodes registered, in node order."""
+        found: List[Dict[str, Any]] = []
+        for node in self._ledger.node_details:
+            found += list(((node or {}).get("ml") or {}).get("registered") or [])
+        return found
 
     def _summary_rows(
         self, execution_state: ThreadSafeExecutionState

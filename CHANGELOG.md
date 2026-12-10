@@ -7,165 +7,125 @@ Ducta is **alpha**: APIs and configuration can change between minor versions. Th
 lists what you need to upgrade and the headlines; the docs explain each feature and
 `git log` has the detail.
 
-## [Unreleased]
+## [Unreleased] - 0.4.0
+
+Ducta becomes the engine only (the AI layer, web app and API are ducta-server), a pandas
+engine with no JVM, declarative steps, streams wired by catalog name, and stricter
+configuration.
 
 ### Upgrade notes
 
-- The platform package **ducta-ai** is now **ducta-server**; the `ducta ai|ui|server`
-  notices point to it. Entries below that say `ducta-ai` mean it.
-- A `${...}` left in `steps`, a `format: query` dataset, a quality rule or a filter is
-  refused: Spark replaced it, including `${env:NAME}`. `${VAR}` and `${params.x}` work
-  as before; to use a Spark session setting there, write its value.
-- Ducta is the engine only: `console`, `core`, `gate`, `setting`, `stream`, `mlrun` and
-  `check`. Everything a platform needs on top moved to **ducta-ai**.
-- Intents left Ducta: `ducta intent` and `ducta compile` are `ducta-ai intent` and
-  `ducta-ai compile`. **`ducta start` no longer refuses stale compiled code in a
-  protected environment**; only runs ducta-ai launches are checked. Certificates no
-  longer record `compiled_from` (older ones still verify).
-- Removed from the public API (now in ducta-ai): the query service and `validate_select`,
-  landing of files, tables and storage, dataset location and freshness, human
-  certification, engine advice, intent proofs and step descriptions.
-- Extras: `query` is now `steps`; `land` is replaced by `ingest` (database ingestion on
-  pandas); `ruamel.yaml` is no longer a dependency.
-- The `alerts`, `sentinel` and `ai` sections of `ducta.yaml` are kept but no longer read
-  by Ducta.
-- Errors carry `exit_code`, `error_code` and `retryable`, no HTTP status.
-- `ducta.server_secrets` is gone (see `ducta.reserved_env`), as are `state.ai_dir`.
-- New ML projects keep one model registry per environment (`data/<env>/mlops`);
-  `staging` and `prod` share `data/shared/mlops`. Existing projects keep their `mlops_path`.
-- `ducta stream run` and `stream plan` refuse a batch or ML pipeline (exit 2): use
-  `ducta start`.
-- Protected environments (`is_protected`, `DUCTA_PROTECTED_ENVIRONMENTS`) moved out of
-  `ducta.setting.governance` to ducta-server, which enforces them.
-- Local Spark sessions run with `spark.sql.variable.substitute=false`; `spark_config`
-  cannot turn it back on.
-- `${NAME}` also refuses names whose value carries a login: a part `URL`, `URI`, `DSN`,
-  `CONNECTION`, `WEBHOOK`, `PAT`, `JWT`, `AUTH`, `SAS` (`${DATABASE_URL}`,
-  `${MLFLOW_TRACKING_URI}`). Write such values out, or use a connection.
-- Queries and filters refuse Databricks `secret()`, `try_secret()` and `list_secrets()`.
-- `spark.sql.shuffle.partitions` is taken from `spark_config` (it was ignored; local default 2).
-- `in_memory_handoff` passes on only an output that replaced the whole dataset; after a
-  dynamic partition overwrite or a `replaceWhere` the next node reads the dataset.
-- A project file whose YAML anchors/aliases expand to more than 100,000 values is refused.
-- Ctrl+C exits `130` (was `1`). Stopping a stream: Ctrl+C `0`, SIGTERM `143` (was `0`), and
-  `4` when one of its nodes had failed.
-- `--env` that looks like a typo of a declared environment (`prdo`) is refused, exit `3`.
-- A stream run holds the run lock on its sinks until it ends; a second run of the same
-  stream exits `7`. A stream run with a failed node is certified `failed`, not `success`.
-- Templates and docs use one checkpoint base for all stream nodes (`_ckpt`); a node's
-  checkpoint is `<base>/<pipeline>/<node>`, as before.
-- A `stratified` split with null labels is refused on both engines (pandas put those
-  rows in train, Spark made null a class).
-- `range` and `prediction_contract` compare numbers stored as text as numbers, and fail
-  on a column with values that are not numbers.
-- `ducta model gc` keeps a version a pipeline pins (`model: {version: N}`).
+- `ducta ai`, `ducta ui`, `ducta server`, intents (`intent`, `compile`), protected
+  environments and the platform APIs (query service, landing, freshness, human
+  certification) moved to **ducta-server**; the old commands only say so (exit 5).
+- Extras: `ai` and `monitoring` are gone, `query` is now `steps`, `land` is now `ingest`.
+- Stricter configuration: unknown keys and invalid values are errors; `type` is deduced
+  from the nodes; stream nodes write with `stream: {output: …}`; `--search` and a ranked
+  `--sweep` need `objective.type`.
+- Old quality spellings are errors: `range` takes `min`/`max`, `freshness` takes `column`,
+  the summary is `quality.output.global_summary`.
+- `${...}` is refused where Spark would replace it (steps, queries, rules, filters), and
+  `${NAME}` refuses variables that carry a login (`*_URL`, `*_URI`, `*_DSN`, …); queries
+  refuse Databricks `secret()`.
+- Exit codes: Ctrl+C `130`; stopping a stream `0` (Ctrl+C), `143` (SIGTERM), `4` with a
+  failed node; a second run of the same stream `7`; a mistyped `--env` `3`;
+  `stream run`/`plan` on a batch pipeline `2`.
+- New ML projects keep one model registry per environment; existing ones keep `mlops_path`.
+- Stricter results: `stratified` refuses null labels; `range` and `prediction_contract`
+  compare numeric text as numbers; `in_memory_handoff` passes on only a whole-dataset write.
+- Python API: credential detection is `ducta.redaction`; `ducta.server_secrets` and
+  `state.ai_dir` are gone; errors carry `exit_code`, `error_code` and `retryable`.
+- `ducta.yaml` sections `alerts`, `sentinel` and `ai` are no longer read; certificates are
+  schema 1.12 and no longer record `compiled_from` (older ones still verify).
+- Spark: `spark_config` sets `spark.sql.shuffle.partitions`; local sessions run with
+  `spark.sql.variable.substitute=false`. YAML aliases over 100,000 values are refused.
+- Streams: a kafka source with `parse_json` quarantines messages that do not match its
+  `json_schema` and keeps `key` (set `on_malformed: keep` for the old NULL rows; a
+  kafka/console sink then needs `fail` or `keep`); a `file_stream` without `schema` is a
+  plan error; a failure a restart cannot fix is no longer restarted. A parquet/json/csv
+  sink with Spark's `_spark_metadata` is refused once its node writes per micro-batch:
+  run `ducta stream reset` for it. A Delta sink fed by Kafka gets the new `key` column.
+- Quality results change: `anomaly_detection` compares with the last runs (robust z-score)
+  and, while that history builds, the mean by relative change (`max_relative_change`
+  0.3) — it now fails real shifts it passed before; `drift_detection` compares number
+  columns (PSI) and `min_categories` defaults to 2; `incremental_volume` uses the median
+  of the last 30 passing runs; the baseline is renewed after
+  `settings.quality.baseline_max_age_days` (30; `0` keeps it); `ducta profile` proposes
+  no range on keys, bounds with a margin and one `duplicates` per key.
+- Quality export (`quality.output.enabled`) moves to `<output>/<env>/quality/_export/`
+  and uses the run's id (it wrote to `.ducta/quality/quality/` with a per-node
+  `run_<time>`); `QualityReportSerializer` and `GateResultSerializer` are gone.
+- ML: `train_with_search` metrics are `test_*` and, with a `val_size` split, `val_*`
+  (`accuracy` is now `test_accuracy`, `auc_roc` is `test_auc`); the objective's
+  `val_<metric>` is the validation score when there is one (was the CV score, still
+  `best_cv_score`); an unknown `baseline_metric` or objective is a configuration error.
+- ML: a retrain that produces the same artifact is not registered again (`unchanged`);
+  `settings.mlops.enabled` and `mlops_enabled` with different values are an error.
+- Unused methods are gone: `PipelineExecutor.get_active_streaming_execution_id` (use the
+  id `run_streaming_pipeline` returns), `StreamingExecutor.active_execution_id`,
+  `FileLock.is_acquired`, `CircuitBreaker.state_dict`, `ResourceManager.get_stats` and
+  `get_resource_count`.
 
 ### Added
 
-- Declarative steps: a transform node's `steps:` compiled to SQL and run on Spark or
-  pandas/DuckDB (`ducta.compile_stages`, `validate_stages`, `run_stages`).
-- `kind: ingest` runs on the pandas engine (PostgreSQL, MySQL/MariaDB, SQL Server).
-- Ed25519 certificates (extra `signing`): `DUCTA_CERTIFICATE_PRIVATE_KEY` signs,
-  `ducta certify verify --public-key` verifies.
-- Cloud metadata addresses are refused, also for JDBC at run time
-  (`DUCTA_PRIVATE_NETWORKS=deny` refuses private networks too).
-- `ducta.reserved_env` (`DUCTA_RESERVED_ENV`): variables a source may not take
-  credentials from.
-- `ducta certify verify --require-signature`: only an authenticated certificate passes.
-
-### Fixed
-
-- Stream nodes locked the keys "format" and "path": two stream pipelines that share
-  nothing excluded each other (exit 7).
-- A hybrid run whose stream failed printed "completed successfully" and wrote no
-  certificate; the CLI no longer leaves while a node waits to be restarted.
-- A node cut off by its timeout or by Ctrl+C was missing from the certificate's `nodes`.
-- A Python error in a node shows its file and line without `--verbose`.
-- `-v`/`-q` after any command (only `start` took them).
-- `settings.mlops.gc` was documented but refused: the project did not load.
-- `range` on pandas passed `"100"` against `max: 50` (compared as text); Spark raised.
-- `range`/`duplicates` on a missing column gave a raw error; an all-null column "passed".
-- Deleting a parquet/csv/delta quality report failed (Spark writes a directory).
-- `start --search -q` printed nothing, not even the best trial.
-- A pinned model version that is gone said "promote a version to that stage".
-- A `format: query` dataset never ran in a project: the node was skipped as a missing input.
-- `in_memory_handoff` handed the next node only the partitions a run wrote, and a frame
-  from memory skipped the run's window, `partition_filter` and fingerprint (the
-  certificate did not list it).
-- The SQL check refused legitimate queries: `'#tag'` or `'a--b'` in quoted text, a comment
-  such as `/* created by */`, `ascii()`, `char()`, a column like `c0x1f`.
-- `partition_filter` applies to XML inputs too.
-- Security: SQL configured in a project could read the process's environment, the
-  certificate signing key included.
-- Declarative steps failed on Spark Connect and Databricks Connect
-  (`TABLE_OR_VIEW_NOT_FOUND`).
-- A model registration or promotion that failed part-way could leave two `Production`
-  versions or files without a version.
-- A plain `on:` in a project's YAML was read as `true`, so `join` and `lookup` steps
-  failed.
-- PostgreSQL ingestion on pandas: the `ingest` extra now installs its driver, and a
-  missing library names the extra to install.
-- `ducta stream run` on a batch pipeline ran it whole, then failed.
-- The execution summary counts every node, lists skipped ones, and prints on failure too.
-- A failed warning check no longer suggests `fail_fast`, which it would not change.
-- `On:` and `ON:` keys were read as `true` too.
-- `ducta profile` and `ducta quality run` read a `.csv` or `.json` file without `--format`.
-
-## [0.4.0] - 2026-11-21
-
-Intent-compiled pipelines, streams wired by catalog name, stricter configuration, a new
-palette and logo.
-
-### Upgrade notes
-
-- The AI layer (`ducta ai`, Architect, Sentinel), the web app and its API (`ducta ui`,
-  `ducta server`, the `ducta-server` package) moved to a separate package, **ducta-ai**:
-  `pip install ducta-ai`, then `ducta-ai …`. The old commands only say so (exit 5).
-  The `ai` extra and `ducta.console.launch_ui` are gone; `ducta skill install --agents`
-  moved too, and so did `ducta.runs.alerts`, `diagnosis`, `metrics` and `node_tests`
-  (now `ducta_ai.runs`).
-- Compiling an intent with a model is `ducta-ai compile`; `ducta compile` keeps
-  `--stub` and `--verify`. Intents live in `ducta.intent` (was `ducta.ai.intent`).
-- `type` is optional and deduced from the nodes; a declared `type` that cannot run its
-  nodes is an error.
-- Stream nodes write with `stream: {output: <dataset>}`; `outputs:` is an error.
-- Stricter configuration: `settings` blocks, `hyperparams.yaml` and quality files reject
-  unknown keys and invalid values; `--search` and a ranked `--sweep` need `objective.type`.
-- Credential detection moved to `ducta.redaction`.
-- The `monitoring` extra is gone (no Ducta code used `prometheus-client`); Ducta no longer
-  requires `python-dotenv`, `pydantic-settings` or `typing-extensions`.
-- Old quality spellings are errors: `range` takes `min`/`max` (not `min_val`/`max_val`),
-  `freshness` takes `column` (not `timestamp_column`), and the run summary is
-  `quality.output.global_summary: true` (not `quality.global_summary: {enabled: …}`).
-
-### Added
-
-- Intents: `ducta intent new | status`, `ducta compile [--stub | --verify]`,
-  `compiled_from` in certificates (schema 1.12); batch, streaming and ML.
-- `py.typed`: type checkers read Ducta's annotations.
-- `ducta.profile_dataset` is public and also reports duplicate rows, histograms, date ranges,
-  text lengths and anomalies (constant, mostly null, outliers, numbers or dates as text).
+- Pandas engine (`settings.engine: pandas`): csv, json, parquet and excel with no JVM;
+  `kind: ingest` from PostgreSQL, MySQL and SQL Server.
+- Declarative `steps:` in transform nodes, run on Spark or pandas/DuckDB.
 - Streams read and write catalog datasets; `lookups` for stream-static joins.
-- Quality checks in `quality/pipelines/<pipeline>[/<node>].yaml`.
-- `ducta config show --quality | --ml`; `ducta check` warns about wiring and undeclared columns.
-- Pandas engine: `settings.engine: pandas` or `engine: pandas` per dataset runs with no JVM
-  (csv, json, parquet, excel); extras `local` and `excel`; `ducta.gate.register_reader` /
-  `register_writer` (also `ducta.register_reader`) register a format for every pipeline;
-  `ducta check` reports a pandas dataset that needs Spark.
-
-### Changed
-
-- New palette and logo; quieter logs (`-v` shows Spark).
+- `ducta stream reset` starts stream nodes from scratch; `merge.dedupe_order_by` in the
+  catalog (batch and stream); kafka datasets with a `schema` are parsed, and a kafka
+  sink without `value` sends each row as JSON.
+- Quality files per pipeline/node; `ducta config show --quality | --ml`; richer
+  `ducta.profile_dataset`; `py.typed`.
+- Quality: `accepted_values` check (proposed by `ducta profile`); `anomaly_detection`
+  `metrics: [mean, null_rate]`, `window`, `min_history`; `drift_detection`
+  `psi_threshold`; history entries keep column metrics and failed checks.
+- Ed25519-signed certificates and `ducta certify verify --require-signature`.
+- ML: one `settings.mlops` block (`enabled`, `required`, `path`; the flat keys are
+  aliases); `train_with_search` takes the pipeline's objective names (`val_auc`) and
+  scores the validation split; `baseline_auc`; `split_dataframe(df, ml_context)`.
+- ML: search trials are tagged in the registry and the search names the best version and
+  its promote command; `model list` shows each version's score; `experiment runs` by
+  pipeline name with metric columns and `--sweep`; `experiment compare --last N`; one
+  line per registered model after the run summary.
+- `ducta.mlrun.load_model` and `ducta.read_dataset` for notebooks; the `ml_basic`
+  template ships a promotion policy and promotes through it.
+- Cloud metadata addresses refused for every connection (`DUCTA_PRIVATE_NETWORKS=deny`
+  for private ones); `ducta check` warns about broken Spark/Delta installs.
 
 ### Fixed
 
-- The batch template filtered a pandas frame with Spark's `filter`.
-- `file_stream` ignored `input.path`; `compile --verify` locked rules it had not written.
-- `ducta check` agrees with `ducta quality validate-config`; web UI fixes.
-- Server: retrying a sample run started a full run that wrote the real datasets; a retry now
-  repeats the run's sample, nodes, dates, model version and hyperparameters.
-- `ducta[all]` on Python 3.11/3.12 could not `import pyarrow` (pyarrow 26 needs NumPy 2): capped below 26 there.
-- Docs live at <https://ducta.readthedocs.io>; README and packages link there. macOS `boost` needs `brew install libomp`.
+- Chains: a pipeline missing its dates stops the chain before anything is written.
+- Streams: pipelines sharing nothing no longer lock each other; a failed stream is no
+  longer reported as a success; interrupted nodes appear in the certificate; a stream
+  reading a folder its upstream node writes waits for it.
+- Quality: `range` compared numbers as text on pandas; missing or all-null columns gave
+  raw errors or passed; quality reports could not be deleted; on Spark a validation read
+  the data once per measurement (7 checks: 26 jobs, now 10, about twice as fast),
+  `duplicates` released a node's cached output, and the baseline collected 100,000 rows
+  to the driver.
+- ML: a failed registration could leave two `Production` versions; `settings.mlops.gc`
+  was refused; `model gc` could delete a pinned version.
+- ML: `train_with_search` failed with the template's `val_auc` objective and ignored the
+  validation split; a plain run logged `hp_*` search parameters; the node log's
+  `model version` is now "pipeline model_version".
+- Config: `format: query` datasets never ran; `on:` was read as `true`; steps failed on
+  Spark/Databricks Connect.
+- Security: SQL in a project could read the process environment (signing key included).
+- CLI: errors show file and line; `-v`/`-q` work after any command; `profile` and
+  `quality run` detect `.csv`/`.json`; clearer run summary and Delta messages.
+- Docs: the `check` and `mlrun` README quickstarts run as written (tested), the `gate` one
+  calls methods that exist; every check parameter is documented; a stream's per-batch
+  quality is no longer described as absent.
+- Pre-commit review: a Kafka JSON field named `key`/`timestamp`… no longer duplicates
+  the Kafka column; every quarantined row has the same columns; `file_stream` honours a
+  cluster's `schemaInference`; `--search` ranks error metrics (`rmse`) the right way and
+  scores multiclass `f1`; `compare_to: baseline` finds `baseline_auc` for `val_auc`; a
+  search trial always gets its tagged version; warnings no longer keep runs out of
+  `anomaly_detection`'s series; drifted data does not renew the baseline; a Delta
+  quality history takes its new columns.
+- Install: `ducta[all]` on Python 3.11/3.12, the PostgreSQL driver in `ingest`, macOS
+  notes for libomp and OpenMP.
 
 ## [0.3.1] - 2026-11-21
 
@@ -242,8 +202,7 @@ The CLI exits with meaningful codes; license is Apache-2.0.
 
 First public release.
 
-[Unreleased]: https://github.com/faustinolopezramos/ducta/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/faustinolopezramos/ducta/compare/v0.3.1...v0.4.0
+[Unreleased]: https://github.com/faustinolopezramos/ducta/compare/v0.3.1...HEAD
 [0.3.1]: https://github.com/faustinolopezramos/ducta/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/faustinolopezramos/ducta/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/faustinolopezramos/ducta/compare/v0.1.1...v0.2.0

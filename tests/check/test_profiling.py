@@ -189,8 +189,12 @@ class TestInferSpec:
         assert floors[0] > floors[1] > floors[2]
 
     def test_duplicates_is_proposed_only_where_uniqueness_was_observed(self, clean, dirty):
-        assert "duplicates" in infer_spec(profile_dataset(clean))["checks"]
-        assert "duplicates" not in infer_spec(profile_dataset(dirty))["checks"]
+        def uniqueness(frame):
+            checks = infer_spec(profile_dataset(frame))["checks"]
+            return [n for n, c in checks.items() if (c.get("type") or n) == "duplicates"]
+
+        assert uniqueness(clean)
+        assert not uniqueness(dirty)
 
     def test_range_is_proposed_per_numeric_column_with_a_type_key(self, dirty):
         checks = infer_spec(profile_dataset(dirty))["checks"]

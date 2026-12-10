@@ -129,13 +129,19 @@ class TestScore:
         assert compute.call_args.args[1] == weights
         assert report.score == 0.5
 
-    def test_a_score_failure_falls_back_to_one(self, tmp_path):
-        with patch(
-            "ducta.check.gate.QualityGateEvaluator.compute_score",
-            side_effect=RuntimeError("bad weights"),
+    def test_a_score_failure_fails_the_node_and_keeps_the_report(self, tmp_path):
+        """A score that cannot be computed is not reported as a perfect 1.0."""
+        runner = _runner(tmp_path)
+        with (
+            patch(
+                "ducta.check.gate.QualityGateEvaluator.compute_score",
+                side_effect=RuntimeError("bad weights"),
+            ),
+            patch.object(runner, "_persist_report") as persist,
+            pytest.raises(RuntimeError, match="bad weights"),
         ):
-            report = _runner(tmp_path).run("ds", DF, {"checks": {}})
-        assert report.score == 1.0
+            runner.run("ds", DF, {"checks": {}})
+        persist.assert_called_once()
 
     def test_a_node_gate_given_as_a_model_is_read_as_a_dict(self, tmp_path):
         gate = SimpleNamespace(model_dump=lambda exclude_none: {"min_score": 0.0})

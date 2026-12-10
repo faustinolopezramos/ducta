@@ -434,10 +434,16 @@ class InputLoader(BaseIO):
             from delta import configure_spark_with_delta_pip  # type: ignore  # noqa: F401
 
             logger.debug("Delta format dependencies verified successfully")
-        except ImportError:
+        except ModuleNotFoundError:
             logger.warning(
                 "Input format 'delta' configured but package 'delta-spark' is not installed. "
-                "Install with: pip install delta-spark"
+                "Install with: pip install 'ducta[delta]'"
+            )
+        except ImportError as e:
+            logger.warning(
+                "Input format 'delta' configured: delta-spark is installed but does not "
+                "import ({}); `ducta check` names the cause",
+                e,
             )
 
     def _verify_xml_dependencies(self) -> None:

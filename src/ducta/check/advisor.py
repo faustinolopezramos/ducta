@@ -57,12 +57,15 @@ class ThresholdAdvisor:
             # the regression. Anchor to the 10th percentile of runs that
             # actually passed instead, excluding anything the gate blocked or
             # that had check failures.
+            # Recent runs only (the last DEFAULT_WINDOW that passed, as
+            # incremental_volume): a dataset's normal moves, and a score from a year
+            # ago says little about the threshold it needs today.
+            from ducta.check.checks.temporal import DEFAULT_WINDOW, passing_runs
+
             passing_scores = [
                 h["score"]
-                for h in history
+                for h in passing_runs(history, DEFAULT_WINDOW)
                 if isinstance(h.get("score"), (int, float))
-                and h.get("gate_action") != "block"
-                and not h.get("errors_count")
             ]
 
             if not passing_scores:

@@ -1,13 +1,4 @@
-"""mlrun review 2026-12-09.
-
-- ``settings.mlops.gc``: documented and read by ``model gc``, but the schema refused it,
-  so the project failed to load.
-- ``model gc`` deleted the version a pipeline pins (``model: {version: 1}``), and the
-  next run of that pipeline failed.
-- A stratified split put the rows without a label in train on pandas and made null a
-  class on Spark.
-- A pinned version that is gone named a stage to promote to.
-"""
+"""Model GC: `settings.mlops.gc` loads, and versions pinned by nodes are kept."""
 
 from __future__ import annotations
 
@@ -21,8 +12,6 @@ from ducta.mlrun.model_registry import ModelRegistry
 from ducta.mlrun.split import SplitError, kfold_splits, split_dataframe
 from ducta.mlrun.storage import LocalStorageBackend
 from ducta.setting.project.loader import ProjectConfigError, validate_project
-
-# ── settings.mlops.gc ────────────────────────────────────────────────────────
 
 
 def _project(tmp_path: Path, mlops: str) -> Path:
@@ -51,9 +40,6 @@ def test_a_wrong_gc_setting_is_an_error(tmp_path, gc, message):
     with pytest.raises(ProjectConfigError) as e:
         validate_project(_project(tmp_path, f"{{gc: {gc}}}"))
     assert message in " | ".join(e.value.problems)
-
-
-# ── gc keeps what a pipeline pins ────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -132,9 +118,6 @@ def test_model_gc_cli_applies_the_project_settings_and_pins(monkeypatch, tmp_pat
     assert "Kept (pinned by a pipeline): churn v1 (score)" in capsys.readouterr().out
 
 
-# ── a pinned version that is gone ────────────────────────────────────────────
-
-
 def test_a_missing_pinned_version_does_not_talk_about_stages(registry):
     from ducta.mlrun.serving import ServingError, resolve_model
     from ducta.setting.project.schema import ModelRef
@@ -143,40 +126,3 @@ def test_a_missing_pinned_version_does_not_talk_about_stages(registry):
         resolve_model(ModelRef(name="churn", version=7), registry=registry)
     text = str(e.value)
     assert "no version 7" in text and "model gc" in text and "promote" not in text
-
-
-# ── stratified split and labels ──────────────────────────────────────────────
-
-
-def _labeled():
-    return pd.DataFrame(
-        {"x": range(10), "label": ["a", "b", None, "a", "b", "a", "b", None, "a", "b"]}
-    )
-
-
-def test_stratified_refuses_rows_without_a_label():
-    with pytest.raises(SplitError, match=r"2 row\(s\) have no 'label'"):
-        split_dataframe(
-            _labeled(), {"method": "stratified", "stratify_col": "label", "test_size": 0.3}
-        )
-
-
-def test_stratified_kfold_refuses_rows_without_a_label():
-    with pytest.raises(SplitError, match="have no 'label'"):
-        kfold_splits(_labeled(), {"method": "stratified", "stratify_col": "label"}, n_splits=2)
-
-
-@pytest.mark.parametrize("label", ["string", "double"])
-def test_stratified_refuses_rows_without_a_label_on_spark(label):
-    pytest.importorskip("pyspark")
-    from pyspark.sql import SparkSession
-
-    spark = SparkSession.builder.master("local[1]").getOrCreate()
-    rows = [(i, None if i in (2, 7) else ("a" if i % 2 else "b")) for i in range(10)]
-    if label == "double":
-        rows = [
-            (i, float("nan") if i == 2 else (None if i == 7 else float(i % 2))) for i in range(10)
-        ]
-    sdf = spark.createDataFrame(rows, f"x int, label {label}")
-    with pytest.raises(SplitError, match=r"2 row\(s\) have no 'label'"):
-        split_dataframe(sdf, {"method": "stratified", "stratify_col": "label", "test_size": 0.3})

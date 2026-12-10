@@ -87,7 +87,7 @@ class BaseExecutor:
         self.timeout_seconds = self.settings.execution_timeout_seconds
         self._mlflow_enabled = self._should_enable_mlflow()
         self._mlflow_required = self.settings.mlops_required
-        self._mlflow_tracker = None
+        self._mlflow_tracker: Optional["MLflowPipelineTracker"] = None
         self.node_executor = self._build_node_executor()
         self.unified_state: Optional[UnifiedPipelineState] = None
         self.pipeline_status: str = "initializing"
@@ -293,7 +293,8 @@ class BaseExecutor:
 
             model_version = ml_info.get("model_version")
             if model_version and str(model_version).lower() != "none":
-                logger.info("Model Version: {}", model_version)
+                # The pipeline's own label, not a registry version (those are v1, v2…).
+                logger.info("Pipeline model_version: {}", model_version)
         else:
             logger.info("Running {} pipeline '{}'", pipeline_type.lower(), pipeline_name)
 
@@ -624,7 +625,9 @@ class BaseExecutor:
                 if self.settings.project_id:
                     run_tags["project_id"] = str(self.settings.project_id)
                 hp_cfg = ml_info.get("hyperparams_config")
-                if hp_cfg is not None:
+                # The search's settings belong to a search's trials: a plain run that
+                # merely has a hyperparams file did not search, and said it did.
+                if hp_cfg is not None and ml_info.get("sweep_id"):
                     run_params["hp_algorithm"] = hp_cfg.algorithm
                     run_params["hp_cv_folds"] = hp_cfg.cv_folds
                     if hp_cfg.algorithm in ("random", "bayesian"):

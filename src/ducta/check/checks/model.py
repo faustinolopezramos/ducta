@@ -33,18 +33,10 @@ from ducta.check.core import (
     NonNumericColumn,
     register_check,
 )
+from ducta.check.stats import PSI_BINS, PSI_MAX, psi, shares_on
 
 #: Rows sampled from each side for prediction_drift.
 _DRIFT_SAMPLE_ROWS = 50_000
-_PSI_BINS = 10
-_PSI_EPSILON = 1e-4
-#: PSI reported when a constant reference meets anything else. Finite, so reports
-#: stay valid JSON; any PSI above 0.25 already reads as a major shift.
-_PSI_MAX = 10.0
-
-
-def _param(config: Any, name: str, default: Any = None) -> Any:
-    return getattr(config, name, default)
 
 
 @register_check("prediction_rate")
@@ -69,8 +61,8 @@ class PredictionRateCheck(BaseQualityCheck):
         adapter: DFAdapter,
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
-        column = _param(config, "column")
-        low, high = _param(config, "min"), _param(config, "max")
+        column = getattr(config, "column", None)
+        low, high = getattr(config, "min", None), getattr(config, "max", None)
         if not column:
             return self._create_result(False, "prediction_rate needs column", {})
         if low is None and high is None:
@@ -84,7 +76,7 @@ class PredictionRateCheck(BaseQualityCheck):
         scored = adapter.count() - adapter.null_count(column)
         if scored == 0:
             return self._create_result(False, f"No scored rows in '{column}'", {"rows": 0})
-        threshold = _param(config, "threshold")
+        threshold = getattr(config, "threshold", None)
         condition = (
             f"`{column}` >= {float(threshold)}" if threshold is not None else f"`{column}` == 1"
         )
@@ -130,7 +122,7 @@ class PredictionContractCheck(BaseQualityCheck):
         adapter: DFAdapter,
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
-        column = _param(config, "column")
+        column = getattr(config, "column", None)
         if not column:
             return self._create_result(False, "prediction_contract needs column", {})
         missing = self._missing_columns_result([column], adapter)
@@ -139,9 +131,9 @@ class PredictionContractCheck(BaseQualityCheck):
 
         problems: List[str] = []
         nulls = adapter.null_count(column)
-        if nulls and not _param(config, "allow_null", False):
+        if nulls and not getattr(config, "allow_null", False):
             problems.append(f"{nulls} row(s) without a prediction")
-        low, high = _param(config, "min"), _param(config, "max")
+        low, high = getattr(config, "min", None), getattr(config, "max", None)
         try:
             observed_min, observed_max = adapter.numeric_min_max(column)
         except NonNumericColumn as e:
@@ -189,9 +181,9 @@ class PredictionDriftCheck(BaseQualityCheck):
         adapter: DFAdapter,
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
-        column = _param(config, "column")
-        reference = _param(config, "reference")
-        method = str(_param(config, "method", "psi")).lower()
+        column = getattr(config, "column", None)
+        reference = getattr(config, "reference", None)
+        method = str(getattr(config, "method", "psi")).lower()
         if not column or not reference:
             return self._create_result(False, "prediction_drift needs column and reference", {})
         if method not in self.DEFAULT_THRESHOLDS:
@@ -202,7 +194,7 @@ class PredictionDriftCheck(BaseQualityCheck):
         ref_adapter = self._get_context_adapter(reference, context_datasets)
         if ref_adapter is None:
             return self._create_result(False, f"Reference dataset '{reference}' not available", {})
-        ref_column = _param(config, "reference_column") or column
+        ref_column = getattr(config, "reference_column", None) or column
         if ref_column not in ref_adapter.get_columns():
             return self._create_result(
                 False, f"Reference dataset '{reference}' has no column '{ref_column}'", {}
@@ -218,7 +210,7 @@ class PredictionDriftCheck(BaseQualityCheck):
                 {},
             )
         statistic = _psi(baseline, current) if method == "psi" else _ks(baseline, current)
-        threshold = float(_param(config, "threshold", self.DEFAULT_THRESHOLDS[method]))
+        threshold = float(getattr(config, "threshold", self.DEFAULT_THRESHOLDS[method]))
         details = {
             "column": column,
             "reference": reference,
@@ -252,16 +244,12 @@ def _psi(reference: Any, current: Any) -> float:
     """Population stability index over the reference's deciles."""
     import numpy as np
 
-    edges = np.unique(np.quantile(reference, np.linspace(0, 1, _PSI_BINS + 1)))
+    edges = np.unique(np.quantile(reference, np.linspace(0, 1, PSI_BINS + 1)))
     if len(edges) < 2:  # a constant reference: one bin holds everything
         same = float(np.mean(current == edges[0]))
-        return 0.0 if same == 1.0 else _PSI_MAX
-    edges[0], edges[-1] = -np.inf, np.inf
-    ref_share = np.histogram(reference, edges)[0] / len(reference)
-    cur_share = np.histogram(current, edges)[0] / len(current)
-    ref_share = np.clip(ref_share, _PSI_EPSILON, None)
-    cur_share = np.clip(cur_share, _PSI_EPSILON, None)
-    return float(np.sum((cur_share - ref_share) * np.log(cur_share / ref_share)))
+        return 0.0 if same == 1.0 else PSI_MAX
+    cuts = edges[1:-1]
+    return psi(shares_on(reference, cuts), shares_on(current, cuts))
 
 
 def _ks(reference: Any, current: Any) -> float:

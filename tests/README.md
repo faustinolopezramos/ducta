@@ -3,7 +3,7 @@
 Executable tests for every module. The suite is **engine-light**: almost every
 test exercises pure Python logic (configuration parsing and validation,
 dependency resolution, security sanitizers, data-quality checks over pandas,
-MLOps bookkeeping, JWT/auth, SSRF guards) and runs **without a PySpark/JVM
+MLOps bookkeeping, SSRF guards) and runs **without a PySpark/JVM
 environment**. Tests that genuinely need Spark are marked `@pytest.mark.spark`
 and skip automatically when `pyspark` is absent; tests that touch the network
 are marked `network`.
@@ -16,7 +16,7 @@ poetry run pytest
 
 # A single module's suite
 poetry run pytest tests/core
-poetry run pytest tests/check tests/mlrun tests/stream tests/console tests/intent
+poetry run pytest tests/check tests/mlrun tests/stream tests/console tests/stages
 
 # With coverage (the CLI, run and sweep workers the tests start are measured too)
 poetry run pytest --cov
@@ -51,9 +51,7 @@ local working copy regardless of any editable install.
 | `tests/mlrun/` | `ducta.mlrun` | data fingerprinting, reproducible splits, `MLOpsConfig`, the model registry, hyperparameter search |
 | `tests/stream/` | `ducta.stream` | the plan, topological sort and cycle detection, checkpoint paths, `QueryHealthMonitor`, restarts, the journal |
 | `tests/console/` | `ducta.console` | CLI parsers and commands, date parsing, exit codes |
-| `tests/runs/` | `ducta.runs` | run records, the run ledger, failure diagnosis, the run table |
-| `tests/project_store/` | `ducta.project_store` | reading and writing a project's files, draft validation, template extraction |
-| `tests/intent/` | `ducta.intent` | intents: format, rendering, the proof without a model, the lock, the run guard |
+| `tests/stages/` | `ducta.core.stages` | declarative `steps:`: compiled, refused with reasons, run on DuckDB and on Spark (Connect included) |
 | `tests/skill/` | `ducta.console.skills` | the agent skill and its evals |
 | `tests/integration/` | engine end to end | pipeline runs, Delta merge, fingerprints, I/O round trips (need Spark) |
 | `tests/test_*.py` | the package as a whole | architecture (import rules), public API, working without ducta-server, packaging, runtime checks |

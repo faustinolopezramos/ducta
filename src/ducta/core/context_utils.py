@@ -24,12 +24,6 @@ from typing import Any, Mapping, Optional, cast
 def get_context_value(context: Any, key: str, default: Any = None) -> Any:
     """Read *key* from *context*, which may be a plain dict/Mapping or an
     attribute-based object.
-
-    Several collaborators in ``ducta.core`` (settings, the run ledger, MLOps
-    integration) already duck-type ``context`` this way; this is the shared,
-    single implementation of that lookup — mirrors
-    ``ducta.stream.context_utils.get_context_value``, which solved the same
-    duplication in that module.
     """
     if isinstance(context, Mapping):
         return context.get(key, default)
@@ -48,10 +42,5 @@ def set_context_value(context: Any, key: str, value: Any) -> None:
 
 
 def get_active_env(context: Any) -> Optional[str]:
-    """The context's active environment name (its ``env``).
-
-    Not a replacement for ``CoreSettings._resolve_env``, which additionally
-    consults ``global_config`` and is the authoritative resolver used when
-    building a ``CoreSettings`` instance.
-    """
+    """The context's active environment name (its ``env``)."""
     return cast(Optional[str], get_context_value(context, "env", None))

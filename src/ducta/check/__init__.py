@@ -97,11 +97,6 @@ from ducta.check.profiles import (
 )
 
 # ---------------------------------------------------------------------------
-# Serialization
-# ---------------------------------------------------------------------------
-from ducta.check.serialization import GateResultSerializer, QualityReportSerializer
-
-# ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
 from ducta.check.service import QualityService
@@ -148,8 +143,6 @@ __all__ = [
     "QualityOutputManager",
     "QualityOutputPath",
     # Serialization
-    "GateResultSerializer",
-    "QualityReportSerializer",
     # Storage
     "ContextAwareStorageBackend",
     "FileStorageBackend",

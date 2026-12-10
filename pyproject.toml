@@ -32,7 +32,6 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -106,7 +105,8 @@ optuna = { version = ">=3.4.0,<6.0.0", optional = true }
 xgboost = { version = ">=2.0.0,<4.0.0", optional = true }
 lightgbm = { version = "^4.0.0", optional = true }
 
-# --- Delta Lake (extra: delta) — the Python API for write_mode: merge. The
+# --- Delta Lake (extra: delta) — the Python API for write_mode: merge. pip picks the
+# release for the installed PySpark; `ducta check` warns when the pair does not import.
 delta-spark = { version = ">=3.2.0,<5.0.0", optional = true }
 
 # --- Ed25519 certificate signatures (extra: signing) — sign with a private key, verify
@@ -222,6 +222,7 @@ warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
 show_error_codes = true
+check_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = ["sphinx.*", "numpy", "numpy.*"]

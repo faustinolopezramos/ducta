@@ -66,6 +66,8 @@ _PUBLIC_API: dict[str, str] = {
     # Configuration
     "Context": "ducta.setting.contexts",
     "load_project": "ducta.setting.project.loader",
+    # A catalog dataset from a notebook, read as a node reads it
+    "read_dataset": "ducta.gate.notebook",
     # Engine: which one a project can run on (pandas, no JVM, or Spark), and choosing it
     "LandError": "ducta.gate.gateway.source_errors",
     "FileNotReadable": "ducta.gate.gateway.source_errors",
@@ -153,6 +155,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
     from ducta.gate import ReaderFactory, WriterFactory
     from ducta.gate.gateway.netguard import UnsafeHost, is_metadata_host, safe_address
     from ducta.gate.gateway.source_errors import FileNotReadable, LandError, SourceUnreachable
+    from ducta.gate.notebook import read_dataset
     from ducta.setting.contexts import Context
     from ducta.setting.project.loader import load_project
 
@@ -183,6 +186,7 @@ __all__ = [
     # Configuration
     "Context",
     "load_project",
+    "read_dataset",
     # Engine
     "compile_stages",
     "validate_stages",

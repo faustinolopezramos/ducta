@@ -40,11 +40,81 @@ def _finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+#: Runs of the series a run is compared with, by default.
+DEFAULT_WINDOW = 30
+#: Passing runs needed before the series is trusted; until then the baseline is used.
+DEFAULT_MIN_HISTORY = 5
+#: While the series is short: the largest change of the mean against the baseline.
+DEFAULT_MAX_RELATIVE_CHANGE = 0.3
+#: The series' spread is never taken below this share of its level: a perfectly
+#: stable mean would otherwise turn a 0.1 % wobble into an infinite z-score.
+_MIN_RELATIVE_SPREAD = 0.01
+ANOMALY_METRICS = ("mean", "null_rate")
+
+
+def passing_runs(history: Any, window: Optional[int] = None) -> List[Dict[str, Any]]:
+    """The history entries of runs that passed, oldest first, the last *window* of them.
+
+    Only passing runs set what is normal: blocked or failed loads are often the very
+    ones the temporal checks exist to catch.
+    """
+    runs = [
+        h
+        for h in history or []
+        if isinstance(h, dict) and h.get("gate_action") != "block" and not h.get("errors_count")
+    ]
+    return runs[-window:] if window else runs
+
+
+def anomaly_series_runs(history: Any, entry_name: str, window: int) -> List[Dict[str, Any]]:
+    """The runs whose metrics make the series ``anomaly_detection`` compares with.
+
+    The runs with no ERROR failure (``failed_checks`` lists only those; warnings do
+    not count), and those that failed *only* on this check: a level that
+    changes for good (a new market, a price rise) fails the first runs after it, and
+    if those never entered the series the new level could never become normal — every
+    run after it would fail, for good. Kept in, they take over the median once the
+    change has lasted half the window, while a one-off spike does not move it.
+    Runs blocked or failed for any other reason stay out. An entry written before
+    ``failed_checks`` was recorded counts only if it passed.
+    """
+    runs = []
+    for h in history or []:
+        if not isinstance(h, dict):
+            continue
+        failed = h.get("failed_checks")
+        if isinstance(failed, list) and h.get("gate_action") is not None:
+            ok = set(failed) <= {entry_name}
+        else:
+            ok = h.get("gate_action") != "block" and not h.get("errors_count")
+        if ok:
+            runs.append(h)
+    return runs[-window:] if window else runs
+
+
 @register_check("anomaly_detection")
 class AnomalyDetectionCheck(BaseQualityCheck):
-    """Detects anomalies in numeric columns using z-score against historical baseline."""
+    """Whether today's mean (or null rate) of a column leaves what past runs did.
 
-    CONFIG_PARAMS: ClassVar[FrozenSet[str]] = frozenset({"columns", "z_score_threshold"})
+    Compared with the same metric over the last ``window`` runs that passed: the
+    z-score is today's distance from that series' mean in units of its standard
+    deviation, so it measures how unusual *this load* is, not how far one row is from
+    another (divided by the rows' spread, a mean 62 % up stays under 3). Until
+    ``min_history`` passing runs
+    exist, the mean is compared with the baseline's by relative change
+    (``max_relative_change``) instead.
+    """
+
+    CONFIG_PARAMS: ClassVar[FrozenSet[str]] = frozenset(
+        {
+            "columns",
+            "z_score_threshold",
+            "metrics",
+            "window",
+            "min_history",
+            "max_relative_change",
+        }
+    )
 
     def __init__(self) -> None:
         super().__init__("anomaly_detection", CheckSeverity.ERROR)
@@ -57,10 +127,8 @@ class AnomalyDetectionCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute anomaly detection check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
-        columns = config.columns if hasattr(config, "columns") else []
+        columns = list(getattr(config, "columns", None) or [])
         if not columns:
             return self._create_result(True, "No columns configured for anomaly detection", {})
 
@@ -68,93 +136,181 @@ class AnomalyDetectionCheck(BaseQualityCheck):
         if missing is not None:
             return missing
 
-        z_score_threshold = (
-            config.z_score_threshold if hasattr(config, "z_score_threshold") else 3.0
+        metrics = getattr(config, "metrics", None) or ["mean"]
+        if isinstance(metrics, str):
+            metrics = [metrics]
+        unknown = [m for m in metrics if m not in ANOMALY_METRICS]
+        if unknown:
+            return self._create_result(
+                False,
+                f"Unknown anomaly metric(s) {unknown}: use {', '.join(ANOMALY_METRICS)}",
+                {},
+            )
+        limits = {
+            "threshold": float(getattr(config, "z_score_threshold", 3.0)),
+            "min_history": int(getattr(config, "min_history", DEFAULT_MIN_HISTORY)),
+            "max_change": float(
+                getattr(config, "max_relative_change", DEFAULT_MAX_RELATIVE_CHANGE)
+            ),
+        }
+        window = int(getattr(config, "window", DEFAULT_WINDOW))
+        baseline = getattr(config, "_baseline", None) or {}
+        entry_name = getattr(config, "_entry_name", None) or self.name
+        runs = anomaly_series_runs(getattr(config, "_history", None), entry_name, window)
+        recorded = any(
+            _finite(_metric_of(run, column, metric))
+            for run in runs
+            for column in columns
+            for metric in metrics
         )
-
-        # Load historical baseline
-        baseline = getattr(config, "_baseline", None)
-        if not baseline:
+        if not baseline and not recorded:
+            # Nothing to compare with yet (history entries written before the metrics
+            # were recorded carry none): the first run, not an inconclusive one.
             return self._create_result(
                 True, "No baseline yet: the first run that passes saves it", {}
             )
 
-        anomalies = []
         details: Dict[str, Any] = {}
         column_errors: Dict[str, str] = {}
-        columns_evaluated = 0
-
         for column in columns:
             try:
-                # The z-score compares today's mean with the baseline's spread: today's
-                # own spread does not enter it. Skipping a column whose std is 0 let a
-                # column collapsed to one constant (all 0, all 1e6) pass unchecked.
-                mean, _std = adapter.mean_std(column)
-                if mean is None:
-                    # No value at all today: nothing to compare, said in the details
-                    # instead of a NaN z-score that is never above the threshold.
-                    details[column] = {"skipped": "no non-null values"}
-                    continue
-
-                baseline_mean = baseline.get(column, {}).get("mean")
-                baseline_std = baseline.get(column, {}).get("std")
-
-                if not (_finite(baseline_mean) and _finite(baseline_std)):
-                    # A baseline column with one value has a NaN std (saved as NaN).
-                    details[column] = {"skipped": "no usable baseline mean/std"}
-                    continue
-
-                # Calculate z-score
-                z_score = abs((mean - baseline_mean) / (baseline_std + 1e-9))
-                columns_evaluated += 1
-
-                details[column] = {
-                    "current_mean": float(mean),
-                    "baseline_mean": float(baseline_mean),
-                    "z_score": float(z_score),
-                    "threshold": float(z_score_threshold),
-                }
-
-                if z_score > z_score_threshold:
-                    anomalies.append(
-                        f"Column '{column}': z-score {z_score:.2f} > threshold {z_score_threshold}"
-                    )
-            except Exception as e:  # noqa: BLE001 — logged: a check's failure becomes its result
-                logger.exception(f"Error detecting anomaly in column '{column}': {e}")
+                today = self._today(adapter, column, metrics)
+            except Exception as e:  # noqa: BLE001 — reported per column; the others still count
+                logger.exception(f"Error measuring column '{column}' for anomalies: {e}")
                 column_errors[column] = str(e)
+                continue
+            for metric in metrics:
+                key = column if metric == "mean" else f"{column}.{metric}"
+                details[key] = self._verdict_for(
+                    today.get(metric), column, metric, runs, baseline, limits
+                )
+        return self._outcome(details, column_errors, len(columns), len(metrics))
 
-        details["_columns_evaluated"] = columns_evaluated
-        details["_columns_configured"] = len(columns)
+    def _verdict_for(
+        self,
+        value: Optional[float],
+        column: str,
+        metric: str,
+        runs: List[Dict[str, Any]],
+        baseline: Dict[str, Any],
+        limits: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """One metric of one column judged against its series (or the baseline)."""
+        if value is None:
+            return {"skipped": "no non-null values" if metric == "mean" else "no rows"}
+        series = [float(v) for v in (_metric_of(run, column, metric) for run in runs) if _finite(v)]
+        return self._judge(value, series, baseline.get(column, {}), metric, **limits)
 
+    def _outcome(
+        self, details: Dict[str, Any], column_errors: Dict[str, str], columns: int, metrics: int
+    ) -> CheckResult:
+        """The check's result from each metric's verdict."""
+        verdicts = {k: v for k, v in details.items() if "skipped" not in v}
+        anomalies = [f"'{k}' {v['why']}" for k, v in verdicts.items() if v["anomalous"]]
+        details["_columns_evaluated"] = len(verdicts)
+        details["_columns_configured"] = columns
         if anomalies:
             if column_errors:
                 details["_column_errors"] = column_errors
             return self._create_result(
                 False,
-                f"Anomalies detected in {len(anomalies)} column(s): {'; '.join(anomalies)}",
+                f"Anomalies detected in {len(anomalies)} metric(s): {'; '.join(anomalies)}",
                 details,
             )
-
         errored = self._column_errors_result(column_errors, details)
         if errored is not None:
             return errored
-
-        if columns_evaluated == 0:
-            # `passed=True` here used to report a clean pass with zero
-            # signal behind it (no baseline meant nothing was actually
-            # checked) — `report.passed`/`errors_count` never reflected
-            # that this check evaluated nothing. WARNING severity keeps
-            # it from hard-failing the pipeline (not an ERROR), but
-            # `passed=False` makes it visible instead of silently "ok".
+        if not verdicts:
+            # passed=False at WARNING: a pass with nothing behind it must not read as one.
             return self._create_result(
                 False,
-                f"No columns could be evaluated (0/{len(columns)} had values and a usable "
-                "baseline) — inconclusive, not a pass",
+                f"No metric could be evaluated (0 of {columns * metrics}): see "
+                "the details — inconclusive, not a pass",
                 details,
                 severity=CheckSeverity.WARNING,
             )
-
         return self._create_result(True, "No anomalies detected", details)
+
+    @staticmethod
+    def _today(adapter: DFAdapter, column: str, metrics: List[str]) -> Dict[str, Optional[float]]:
+        """Today's value of each metric of *column* (``None``: nothing to measure)."""
+        today: Dict[str, Optional[float]] = {}
+        if "mean" in metrics:
+            mean, _std = adapter.mean_std(column)
+            # float() first: Spark's mean of a decimal column is a Decimal.
+            number = float(mean) if mean is not None else None
+            today["mean"] = number if _finite(number) else None
+        if "null_rate" in metrics:
+            rows = adapter.count()
+            today["null_rate"] = adapter.null_count(column) / rows if rows else None
+        return today
+
+    @staticmethod
+    def _judge(
+        value: float,
+        series: List[float],
+        reference: Dict[str, Any],
+        metric: str,
+        *,
+        threshold: float,
+        min_history: int,
+        max_change: float,
+    ) -> Dict[str, Any]:
+        """The verdict on one metric of one column, as the report's details show it.
+
+        Against the series: a robust z-score, today's distance from the series'
+        median in units of its scaled median absolute deviation (1.4826 × MAD, the
+        standard deviation for normal data), so one past spike moves neither. While
+        the series is short, the mean is compared by relative change with the
+        series' median, or with the baseline before any run is recorded.
+        """
+        import statistics
+
+        if len(series) >= min_history:
+            center = statistics.median(series)
+            spread = 1.4826 * statistics.median(abs(v - center) for v in series)
+            scale = max(spread, _MIN_RELATIVE_SPREAD * abs(center), 1e-9)
+            z_score = abs(value - center) / scale
+            return {
+                "method": f"series of {len(series)} run(s)",
+                "current": value,
+                "series_median": center,
+                "series_spread": spread,
+                "z_score": z_score,
+                "threshold": threshold,
+                "anomalous": z_score > threshold,
+                "why": f"{value:.6g} is {z_score:.2f} spreads from the recent median "
+                f"{center:.6g} (threshold {threshold})",
+            }
+        if metric != "mean":
+            return {"skipped": f"building history ({len(series)} of {min_history} runs)"}
+        base: Any = statistics.median(series) if series else reference.get("mean")
+        against = f"the median of {len(series)} run(s)" if series else "the baseline"
+        if not _finite(base):
+            return {
+                "skipped": f"no baseline mean, building history ({len(series)} of "
+                f"{min_history} runs)"
+            }
+        change = abs(value - base) / max(abs(base), 1e-9)
+        return {
+            "method": f"relative change while the history builds ({len(series)} of "
+            f"{min_history} runs)",
+            "current": value,
+            "reference": base,
+            "relative_change": change,
+            "max_relative_change": max_change,
+            "anomalous": change > max_change,
+            "why": f"mean {value:.6g} is {change:.0%} away from {against} {base:.6g} "
+            f"(max {max_change:.0%})",
+        }
+
+
+def _metric_of(run: Dict[str, Any], column: str, metric: str) -> Any:
+    metrics = run.get("metrics")
+    if not isinstance(metrics, dict):
+        return None
+    entry = metrics.get(column)
+    return entry.get(metric) if isinstance(entry, dict) else None
 
 
 @register_check("incremental_volume")
@@ -162,7 +318,7 @@ class IncrementalVolumeCheck(BaseQualityCheck):
     """Detects incomplete data loads by comparing to historical average row count."""
 
     CONFIG_PARAMS: ClassVar[FrozenSet[str]] = frozenset(
-        {"min_historical_samples", "min_threshold_ratio"}
+        {"min_historical_samples", "min_threshold_ratio", "window"}
     )
 
     def __init__(self) -> None:
@@ -176,29 +332,22 @@ class IncrementalVolumeCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute incremental volume check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
         current_count = adapter.count()
-        min_threshold_ratio = (
-            config.min_threshold_ratio if hasattr(config, "min_threshold_ratio") else 0.5
-        )
-        min_historical_samples = (
-            config.min_historical_samples if hasattr(config, "min_historical_samples") else 5
-        )
+        min_threshold_ratio = getattr(config, "min_threshold_ratio", 0.5)
+        min_historical_samples = getattr(config, "min_historical_samples", 5)
 
         # Only the loads that passed set the norm (as ThresholdAdvisor does): blocked
         # or failed runs — often the empty, broken loads this check exists to catch —
-        # dragged the mean down, so 300 rows against a usual 1,000 read as 60% of
-        # "normal" next to five failed loads of 0.
+        # dragged the mean down. And only the recent ones: against the mean of every
+        # run ever kept, a table that grew tenfold let a load 60 % below its current
+        # size pass. The median of the last `window` passing runs is the norm.
+        window = int(getattr(config, "window", DEFAULT_WINDOW))
         history = [
             h
-            for h in getattr(config, "_history", None) or []
-            if isinstance(h, dict)
-            and isinstance(h.get("row_count"), (int, float))
-            and h.get("gate_action") != "block"
-            and not h.get("errors_count")
-        ]
+            for h in passing_runs(getattr(config, "_history", None))
+            if isinstance(h.get("row_count"), (int, float))
+        ][-window:]
         if len(history) < min_historical_samples:
             return self._create_result(
                 True,
@@ -207,20 +356,19 @@ class IncrementalVolumeCheck(BaseQualityCheck):
                 {},
             )
 
-        # Calculate historical average
-        historical_counts = [h["row_count"] for h in history]
-        historical_mean = (
-            sum(historical_counts) / len(historical_counts) if historical_counts else 0
-        )
+        import statistics
+
+        historical_mean = statistics.median(h["row_count"] for h in history)
 
         if historical_mean == 0:
-            return self._create_result(True, "Historical mean is zero", {})
+            return self._create_result(True, "Historical median is zero", {})
 
         ratio = current_count / historical_mean
 
         details = {
             "current_count": current_count,
-            "historical_mean": float(historical_mean),
+            "historical_median": float(historical_mean),
+            "runs_compared": len(history),
             "ratio": float(ratio),
             "min_threshold_ratio": float(min_threshold_ratio),
         }
@@ -228,13 +376,15 @@ class IncrementalVolumeCheck(BaseQualityCheck):
         if ratio < min_threshold_ratio:
             return self._create_result(
                 False,
-                f"Row count {current_count} is {ratio:.2%} of historical mean {historical_mean:.0f} (threshold {min_threshold_ratio:.0%})",
+                f"Row count {current_count} is {ratio:.2%} of the median {historical_mean:.0f} "
+                f"of the last {len(history)} passing run(s) (threshold {min_threshold_ratio:.0%})",
                 details,
             )
 
         return self._create_result(
             True,
-            f"Row count {current_count} is {ratio:.2%} of historical mean (threshold {min_threshold_ratio:.0%})",
+            f"Row count {current_count} is {ratio:.2%} of the median of the last "
+            f"{len(history)} passing run(s) (threshold {min_threshold_ratio:.0%})",
             details,
         )
 
@@ -268,8 +418,6 @@ class FreshnessCheck(BaseQualityCheck):
         context_datasets: Optional[Dict[str, Any]] = None,
     ) -> CheckResult:
         """Execute freshness check."""
-        if not getattr(config, "enabled", True):
-            return self._create_result(True, "Check disabled")
 
         column = getattr(config, "column", None)
         if not column:
@@ -322,10 +470,8 @@ class FreshnessCheck(BaseQualityCheck):
         # Business calendar mode: max_age_business_days
         if hasattr(config, "max_age_business_days"):
             max_age_business_days = config.max_age_business_days
-            holidays = config.holidays if hasattr(config, "holidays") else []
-            weekends_included = (
-                config.weekends_included if hasattr(config, "weekends_included") else False
-            )
+            holidays = getattr(config, "holidays", [])
+            weekends_included = getattr(config, "weekends_included", False)
 
             now = datetime.now(timezone.utc)
             max_date_utc = (
@@ -377,9 +523,8 @@ class FreshnessCheck(BaseQualityCheck):
         # Parse holidays
         holiday_dates = set()
         for h in holidays:
-            # YAML and TOML load an unquoted `2024-12-25` as a date, not a string; an
-            # entry that cannot be read used to be skipped, so the holiday counted as a
-            # business day and a fresh dataset failed after every long weekend.
+            # YAML and TOML load an unquoted `2024-12-25` as a date, not a string; a
+            # skipped holiday would count as a business day after every long weekend.
             if isinstance(h, datetime):
                 holiday_dates.add(h.date())
             elif isinstance(h, date):

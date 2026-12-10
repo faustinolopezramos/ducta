@@ -637,7 +637,7 @@ class MLflowNodeContext:
 
     def __init__(self, node_name: str):
         self.node_name = node_name
-        self.start_time = None
+        self.start_time: Optional[float] = None
 
     def __enter__(self):
         if MLFLOW_AVAILABLE:

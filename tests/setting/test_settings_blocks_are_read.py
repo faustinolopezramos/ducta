@@ -28,6 +28,7 @@ READERS: Dict[str, Tuple[List[str], List[str]]] = {
             "src/ducta/core/mlops_auto_config.py",
             "src/ducta/mlrun/model_registry.py",
             "src/ducta/console/mlops_commands.py",
+            "src/ducta/setting/project/compiler.py",
         ],
         [
             r'mlops(?:_section|_cfg)?\.get\("(\w+)"',
@@ -60,6 +61,7 @@ READERS: Dict[str, Tuple[List[str], List[str]]] = {
             "src/ducta/core/executors/base.py",
             "src/ducta/check/profiles.py",
             "src/ducta/core/certificate.py",
+            "src/ducta/check/baseline.py",
         ],
         [
             r'(?:settings\.quality|quality_cfg|global_quality|\bquality)\s*(?:or \{\}\)?)?\.get\("(\w+)"',

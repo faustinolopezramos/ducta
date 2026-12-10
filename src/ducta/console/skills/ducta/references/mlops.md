@@ -53,7 +53,13 @@ handles, `model` for serving) when it declares that parameter.
 
 `ducta.mlrun.train_with_search(estimator, X, y, ml_context, task=…, scoring=…,
 baseline_metric=…, min_delta=…, name=…)` does split → search → evaluate → baseline gate →
-log → register in one call.
+log → register in one call. The scorer is named as the pipeline names it (`val_auc`,
+`auc`, `roc_auc`, `val_f1`, `rmse`…; any sklearn scorer name too); anything else is a
+`ConfigurationError`. Metrics come back as `test_*` and, when the split has `val_size`,
+`val_*`; the objective's `val_<metric>` is the validation score (else the CV score, also
+`best_cv_score`). `baseline_metric` (`auc`, `f1`, `mae`…) is gated on val (else test);
+`baseline_auc` is 0.5. `split_dataframe(df, ml_context)` takes the split and seed from
+the context.
 
 ## The split is enforced
 
@@ -78,21 +84,24 @@ one run.
 ```yaml
 # ducta.yaml
 settings:
-  mlops_path: models          # one registry for the whole project (else per pipeline, next to its data)
-  mlops_required: false       # true: a run aborts when tracking cannot start
-  # mlops_enabled: auto by default (on when the pipeline has an ML node)
+  mlops:
+    path: models              # one registry for the whole project (else per pipeline, next to its data)
+    required: false           # true: a run aborts when tracking cannot start
+    # enabled: auto by default (on when the pipeline has an ML node)
+    promotion_policy: {metric: val_auc, compare_to: current_production, min_delta: 0.0}
   mlflow:                     # optional, also record in MLflow (3.15+)
     enabled: true
     experiment_name: churn
     tracking_uri: sqlite:////srv/mlflow/mlflow.db   # or http://mlflow.internal:5000
 environments:
   dev:
-    settings: {mlops_enabled: false}
+    settings: {mlops: {enabled: false}}
 ```
 
-Only `mlops_enabled`, `mlops_required`, `mlops_path`, `mlflow` and `settings.mlops`
-(`enabled`, `promotion_policy`, `gc`, `storage_path`) are read from the project; any
-other `settings.mlops` key is an error. Tuning knobs come from environment
+`settings.mlops` (`enabled`, `required`, `path`, `promotion_policy`, `gc`,
+`storage_path`) and `mlflow` are read from the project; any other `settings.mlops` key is
+an error. The flat `mlops_enabled`, `mlops_required` and `mlops_path` are aliases; both
+forms with different values are an error. Tuning knobs come from environment
 variables (`DUCTA_MLOPS_PATH`, `DUCTA_MLOPS_BACKEND`, `DUCTA_MLOPS_MAX_VERSIONS`, …).
 MLflow 3 refuses a plain folder store by default: use a database or server URI.
 
@@ -122,8 +131,10 @@ What each option does (`ducta start --help` keeps them to one line):
   product; one run per combination, all tagged with one `sweep_id`.
 - `--search`: a real strategy from `hyperparams_config` instead of that flat product.
   Each trial's objective value is fed back, so Bayesian search learns between trials.
-  The value read is `val_<metric>` (the CV score `train_with_search` logs), else the bare
-  metric name; held-out metrics (`f1`, `accuracy`…) keep their names and are never read.
+  The value read is `val_<metric>` (the validation score `train_with_search` logs), else
+  the bare metric name; `test_*` metrics are never read. Each trial registers its model
+  tagged `sweep_id` (staging only); the search ends naming the best version and the
+  `ducta model promote` command for it.
   Each trial is a whole run with its values as `--hyperparams`; `train_with_search` fits
   exactly those values (it searches only what the run left free). `hyperparams_config` is a
   key in the file at `hyperparams_config_path` (or `{path, key}`), never the search itself.
@@ -147,7 +158,7 @@ pipeline — `param_*`, `metric_*`, the registered model, `code_hash`, `data_has
 catalog says (`format: parquet | delta | csv | json`, the user's choice).
 `ducta init project --type ml` scaffolds it as the `<project>_runs` pipeline and
 `gold.churn.runs`. Build it after training: `ducta start -e dev -p churn_runs`. The
-pipeline that builds it and the one it reads must share `settings.mlops_path`. The ML
+pipeline that builds it and the one it reads must share `settings.mlops.path`. The ML
 templates set one registry per environment (`${paths.output}/${env}/mlops`); `staging` and
 `prod` share `${paths.output}/shared/mlops`, so CI promotes against the production model.
 The app shows it as Models › Experiments › All runs, and the server as
@@ -157,15 +168,19 @@ The app shows it as Models › Experiments › All runs, and the server as
 
 ```bash
 ducta experiment list --env dev --pipeline ml.churn
-ducta experiment runs EXPERIMENT_ID --env dev --pipeline ml.churn
+ducta experiment runs churn_model --env dev [--sweep SEARCH_ID]   # name (= pipeline) or id
 ducta experiment show RUN_ID --env dev --pipeline ml.churn
 ducta experiment compare RUN_A RUN_B --env dev --pipeline ml.churn
+ducta experiment compare --last 3 --experiment churn_model --env dev
 ducta model promote churn_model 3 production --env dev --pipeline ml.churn
 ducta model gc --dry-run --env dev --pipeline ml.churn
 ```
 
-`ducta model list` / `ducta model show NAME [--version N]` read the registry (stages,
-metrics, schema, lineage). In code, `persist_model(..., promote="production")` promotes
+`ducta model list` (stage, validation score, `trial` marker per version) / `ducta model
+show NAME [--version N]` read the registry (stages, metrics, schema, lineage). A retrain
+that produces the same artifact is not registered again ("unchanged: same artifact as
+vN"). From a notebook: `ducta.mlrun.load_model(name, stage=|version=, env=, trust=True)`
+and `ducta.read_dataset(name, env=, as_pandas=True)`. In code, `persist_model(..., promote="production")` promotes
 through `settings.mlops.promotion_policy` (validated at load); a refused candidate stays
 in staging (`promotion_refused` in the result). A tie passes when `min_delta` is 0: set
 it above 0 to require an improvement. `ducta model gc` keeps the newest

@@ -18,7 +18,7 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 """
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from loguru import logger  # type: ignore
 
@@ -297,8 +297,8 @@ class DeltaWriter(BaseSparkWriter):
         self._print_write_separator(destination)
         try:
             DeltaMerge(dataframe, destination, config).run(
-                create=lambda: super(DeltaWriter, self).write(
-                    dataframe, destination, {**config, "write_mode": WriteMode.OVERWRITE.value}
+                create=lambda rows: super(DeltaWriter, self).write(
+                    rows, destination, {**config, "write_mode": WriteMode.OVERWRITE.value}
                 )
             )
         except (WriteOperationError, ConfigurationError):
@@ -319,12 +319,15 @@ class DeltaMerge:
           when_not_matched: insert_all     # insert_all | ignore
           delete_when: "s._deleted = true" # optional; s = incoming batch, t = target
           schema_evolution: false
+          dedupe_order_by: updated_at      # optional: keep the latest row per key
 
     Keys match null-safely (``<=>``): with plain ``=`` a row whose key is NULL
     never matches, so every re-run inserts it again and the write stops being
     idempotent. Duplicate keys in the incoming batch are rejected up front with
     the offending keys, rather than surfacing as Delta's "multiple source rows
-    matched" halfway through the merge.
+    matched" halfway through the merge — unless ``dedupe_order_by`` names the
+    column whose highest value wins (a stream's micro-batch often holds several
+    changes of one key).
     """
 
     def __init__(self, dataframe: Any, destination: str, config: Dict[str, Any]) -> None:
@@ -337,14 +340,18 @@ class DeltaMerge:
         validate_merge_spec(self.spec)
 
     def run(self, create: Any) -> None:
+        """Merge into the target; ``create(rows)`` writes *rows* when there is none yet."""
         spark = self.df.sparkSession
         self._check_keys_exist()
+        order_by = self.spec.get("dedupe_order_by")
+        if order_by:
+            self.df = latest_per_key(self.df, self.keys, str(order_by))
         self._check_no_duplicate_keys()
 
         target = self._target(spark)
         if target is None:
             logger.info("MERGE target {} does not exist yet — creating it", self.destination)
-            create()
+            create(self.df)  # deduplicated already: the first write keeps one row per key
             return
 
         builder = target.alias("t").merge(
@@ -388,9 +395,14 @@ class DeltaMerge:
     def _target(self, spark: Any) -> Any:
         try:
             from delta.tables import DeltaTable  # type: ignore
-        except ImportError as e:
+        except ModuleNotFoundError as e:
             raise ConfigurationError(
                 "write_mode 'merge' needs the delta-spark package (pip install 'ducta[delta]')"
+            ) from e
+        except ImportError as e:
+            raise ConfigurationError(
+                f"write_mode 'merge' needs Delta, and delta-spark is installed but does not "
+                f"import ({e}); `ducta check` names the cause"
             ) from e
         if "/" in self.destination or ":" in self.destination:
             if not DeltaTable.isDeltaTable(spark, self.destination):
@@ -402,6 +414,9 @@ class DeltaMerge:
 
     def _check_keys_exist(self) -> None:
         missing = [k for k in self.keys if k not in self.df.columns]
+        order_by = self.spec.get("dedupe_order_by")
+        if order_by and order_by not in self.df.columns:
+            missing.append(order_by)
         when_matched = self.spec.get("when_matched", "update_all")
         if isinstance(when_matched, dict):
             missing += [c for c in when_matched["update"] if c not in self.df.columns]
@@ -429,7 +444,8 @@ class DeltaMerge:
             raise WriteOperationError(
                 f"MERGE into {self.destination}: {total} key(s) appear more than once in "
                 f"the incoming batch, so the merge is ambiguous — e.g. {shown}. "
-                "Deduplicate the node's output by its merge keys."
+                "Deduplicate the node's output by its merge keys, or set "
+                "merge.dedupe_order_by: <column> to keep the latest row per key."
             )
 
 
@@ -494,6 +510,19 @@ def _quote(column: str) -> str:
     return "`" + str(column).replace("`", "``") + "`"
 
 
+def latest_per_key(df: Any, keys: List[str], order_by: str) -> Any:
+    """One row per merge key: the one with the highest *order_by* (nulls last)."""
+    from pyspark.sql import Window  # type: ignore
+    from pyspark.sql import functions as F  # type: ignore
+
+    window = Window.partitionBy(*keys).orderBy(F.col(order_by).desc_nulls_last())
+    return (
+        df.withColumn("_ducta_rank", F.row_number().over(window))
+        .where(F.col("_ducta_rank") == 1)
+        .drop("_ducta_rank")
+    )
+
+
 def validate_merge_spec(spec: Any) -> None:
     """Raise ConfigurationError for a malformed ``merge:`` block (used by preflight too)."""
     if not isinstance(spec, dict) or not spec.get("keys"):
@@ -514,6 +543,9 @@ def validate_merge_spec(spec: Any) -> None:
             validate_predicate(str(delete_when))
         except ValueError as e:
             raise ConfigurationError(f"merge.delete_when: {e}") from e
+    order_by = spec.get("dedupe_order_by")
+    if order_by is not None and (not isinstance(order_by, str) or not order_by.strip()):
+        raise ConfigurationError("merge.dedupe_order_by must be a column name")
 
 
 class ParquetWriter(BaseSparkWriter):

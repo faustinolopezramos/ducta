@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -193,7 +191,6 @@ def _install_mocks():
         "pyspark": pyspark,
         "pyspark.sql": ps_sql,
     }
-    import importlib.util
 
     for name, mod in mappings.items():
         # Fakes for absent packages only (see tests/gate/conftest.py). Ducta's own
@@ -214,59 +211,3 @@ _install_mocks()
 def temp_dir():
     with tempfile.TemporaryDirectory() as d:
         yield Path(d)
-
-
-@pytest.fixture
-def minimal_global_config():
-    return {
-        "input_path": "/data/input",
-        "output_path": "/data/output",
-        "mode": "local",
-    }
-
-
-@pytest.fixture
-def sample_pipelines_config():
-    return {
-        "pipeline_a": {
-            "type": "batch",
-            "nodes": ["node_a1", "node_a2"],
-            "inputs": ["ds1"],
-            "outputs": ["ds_out"],
-        },
-    }
-
-
-@pytest.fixture
-def sample_nodes_config():
-    return {
-        "node_a1": {
-            "module": "mymod",
-            "function": "mymod.my_func",
-            "input": ["ds1"],
-            "output": ["ds_out"],
-        },
-        "node_a2": {"module": "mymod", "function": "mymod.my_func2", "dependencies": ["node_a1"]},
-    }
-
-
-@pytest.fixture
-def sample_input_config():
-    return {
-        "ds1": {"format": "parquet", "filepath": "/tmp/ds1.parquet"},
-    }
-
-
-@pytest.fixture
-def sample_output_config():
-    return {
-        "ds_out": {"format": "parquet", "filepath": "/tmp/out.parquet", "write_mode": "overwrite"},
-    }
-
-
-@pytest.fixture
-def mock_yaml_loader():
-    """Replace YamlConfigLoader._load_format so it returns a canned dict."""
-    with patch("ducta.setting.loaders.YamlConfigLoader._load_format") as m:
-        m.return_value = {"key": "value"}
-        yield m

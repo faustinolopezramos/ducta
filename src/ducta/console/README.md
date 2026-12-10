@@ -8,7 +8,7 @@
 |---|---|
 | **Purpose** | Human/CI entry point: run pipelines, scaffold projects, inspect configs and quality |
 | **Layer** | Interface (CLI) |
-| **Depends on** | `core`, `setting`, `check`, `mlrun`, `stream`, `intent`, `runs` (run records and diagnosis), `skills`; `ducta ai`, `ducta ui` and `ducta server` only say they moved to the separate ducta-server package |
+| **Depends on** | `core`, `setting`, `mlrun`, `stream`; lazily `check` (`quality`, `profile`); its own `skills/` holds the agent skill. `ducta ai`, `ducta ui` and `ducta server` only say they moved to the separate ducta-server package |
 | **Used by** | End users & CI (the `ducta` command) |
 | **Key entry points** | `ducta` console script → `UnifiedCLI`, subcommands (`start`, `stream`, `template`, `quality`, …) |
 | **Install** | Bundled with the core engine (`pip install ducta`) |
@@ -55,18 +55,17 @@ Invoked as `ducta <subcommand> [options]`:
 | `list`     | Show the project's pipelines |
 | `check`    | Validate the project without running it (`--env`) |
 | `start`    | Run a batch/ML/hybrid pipeline (`--pipeline`, `--env`, `--start-date`, `--end-date`, `--node`, `--dry-run`, `--validate-only`) |
-| `stream`   | `run` / `status` / `stop` a streaming pipeline (`--mode sync\|async`, `--execution-id`) |
+| `stream`   | `run` / `plan` / `status` / `stop` / `reset` a streaming pipeline (`--mode sync\|async`, `--execution-id`; `reset` starts nodes from scratch) |
 | `init project` | Create a project in the recommended layout (`--name`, `--type batch|ml|streaming|hybrid`, `--format yaml|toml|json`, `--path`, `--layout split|single`) |
 | `template` | Scaffold a new project (`--template`, `--project-name`, `--output-path`, `--evidence-level`, `--format yaml|toml|json`) |
 | `config`   | `validate`, `list-pipelines`, `pipeline-info`, `schema`, `show`, `explain`, `diff`, `convert` |
 | `ai` / `ui` / `server` | Only say that these belong to ducta-server (exit code 5) |
 | `quality`  | `list` / `run` / `report` / `trend` / `score` / `validate-config` for data quality |
 | `experiment` | `list` / `runs` / `show` / `compare` tracked experiments (`--env`, `--pipeline`, `--storage-path`) |
-| `model`    | `promote` / `gc` registered models (both read the project's `settings.mlops`; without `--env`, the base project's) |
+| `model`    | `list` / `show` / `promote` / `gc` registered models (they read the project's `settings.mlops`; without `--env`, the base project's) |
 | `init`     | `project` (above), or `ingestion setup` / `list` / `test` / `info` for database connections |
 | `certify`  | `list` / `show` / `verify` / `diff` Run Certificates (`--env`, `--dir`, `--base-path`) |
 | `profile`  | Assay a data file and propose the quality spec it already satisfies |
-| `ai`       | Work with a model. Setup: `setup` / `login` / `logout` / `doctor`. Drafts (validated, written only on `apply`): `new` / `fix` / `extend` / `quality` / `document` / `revise` / `drafts` / `apply`. Read-only: `review` / `explain`. Measure a model: `eval`. Agents: `architect` / `sentinel` |
 | `skill`    | `install` / `export` / `path` the agent skill for AI assistants |
 
 Global flags: `-V/--version`, `-v/--verbose` and `-q/--quiet` (the last two also
@@ -91,7 +90,7 @@ the library always uses the classic log.
 `3` validation (bad arguments, unknown pipeline or node, failed checks) ·
 `4` execution (a run, sweep trial or connection failed) · `5` dependency (nodes
 skipped for missing inputs; a connection that could not be tested) · `6` security ·
-`7` locked.
+`7` locked · `130` interrupted by Ctrl+C (a stream stopped that way exits `0`) · `143` ended by SIGTERM (see `docs/cli_usage.rst`).
 
 ---
 
@@ -116,6 +115,7 @@ ducta config list-pipelines
 ducta stream run --pipeline events_stream --mode async
 ducta stream status --execution-id <id> --output-format table
 ducta stream stop --execution-id <id> --timeout 60
+ducta stream reset --pipeline events_stream --node clean_events --dry-run
 
 # Data quality on a file
 ducta quality run --input data/sales.parquet --format parquet --config checks.yaml

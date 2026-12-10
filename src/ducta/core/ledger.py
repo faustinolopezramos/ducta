@@ -16,27 +16,6 @@ License for the specific language governing permissions and limitations
 under the License.
 
 SPDX-License-Identifier: Apache-2.0
-
-The evidence one run accumulates, as an object instead of a naming convention.
-
-The executor, the quality phases, the IO gate and the certificate builder all
-communicate through five underscore-prefixed attributes stashed on the shared
-``Context`` with ``setattr`` and read back with ``getattr``:
-
-    _run_id  _run_node_details  _quality_results
-    _input_fingerprints  _output_fingerprints  (_previous_input_fingerprints)
-
-Nothing declares that protocol, nothing type-checks it, and a typo in any of the
-six spellings degrades silently to "no evidence recorded" — which for a run
-certificate means a certificate that is quietly missing the very thing it exists
-to attest. Appends also came from parallel worker threads, each call site
-re-implementing (or forgetting) its own locking.
-
-:class:`RunLedger` names the contract and gives it one thread-safe
-implementation. It is a *view over the same context attributes*, not a
-replacement for them: ``ducta.gate`` writes fingerprints and the API reads
-``_run_id`` directly, so both spellings must stay consistent while those layers
-migrate. Core code should use the ledger; the attributes remain the wire format.
 """
 
 from __future__ import annotations
@@ -49,9 +28,7 @@ from loguru import logger  # type: ignore
 from ducta.core.context_utils import get_context_value, set_context_value
 from ducta.redaction import redact_text
 
-#: The context attributes that make up the ledger's wire format.
 RUN_ID_ATTR = "_run_id"
-#: What a run's ``retrain:`` did (``PipelineRunResult.retrain``), for the API.
 RETRAIN_ATTR = "_retrain"
 NODE_DETAILS_ATTR = "_run_node_details"
 QUALITY_RESULTS_ATTR = "_quality_results"
@@ -62,89 +39,35 @@ PREVIOUS_INPUT_FINGERPRINTS_ATTR = "_previous_input_fingerprints"
 
 
 class RunLedger:
-    """Thread-safe record of what one pipeline run produced.
-
-    Writes are safe from the worker threads the DAG coordinator runs nodes on.
-    Every method is best-effort — bookkeeping must never be the reason a
-    pipeline fails — but a swallowed failure is still *counted*: it logs at
-    WARNING and flips :attr:`evidence_complete`, which the run certificate
-    carries. Silently dropping a node outcome and then sealing a certificate
-    that looks complete is the one failure this class exists to prevent.
-    """
+    """Thread-safe record of what one pipeline run produced."""
 
     def __init__(self, context: Any, run_id: Optional[str] = None) -> None:
         self._context = context
-        # Reentrant on purpose. `_append` runs under this lock and its failure
-        # path reaches `_note_failure`, which takes it again; the paths happen
-        # not to overlap today only because the `except` sits outside the
-        # `with`. That is a one-line refactor away from a deadlock on the
-        # failure path — the path this bookkeeping exists to survive, and the
-        # one least likely to be exercised before it ships.
         self._lock = threading.RLock()
         self._record_failures: List[str] = []
         if run_id is not None:
             self.run_id = run_id
 
-    # ── Lifecycle ────────────────────────────────────────────────────────────
-
     @classmethod
     def start(cls, context: Any, run_id: str) -> "RunLedger":
-        """Begin a run: stamp the id and clear the previous run's evidence.
-
-        Resetting matters because a single executor instance drives several
-        pipelines in a chain; without it, one pipeline's node trace would leak
-        into the next one's certificate.
-
-        Goes through :func:`ledger_for` so the caller gets *the* ledger for this
-        context, not a second one. Constructing directly here meant the facade
-        held one instance while every component below it (`ledger_for`) held
-        another, each with its own lock — so the thread-safety this class
-        advertises was guarding two different doors to the same room.
-        """
+        """Begin a run: stamp the id and clear the previous run's evidence."""
         ledger = ledger_for(context)
         ledger.reset()
         ledger.run_id = run_id
         return ledger
 
     def reset(self) -> None:
-        """Clear every per-run collection, fingerprints included.
-
-        Fingerprints are *written* by ``ducta.gate`` as inputs are read and
-        outputs are written, but they describe one run, so they are cleared
-        here like everything else. They used to survive a reset on the grounds
-        that the IO layer owned them — which held for a single pipeline and
-        broke for a chain: one executor drives every pipeline in it and
-        ``ducta.gate`` accumulates into the same context dicts, so pipeline
-        N+1's certificate claimed N's inputs and outputs as its own. That is
-        the one thing a run certificate exists to say, and ``certify verify``
-        passed on the wrong answer because the hash covers it just as happily.
-        ``certify verify --reproduce`` then flagged outputs the reproduction
-        never wrote as "diverged".
-
-        ``_previous_input_fingerprints`` is deliberately left alone: it belongs
-        to the *previous* successful run, is loaded by
-        ``core.mlops_integration`` and read by ``gate.input``'s
-        ``fingerprint_policy``, so clearing it here would disable that policy.
-        """
+        """Clear every per-run collection, fingerprints included."""
         with self._lock:
-            # One executor drives several pipelines in a chain, so a failure
-            # recorded for pipeline N must not mark pipeline N+1's certificate
-            # incomplete.
             self._record_failures.clear()
         self._set(NODE_DETAILS_ATTR, [])
         self._set(QUALITY_RESULTS_ATTR, [])
         self._set(CODE_FINGERPRINTS_ATTR, {})
         self._set(INPUT_FINGERPRINTS_ATTR, {})
         self._set(OUTPUT_FINGERPRINTS_ATTR, {})
-        # The quality reports persisted so far (``Context.quality_output_paths``):
-        # the global quality summary and the certificate's fallback read them, so a
-        # chain's pipeline N+1 listed N's reports as its own. Cleared in place: the
-        # context hands out this list.
         reports = getattr(self._context, "quality_output_paths", None)
         if isinstance(reports, list):
             reports.clear()
-
-    # ── Run identity ─────────────────────────────────────────────────────────
 
     @property
     def run_id(self) -> Optional[str]:
@@ -153,8 +76,6 @@ class RunLedger:
     @run_id.setter
     def run_id(self, value: str) -> None:
         self._set(RUN_ID_ATTR, value)
-
-    # ── Node trace ───────────────────────────────────────────────────────────
 
     def record_node(
         self,
@@ -167,15 +88,7 @@ class RunLedger:
         ml: Optional[Dict[str, Any]] = None,
         stream: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Append one node's outcome. Safe to call from worker threads.
-
-        ``ml`` is what an ML node was given and did: its split (and where it was
-        declared), whether it was bound to apply it, whether it did, its model version
-        and hyperparameters. Only ML nodes carry it.
-
-        ``stream`` is what a stream node did over the run: batches, rows read, written
-        and quarantined, gate verdicts (from its journal). Only stream nodes carry it.
-        """
+        """Append one node's outcome. Safe to call from worker threads."""
         from datetime import datetime, timezone
 
         record = {
@@ -183,11 +96,8 @@ class RunLedger:
             "type": node_type,
             "status": status,
             "duration_seconds": round(float(duration_seconds), 3),
-            # When it finished (start = this − duration): a run's timeline.
             "ended_at": datetime.now(timezone.utc).isoformat(),
             "outputs": list(outputs or []),
-            # The certificate outlives the run: a driver error echoing a password
-            # used to be kept there verbatim.
             "error": redact_text(error),
         }
         if ml is not None:
@@ -195,9 +105,6 @@ class RunLedger:
         if stream is not None:
             record["stream"] = stream
         with self._lock:
-            # One entry per node, the first one. A node cut off by a timeout or an
-            # interrupt is recorded by the coordinator when it is cut; its thread
-            # can still finish afterwards and record again ("cancelled").
             if any(
                 isinstance(r, dict) and r.get("name") == name
                 for r in self._get(NODE_DETAILS_ATTR, []) or []
@@ -211,16 +118,8 @@ class RunLedger:
         with self._lock:
             return list(self._get(NODE_DETAILS_ATTR, []) or [])
 
-    # ── Code evidence ────────────────────────────────────────────────────────
-
     def record_code(self, node: str, fingerprint: Dict[str, Any]) -> None:
-        """Record the hash of the code one node ran. Idempotent per node.
-
-        Keyed by node name so the certificate's ``code`` block lines up with its
-        ``nodes`` block one to one. Re-recording the same node overwrites rather
-        than appends: ``FunctionLoader`` re-records on cache hits by design, and
-        a node that runs twice in a chain ran the same source both times.
-        """
+        """Record the hash of the code one node ran. Idempotent per node."""
         try:
             with self._lock:
                 bucket = self._get(CODE_FINGERPRINTS_ATTR, None)
@@ -241,8 +140,6 @@ class RunLedger:
         """The recorded per-node code hashes, as a snapshot copy."""
         with self._lock:
             return dict(self._get(CODE_FINGERPRINTS_ATTR, {}) or {})
-
-    # ── Quality ──────────────────────────────────────────────────────────────
 
     def record_quality(self, entry: Dict[str, Any]) -> None:
         """Append one quality summary (a node+phase outcome)."""

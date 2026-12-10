@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from loguru import logger  # type: ignore
@@ -44,6 +45,7 @@ from ducta.stream.context_utils import get_active_env, get_context_value
 from ducta.stream.exceptions import StreamingConfigurationError
 from ducta.stream.factories import spark_option_value
 from ducta.stream.query_manager import single_spec
+from ducta.stream.readers import MALFORMED_COLUMN, ON_MALFORMED_QUARANTINE, malformed_policy
 
 #: Sinks the micro-batch path can write (a batch write of each exists).
 MICRO_BATCH_SINKS = frozenset({"delta", "parquet", "json", "csv"})
@@ -65,13 +67,46 @@ def _quality_config(node_config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return None
 
 
+def quarantines_malformed(node_config: Dict[str, Any]) -> bool:
+    """Whether the node's Kafka messages that do not parse go to its quarantine."""
+    return malformed_policy(single_spec(node_config, "input")) == ON_MALFORMED_QUARANTINE
+
+
 def needs_micro_batch(node_config: Dict[str, Any]) -> bool:
     """Whether *node_config* is written through ``foreachBatch`` (see the module note)."""
     output = single_spec(node_config, "output")
     merging = isinstance(output, dict) and str(output.get("mode") or "").lower() == "merge"
     return (
-        merging or bool(node_config.get("quarantine")) or _quality_config(node_config) is not None
+        merging
+        or bool(node_config.get("quarantine"))
+        or _quality_config(node_config) is not None
+        or quarantines_malformed(node_config)
     )
+
+
+#: Native file sinks: Spark's own sink keeps its batch log in ``_spark_metadata``.
+_NATIVE_FILE_SINKS = frozenset({"parquet", "json", "csv"})
+
+
+def leftover_sink_log(node_config: Dict[str, Any]) -> Optional[str]:
+    """A local file sink's ``_spark_metadata``, left by Spark's own sink; None without one.
+
+    A node that wrote through Spark's file sink and now needs ``foreachBatch`` (it
+    gained merge, quarantine, quality, or a Kafka source that quarantines malformed
+    messages) would write new files Spark's readers never see: while that log is in
+    the folder they read only the files it lists. Cloud paths are not checked.
+    """
+    output = single_spec(node_config, "output")
+    if not isinstance(output, dict):
+        return None
+    if str(output.get("format") or "").lower() not in _NATIVE_FILE_SINKS:
+        return None
+    path = str(output.get("path") or "")
+    if not path or CheckpointManager.is_cloud_path(path):
+        return None
+    local = Path(path[len("file://") :] if path.startswith("file://") else path)
+    log = local / "_spark_metadata"
+    return str(log) if log.is_dir() else None
 
 
 class _BufferedStorage:
@@ -157,6 +192,7 @@ class MicroBatchSink:
 
         quarantine = node_config.get("quarantine") or {}
         self.reject_when: Optional[str] = quarantine.get("reject_when") or None
+        self.divert_malformed = quarantines_malformed(node_config)
         self.quarantine_path = str(
             quarantine.get("path")
             or default_quarantine_path(context, pipeline_name, self.node_name)
@@ -201,10 +237,17 @@ class MicroBatchSink:
         from pyspark.sql import functions as F  # type: ignore
 
         good, bad = df, None
+        if self.divert_malformed and MALFORMED_COLUMN in df.columns:
+            # Messages the source could not parse: kept whole in the column, and
+            # never written to the sink with NULLs in their place.
+            malformed = F.col(MALFORMED_COLUMN).isNotNull()
+            bad = self._tag(df.where(malformed), "malformed message", batch_id)
+            good = df.where(~malformed).drop(MALFORMED_COLUMN)
         if self.reject_when:
             flagged = F.coalesce(F.expr(self.reject_when), F.lit(False))
-            bad = self._tag(df.where(flagged), f"reject_when: {self.reject_when}", batch_id)
-            good = df.where(~flagged)
+            rejected = self._tag(good.where(flagged), f"reject_when: {self.reject_when}", batch_id)
+            bad = rejected if bad is None else bad.unionByName(rejected, allowMissingColumns=True)
+            good = good.where(~flagged)
 
         blocked_by: Optional[str] = None
         if self.quality is not None and good.take(1):
@@ -213,7 +256,7 @@ class MicroBatchSink:
         if blocked_by is not None:
             # The gate judged the whole batch: none of it reaches the sink.
             tagged = self._tag(good, f"quality_gate: {blocked_by}", batch_id)
-            bad = tagged if bad is None else bad.unionByName(tagged)
+            bad = tagged if bad is None else bad.unionByName(tagged, allowMissingColumns=True)
             good = None
 
         if bad is not None:
@@ -239,6 +282,10 @@ class MicroBatchSink:
     def _tag(self, df: Any, reason: str, batch_id: int) -> Any:
         from pyspark.sql import functions as F  # type: ignore
 
+        if self.divert_malformed and MALFORMED_COLUMN not in df.columns:
+            # Every row of this node's quarantine has the same columns: a Delta
+            # quarantine created by rejected rows would refuse a malformed one later.
+            df = df.withColumn(MALFORMED_COLUMN, F.lit(None).cast("string"))
         return (
             df.withColumn("_ducta_reason", F.lit(reason))
             .withColumn("_ducta_batch_id", F.lit(batch_id).cast("long"))
@@ -396,10 +443,8 @@ class MicroBatchSink:
     def _merge(self, df: Any, batch_id: int) -> None:
         from ducta.gate.writers import DeltaMerge
 
+        # DeltaMerge applies merge.dedupe_order_by itself (batch and stream alike).
         spec = dict(self.merge_spec)
-        order_by = spec.pop("dedupe_order_by", None)
-        if order_by:
-            df = _latest_per_key(df, spec.get("keys") or [], order_by)
         spark = df.sparkSession
         app_id = self._app_id_for(spark)
         conf = spark.conf
@@ -413,10 +458,11 @@ class MicroBatchSink:
                 except Exception:  # noqa: BLE001
                     pass
 
-        def create() -> None:
-            # The first batch creates the table: an append tagged by its options.
+        def create(rows: Any) -> None:
+            # The first batch creates the table: an append tagged by its options
+            # (*rows*: the batch as DeltaMerge left it, one row per key).
             unset_txn()
-            self._append(df, self.path, "delta", batch_id)
+            self._append(rows, self.path, "delta", batch_id)
 
         conf.set(_TXN_APP_ID_CONF, app_id)
         conf.set(_TXN_VERSION_CONF, str(batch_id))
@@ -544,19 +590,6 @@ def default_quarantine_path(context: Any, pipeline_name: str, node_name: str) ->
         sanitize_env_for_path(get_active_env(context)),
         CheckpointManager.sanitize_path_component(pipeline_name),
         CheckpointManager.sanitize_path_component(node_name),
-    )
-
-
-def _latest_per_key(df: Any, keys: List[str], order_by: str) -> Any:
-    """One row per merge key: the one with the highest *order_by*."""
-    from pyspark.sql import Window  # type: ignore
-    from pyspark.sql import functions as F  # type: ignore
-
-    window = Window.partitionBy(*keys).orderBy(F.col(order_by).desc_nulls_last())
-    return (
-        df.withColumn("_ducta_rank", F.row_number().over(window))
-        .where(F.col("_ducta_rank") == 1)
-        .drop("_ducta_rank")
     )
 
 

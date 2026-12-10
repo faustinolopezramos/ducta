@@ -7,9 +7,6 @@ The web server (API + UI) and the AI layer moved to a separate distribution,
 
 from __future__ import annotations
 
-import subprocess
-import sys
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -19,30 +16,6 @@ from ducta.console.core import ExitCode
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 REPO = Path(__file__).resolve().parents[1]
-
-#: What only ducta-server needs. Importing any of them fails in the child.
-DUCTA_AI_ONLY = (
-    "fastapi", "starlette", "uvicorn", "sqlalchemy", "alembic", "aiosqlite",
-    "asyncpg", "psycopg2", "jwt", "bcrypt", "msgpack", "redis", "git",
-    "httpx", "anthropic", "keyring", "ducta_server",
-)  # fmt: skip
-
-
-def _run_without_ducta_server(code: str) -> subprocess.CompletedProcess:
-    blocker = textwrap.dedent(
-        f"""
-        import sys
-        for name in {DUCTA_AI_ONLY!r}:
-            sys.modules[name] = None  # `import name` now raises ImportError
-        """
-    )
-    return subprocess.run(
-        [sys.executable, "-c", blocker + textwrap.dedent(code)],
-        capture_output=True,
-        text=True,
-        env={"PYTHONPATH": str(SRC), "PATH": "/usr/bin:/bin"},
-        timeout=120,
-    )
 
 
 @pytest.mark.parametrize(

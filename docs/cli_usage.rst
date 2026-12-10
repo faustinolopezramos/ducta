@@ -313,11 +313,21 @@ comments).
                     [--model-version V] [--hyperparams JSON]
    ducta stream status [--env ENV] [--execution-id ID] [--output-format table|json]
    ducta stream stop --execution-id ID [--env ENV] [--timeout SECONDS]
+   ducta stream reset --pipeline events [--node NODE]... [--env ENV] [--dry-run] [--yes]
 
 ``plan`` says what the stream would do without starting Spark: per node, what it
 reads, what it writes, how often it fires and the checkpoint it will use, and
 what would stop it (a transform that is not registered, a source path that does
-not exist, an invalid node). It exits non-zero when there are errors.
+not exist, a ``file_stream`` without a schema, an invalid node), plus warnings (a
+merge without ``dedupe_order_by``, a stateful node without ``shuffle_partitions``).
+It exits non-zero when there are errors.
+
+``reset`` starts stream nodes from scratch: it removes each node's checkpoint, and the
+``_spark_metadata`` batch log of a parquet/json/csv sink, after showing them and asking
+(``--yes`` skips the question; without a terminal it is required). Use it after
+changing a stateful node's logic or to reprocess a source. Data, quarantine and the
+stream journal are kept; a running pipeline is refused (exit 3); cloud paths are
+listed for you to delete.
 
 ``plan`` and ``run`` take a ``streaming`` or ``hybrid`` pipeline; a batch or ML one is
 refused before anything runs (exit 2): run it with ``ducta start``.
@@ -381,7 +391,8 @@ See :doc:`tutorials/certificates`.
 - ``run`` and ``profile`` read the file in the format its extension says (``.csv``,
   ``.json``, ``.parquet``/``.pq``; anything else, such as a directory, as parquet);
   ``--format`` overrides it.
-- ``profile`` reads a dataset and proposes the checks it already satisfies — a
+- ``profile`` reads a dataset and proposes the checks it already satisfies, with
+  room for the next normal load (no range on a key, a margin on bounds) — a
   starting point for a contract. ``--sample-rows`` measures the columns on a sample
   (the row count stays exact); ``--fail-fast`` makes ``run`` stop at the first
   failing check.
@@ -394,33 +405,39 @@ See :doc:`quality`.
 .. code-block:: bash
 
    ducta experiment list --env dev [--pipeline NAME] [--limit 20]
-   ducta experiment runs <experiment_id> --env dev [--status completed] [--limit 10]
+   ducta experiment runs churn_model --env dev [--status completed] [--limit 10] [--sweep ID]
    ducta experiment show <run_id> --env dev
    ducta experiment compare <run_id> <run_id> [<run_id> ...] --env dev [--all]
+   ducta experiment compare --last 3 [--experiment churn_model] --env dev
    ducta model list --env dev [--pipeline NAME]
    ducta model show churn_model --env dev [--version 3]
    ducta model promote churn_model 3 production --env prod
    ducta model gc --env prod --dry-run
 
 ``experiment list`` shows the experiments, ``runs`` the runs of one of them (newest
-first), ``show`` one run's parameters, final metrics, tags and artifacts, and
+first, by the experiment's name — an ML pipeline's is the pipeline's name — or id), with
+their validation and test metrics as columns; ``--sweep ID`` keeps only one search's
+trials. ``show`` shows one run's parameters, final metrics, tags and artifacts, and
 ``compare`` several runs side by side — their parameters (``param_*``) and final
-metrics (``metric_*``). ``show`` and ``compare`` accept a unique prefix of a run id,
-and all three take ``--output-format json`` for scripts.
+metrics (``metric_*``): the runs named, or with ``--last N`` the newest N (of
+``--experiment``, else of every experiment). ``show`` and ``compare`` accept a unique
+prefix of a run id, and all three take ``--output-format json`` for scripts.
 
 The commands read the tracking directory of the pipeline. Pass ``--pipeline
 schema.name`` (the name of the pipeline that ran) or ``--storage-path`` when the
-project does not set ``mlops_path``; without them the default directory is
+project does not set ``settings.mlops.path``; without them the default directory is
 ``./mlops_data``, which is rarely where a pipeline wrote. A run id that does not
 exist is a validation error (exit code 3) and names the directory it searched.
 
-``model list`` shows every registered model, its versions and their stages, and
+``model list`` shows every registered model, its versions, their stages, each one's
+validation score and, for a search's trial, ``trial <search id>``; and
 ``model show NAME [--version N]`` one version: stage, metrics, hyperparameters, input
 schema, library versions, the tracked run and the artifact's hash. ``experiment compare``
 leaves out the parameters Ducta records itself (``_code_hash``,
 ``_environment_snapshot``, the fingerprints …); ``--all`` shows them. A ``--sweep``
 ends naming its best run when it has a metric to rank by (``--search-metric`` or the
-pipeline's ``hyperparams_config`` objective).
+pipeline's ``hyperparams_config`` objective); a ``--search`` also names the
+registered version that won and the ``ducta model promote`` command for it.
 
 Promotion to ``production`` goes through the promotion policy
 (``settings.mlops.promotion_policy`` of ``--env``, or of the base project without

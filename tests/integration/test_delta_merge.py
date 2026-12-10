@@ -14,7 +14,7 @@ from ducta.gate.fingerprinting import delta_identity, delta_last_operation
 from ducta.gate.writers import DeltaWriter, ParquetWriter, validate_merge_spec
 
 pyspark = pytest.importorskip("pyspark")
-pytest.importorskip("delta")
+pytest.importorskip("delta", exc_type=ImportError)  # also an incompatible pyspark
 
 
 @pytest.fixture(scope="module")
@@ -109,6 +109,16 @@ class TestMerge:
         with pytest.raises(WriteOperationError, match="appear more than once"):
             _merge(spark, [(1, 11, False), (1, 12, False)], path)
         assert _table(spark, path) == [(1, 10)]
+
+    def test_dedupe_order_by_keeps_the_latest_row_of_a_repeated_key(self, spark, tmp_path):
+        # A stream's micro-batch often holds two changes of one row; the same in batch.
+        path = tmp_path / "t"
+        _merge(spark, [(1, 10, False)], path)
+        rows = [(1, 11, False), (1, 12, False), (2, 20, False), (2, 21, False)]
+        df = spark.createDataFrame(rows, "id INT, amount INT, _deleted BOOLEAN")
+        config = {"write_mode": "merge", "merge": {"keys": ["id"], "dedupe_order_by": "amount"}}
+        _writer().write(df, str(path), config)
+        assert _table(spark, path) == [(1, 12), (2, 21)]
 
     def test_the_commit_metrics_reach_the_fingerprint_layer(self, spark, tmp_path):
         path = tmp_path / "t"

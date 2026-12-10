@@ -36,6 +36,7 @@ flowchart TD
 | `pandas_io.py` | The pandas engine's reads and writes | `local`, `excel` |
 | `gateway/` | JDBC sources; the read-only database reader of `kind: ingest` on pandas; `netguard` refuses metadata and (optionally) private hosts | `ingest`, `mysql`, `sqlserver`, `databricks-sql` |
 | `sql/` | `sanitize`: the denylist for configured SQL | `sqlglot` |
+| `notebook.py` | `ducta.read_dataset(name, env=, as_pandas=)`: a catalog dataset read as a node would read it, for notebooks | the dataset's engine |
 
 `ducta.gate` imports its names lazily: importing a submodule does not load Spark.
 
@@ -168,11 +169,15 @@ writer.save_output(env="dev", node=node, dataframe=user_df)
 ```
 
 ### Step 4: Secure Database Connection (JDBC Gateway)
-Define database credentials and query SQL databases securely:
+A `Connection` gives Spark what it needs to read a declared source; a `kind: ingest`
+node does this for you. A query is checked first, as Ducta checks every query it runs:
 
 ```python
 import os
+from pathlib import Path
+
 from ducta.gate.gateway import ConnectionManager
+from ducta.gate.sql import SQLSanitizer
 
 # The source's credentials: <SOURCE NAME>_USER / _PASSWORD (environment or the project's .env)
 os.environ["ANALYTICS_DB_USER"] = "admin"
@@ -181,8 +186,9 @@ os.environ["ANALYTICS_DB_PASSWORD"] = "secret"
 # Initialize using sources config (downloads driver JAR dynamically)
 manager = ConnectionManager(config_path=Path("sources.yaml"))
 connection = manager.get("analytics_db")
+connection.test_connection()          # True, False, or None when it could not be tested
 
-# Only SELECT/WITH statements are executed. AST parser validates safety.
-safe_query = "SELECT id, name FROM dev.users"
-df = connection.read(safe_query)
+# Only SELECT/WITH pass; DELETE, DROP, INSERT… raise ConfigurationError.
+query = SQLSanitizer.sanitize_query("SELECT id, name FROM dev.users")
+df = spark.read.jdbc(connection.jdbc_url, f"({query}) q", properties=connection.jdbc_properties)
 ```

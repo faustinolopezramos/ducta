@@ -106,8 +106,100 @@ def _evaluate(model: Any, X_test: Any, y_test: Any, task: str) -> Dict[str, floa
         "recall": float(skm.recall_score(y_test, predicted, **options)),
     }
     if hasattr(model, "predict_proba") and len(classes) == 2:
-        out["auc_roc"] = float(skm.roc_auc_score(y_test, model.predict_proba(X_test)[:, 1]))
+        out["auc"] = float(skm.roc_auc_score(y_test, model.predict_proba(X_test)[:, 1]))
     return out
+
+
+#: A metric's short name (what ``_evaluate`` and the baseline report) for each way a
+#: data scientist may write it.
+_METRIC_ALIASES = {
+    "auc": "auc",
+    "auc_roc": "auc",
+    "roc_auc": "auc",
+    "neg_root_mean_squared_error": "rmse",
+    "neg_mean_absolute_error": "mae",
+    "neg_mean_squared_error": "mse",
+    "f1_macro": "f1",
+    "precision_macro": "precision",
+    "recall_macro": "recall",
+}
+
+#: The sklearn scorer of each short name, by task (multiclass averages macro).
+_SKLEARN_SCORERS = {
+    "auc": "roc_auc",
+    "accuracy": "accuracy",
+    "f1": "f1",
+    "precision": "precision",
+    "recall": "recall",
+    "rmse": "neg_root_mean_squared_error",
+    "mae": "neg_mean_absolute_error",
+    "mse": "neg_mean_squared_error",
+    "r2": "r2",
+}
+
+
+def short_metric(metric: str) -> str:
+    """``val_auc``, ``test_auc``, ``roc_auc`` and ``auc_roc`` are all ``auc``."""
+    name = metric.strip()
+    for prefix in ("val_", "test_"):
+        if name.startswith(prefix):
+            name = name[len(prefix) :]
+            break
+    return _METRIC_ALIASES.get(name, name)
+
+
+def _objective_value(
+    objective: str, metrics: Dict[str, Any], cv_score: Optional[float], scoring: Optional[str]
+) -> Optional[float]:
+    """The score ``--search`` ranks a trial on, in the sign the objective is written in.
+
+    The held-out ``val_<metric>`` when the split has one, else the cross-validated
+    score. sklearn negates error scores (``neg_root_mean_squared_error``) and the
+    held-out metrics are positive (``val_rmse``), so both are taken to the plain
+    value first: ``rmse`` + minimize and ``neg_root_mean_squared_error`` + maximize
+    then pick the same trial, whichever split there is.
+    """
+    held_out = metrics.get(f"val_{short_metric(objective)}")
+    plain: Optional[float] = float(held_out) if held_out is not None else None
+    if plain is None and cv_score is not None:
+        plain = -cv_score if str(scoring or "").startswith("neg_") else cv_score
+    if plain is None:
+        return None
+    bare = objective[len("val_") :] if objective.startswith("val_") else objective
+    return -plain if bare.startswith("neg_") else plain
+
+
+def sklearn_scoring(metric: str, *, multiclass: bool = False) -> str:
+    """The sklearn scorer for *metric* as the pipeline names it (``val_auc`` → ``roc_auc``).
+
+    A name sklearn already knows passes unchanged; any other is a ConfigurationError
+    that lists what works, instead of sklearn's list of every scorer.
+    """
+    from sklearn.metrics import get_scorer_names
+
+    from ducta.core.errors import ConfigurationError
+
+    binary_only = ("f1", "precision", "recall", "roc_auc")
+    if metric in get_scorer_names() and not (multiclass and metric in binary_only):
+        return metric
+    short = short_metric(metric)
+    scorer = _SKLEARN_SCORERS.get(short)
+    if scorer is None:
+        raise ConfigurationError(
+            f"The search objective '{metric}' is not a metric train_with_search can "
+            f"score: use one of {', '.join(sorted(_SKLEARN_SCORERS))} (val_auc, "
+            "val_f1, …) or an sklearn scorer name."
+        )
+    if multiclass and scorer in ("f1", "precision", "recall"):
+        return f"{scorer}_macro"
+    if multiclass and scorer == "roc_auc":
+        return "roc_auc_ovr"
+    return scorer
+
+
+def _partition_metrics(model: Any, X: Any, y: Any, task: str, prefix: str) -> Dict[str, float]:
+    """The model's metrics on one partition, as ``<prefix>_<metric>``."""
+    return {f"{prefix}_{k}": v for k, v in _evaluate(model, X, y, task).items()}
 
 
 def _pin(space: Any, pinned: Mapping[str, Any]) -> Any:
@@ -165,6 +257,50 @@ def _build_searcher(estimator, param_grid, distributions, hp_cfg, scoring, cv, s
             random_state=seed,
         )
     return GridSearchCV(estimator, param_grid=param_grid, scoring=scoring, cv=folds, n_jobs=-1)
+
+
+def _baseline_gate(
+    metrics: Dict[str, float],
+    baseline_metric: str,
+    y: Any,
+    partition: str,
+    task: str,
+    *,
+    higher_is_better: Optional[bool],
+    min_delta: float,
+    extra_baselines: Optional[Dict[str, float]],
+) -> Dict[str, float]:
+    """The trivial predictor's metrics on *partition*; raises if the model does not beat it.
+
+    A ``baseline_metric`` the model was not scored on is a configuration error, said as
+    one — not "the model does not beat the baseline".
+    """
+    from ducta.core.errors import ConfigurationError
+
+    short = short_metric(baseline_metric)
+    key = f"{partition}_{short}"
+    if key not in metrics:
+        available = sorted(
+            k[len(partition) + 1 :] for k in metrics if k.startswith(f"{partition}_")
+        )
+        raise ConfigurationError(
+            f"baseline_metric '{baseline_metric}' is not one of the metrics the model is "
+            f"scored on: {', '.join(available)}"
+        )
+    baseline = trivial_baseline_metrics(y, task=task)
+    baseline.update(extra_baselines or {})
+    better_up = (
+        higher_is_better if higher_is_better is not None else short not in ("mae", "rmse", "mse")
+    )
+    passes, message = compare_to_baseline(
+        {short: metrics[key]}, baseline, short, min_delta=min_delta, higher_is_better=better_up
+    )
+    logger.info("Baseline gate ({} on {}): {}", short, partition, message)
+    if not passes:
+        raise ValueError(
+            f"Baseline gate FAILED — model does not beat the trivial baseline: {message}"
+        )
+    return baseline
 
 
 def _log_metrics(ml_context: Any, metrics: Mapping[str, float]) -> None:
@@ -229,7 +365,9 @@ def train_with_search(
         except TypeError:
             estimator = estimator()
     objective = getattr(hp_cfg, "objective", None) or {}
-    scoring = scoring or objective.get("metric") or None
+    objective_metric = scoring or objective.get("metric") or None
+    multiclass = task == "classification" and y_train.nunique() > 2
+    scoring = sklearn_scoring(objective_metric, multiclass=multiclass) if objective_metric else None
     accepted = estimator.get_params() if hasattr(estimator, "get_params") else {}
     pinned = {
         k: v for k, v in (_ctx_get(ml_context, "cli_hyperparams") or {}).items() if k in accepted
@@ -261,31 +399,35 @@ def train_with_search(
     log_run_params(ml_context, {k: _plain(v) for k, v in best_params.items()})
 
     # ── evaluate, gate, track, register ────────────────────────────────────────
-    metrics = _evaluate(model, X_test, y_test, task)
+    # Named as a hand-written node names them: val_* on the validation partition the
+    # pipeline declared (model selection), test_* on the test one (scored once).
+    X_val = val_df.drop(columns=[target]) if val_df is not None else None
+    y_val = val_df[target] if val_df is not None else None
+    metrics = _partition_metrics(model, X_test, y_test, task, "test")
+    if X_val is not None:
+        metrics.update(_partition_metrics(model, X_val, y_val, task, "val"))
     if cv_score is not None:
         metrics["best_cv_score"] = cv_score
-        # Under val_<metric>, never the bare name: there a held-out metric of the
-        # same name (f1, accuracy…) won, and --search ranked trials on the test set.
-        if objective.get("metric"):
-            metrics[validation_metric_name(str(objective["metric"]))] = cv_score
+    if objective_metric:
+        # What --search ranks trials on: the held-out validation score when the split
+        # has one, else the cross-validated one; never a test metric.
+        objective_value = _objective_value(str(objective_metric), metrics, cv_score, scoring)
+        if objective_value is not None:
+            metrics[validation_metric_name(str(objective_metric))] = objective_value
 
     if baseline_metric:
-        baseline = trivial_baseline_metrics(y_test, task=task)
-        baseline.update(extra_baselines or {})
-        metrics.update(baseline)
-        better_up = (
-            higher_is_better
-            if higher_is_better is not None
-            else baseline_metric not in ("mae", "rmse", "mse")
-        )
-        passes, message = compare_to_baseline(
-            metrics, baseline, baseline_metric, min_delta=min_delta, higher_is_better=better_up
-        )
-        logger.info("Baseline gate ({}): {}", baseline_metric, message)
-        if not passes:
-            raise ValueError(
-                f"Baseline gate FAILED — model does not beat the trivial baseline: {message}"
+        metrics.update(
+            _baseline_gate(
+                metrics,
+                baseline_metric,
+                y_val if y_val is not None else y_test,
+                "val" if y_val is not None else "test",
+                task,
+                higher_is_better=higher_is_better,
+                min_delta=min_delta,
+                extra_baselines=extra_baselines,
             )
+        )
 
     _log_metrics(ml_context, _numeric(metrics))
 
@@ -314,7 +456,7 @@ def train_with_search(
         X_test=X_test,
         y_train=y_train,
         y_test=y_test,
-        X_val=val_df.drop(columns=[target]) if val_df is not None else None,
-        y_val=val_df[target] if val_df is not None else None,
+        X_val=X_val,
+        y_val=y_val,
         persisted=persisted,
     )

@@ -23,7 +23,7 @@ import shutil
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional
 
 from loguru import logger  # type: ignore
 
@@ -173,6 +173,7 @@ class ResourceManager:
 
     _instance = None
     _lock = threading.Lock()
+    _initialized: bool = False
 
     def __new__(cls):
         if cls._instance is None:
@@ -188,8 +189,7 @@ class ResourceManager:
 
         self._resources: Dict[str, List[ManagedResource]] = {}
         self._global_resources: List[ManagedResource] = []
-        self._lock = threading.RLock()
-        self._temp_dirs: Set[Path] = set()
+        self._rlock = threading.RLock()
         self._cleanup_registered = False
         self._initialized = True
 
@@ -225,7 +225,7 @@ class ResourceManager:
         """
         managed = ManagedResource(resource, resource_type, cleanup_callback, metadata)
 
-        with self._lock:
+        with self._rlock:
             if context_id:
                 if context_id not in self._resources:
                     self._resources[context_id] = []
@@ -241,7 +241,7 @@ class ResourceManager:
         """
         Clean up all resources for a specific context.
         """
-        with self._lock:
+        with self._rlock:
             resources = self._resources.pop(context_id, None)
 
         if not resources:
@@ -263,7 +263,7 @@ class ResourceManager:
 
     def cleanup_all(self) -> None:
         """Clean up all managed resources."""
-        with self._lock:
+        with self._rlock:
             context_ids = tuple(self._resources.keys())
             global_resources = list(self._global_resources)
             self._global_resources.clear()
@@ -309,42 +309,6 @@ class ResourceManager:
                 return ResourceType.TEMP_FILE
 
         return ResourceType.GENERIC
-
-    def get_resource_count(self, context_id: Optional[str] = None) -> int:
-        """
-        Get count of managed resources.
-        """
-        with self._lock:
-            if context_id:
-                return len(self._resources.get(context_id, []))
-            else:
-                return sum(len(r) for r in self._resources.values()) + len(self._global_resources)
-
-    def get_stats(self) -> Dict[str, Any]:
-        """
-        Get resource management statistics.
-        """
-        with self._lock:
-            context_counts = {ctx: len(res) for ctx, res in self._resources.items()}
-            type_counts: Dict[str, int] = {}
-
-            for resources in self._resources.values():
-                for managed in resources:
-                    rtype = managed.resource_type
-                    type_counts[rtype] = type_counts.get(rtype, 0) + 1
-
-            for managed in self._global_resources:
-                rtype = managed.resource_type
-                type_counts[rtype] = type_counts.get(rtype, 0) + 1
-
-            return {
-                "total_resources": self.get_resource_count(),
-                "global_resources": len(self._global_resources),
-                "contexts": len(self._resources),
-                "context_counts": context_counts,
-                "by_type": type_counts,
-                "temp_directories": len(self._temp_dirs),
-            }
 
 
 def get_resource_manager() -> ResourceManager:

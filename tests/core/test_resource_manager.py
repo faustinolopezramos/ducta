@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from ducta.core.resource_manager import ResourceManager
+from ducta.core.resource_manager import ResourceManager, ResourceType
 
 
 @pytest.fixture
@@ -79,3 +79,98 @@ class TestCleanupContextLockScope:
 
     def test_context_with_no_resources_is_a_no_op(self, manager):
         manager.cleanup_context("does-not-exist")  # must not raise
+
+
+class _Closable:
+    def __init__(self, *methods):
+        self.calls = []
+        for name in methods:
+            setattr(self, name, lambda *a, _n=name, **k: self.calls.append(_n))
+
+
+class TestDefaultCleanup:
+    """A resource registered without a callback is released according to its type."""
+
+    def test_a_temp_file_is_deleted(self, manager, tmp_path):
+        path = tmp_path / "scratch.csv"
+        path.write_text("x")
+        manager.register(str(path), ResourceType.TEMP_FILE, "node")
+        manager.cleanup_context("node")
+        assert not path.exists()
+
+    def test_a_temp_dir_given_in_metadata_is_deleted(self, manager, tmp_path):
+        folder = tmp_path / "scratch"
+        (folder / "part").mkdir(parents=True)
+        manager.register(object(), ResourceType.TEMP_DIR, "node", metadata={"path": str(folder)})
+        manager.cleanup_context("node")
+        assert not folder.exists()
+
+    def test_a_temp_file_with_no_path_is_left_alone(self, manager):
+        managed = manager.register(object(), ResourceType.TEMP_FILE, "node")
+        manager.cleanup_context("node")
+        assert managed.cleaned_up
+
+    @pytest.mark.parametrize(
+        "resource_type, methods, expected",
+        [
+            (ResourceType.CONNECTION, ("disconnect",), ["disconnect"]),
+            (ResourceType.FILE_HANDLE, ("close",), ["close"]),
+            (ResourceType.GPU_RESOURCE, ("clear",), ["clear"]),
+            (ResourceType.SPARK_DF, ("unpersist",), ["unpersist"]),
+            (ResourceType.THREAD_POOL, ("shutdown",), ["shutdown"]),
+        ],
+    )
+    def test_each_type_is_released_its_way(self, manager, resource_type, methods, expected):
+        resource = _Closable(*methods)
+        manager.register(resource, resource_type, "node")
+        manager.cleanup_context("node")
+        assert resource.calls == expected
+
+    def test_a_resource_is_cleaned_only_once(self, manager):
+        calls = []
+        managed = manager.register("r", "generic", None, cleanup_callback=calls.append)
+        assert managed.cleanup() and managed.cleanup()
+        assert calls == ["r"]
+
+
+class TestCleanupAll:
+    def test_contexts_and_globals_are_all_released_even_when_one_fails(self, manager):
+        released = []
+
+        def fail(_r):
+            raise RuntimeError("stuck")
+
+        manager.register("ctx", "generic", "node", cleanup_callback=released.append)
+        manager.register("bad", "generic", None, cleanup_callback=fail)
+        manager.register("global", "generic", None, cleanup_callback=released.append)
+
+        manager.cleanup_all()
+
+        assert sorted(released) == ["ctx", "global"]
+        manager.cleanup_all()  # nothing left: a no-op
+        assert sorted(released) == ["ctx", "global"]
+
+
+class TestDetectResourceType:
+    def test_a_pandas_frame(self, manager):
+        import pandas as pd
+
+        assert manager.detect_resource_type(pd.DataFrame()) == ResourceType.PANDAS_DF
+
+    @pytest.mark.parametrize(
+        "methods, expected",
+        [
+            (("unpersist", "rdd"), ResourceType.SPARK_DF),
+            (("device", "reset"), ResourceType.GPU_RESOURCE),
+            (("cursor",), ResourceType.CONNECTION),
+            (("read", "close"), ResourceType.FILE_HANDLE),
+        ],
+    )
+    def test_objects_by_what_they_can_do(self, manager, methods, expected):
+        assert manager.detect_resource_type(_Closable(*methods)) == expected
+
+    def test_an_existing_path_is_a_temp_file_and_a_missing_one_is_generic(self, manager, tmp_path):
+        path = tmp_path / "f.txt"
+        path.write_text("x")
+        assert manager.detect_resource_type(path) == ResourceType.TEMP_FILE
+        assert manager.detect_resource_type(str(tmp_path / "nope")) == ResourceType.GENERIC

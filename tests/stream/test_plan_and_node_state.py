@@ -30,7 +30,12 @@ def _context(tmp_path, nodes, pipeline_nodes=None, **global_config):
 
 def _file_node(path, out, **extra):
     return {
-        "input": {"format": "file_stream", "options": {"path": str(path)}, "file_format": "json"},
+        "input": {
+            "format": "file_stream",
+            "options": {"path": str(path)},
+            "file_format": "json",
+            "schema": "id INT",  # a stream does not infer it: the plan says so without one
+        },
         "output": {"format": "parquet", "path": str(out)},
         "streaming": {"trigger": {"type": "processing_time", "interval": "5 seconds"}},
         **extra,

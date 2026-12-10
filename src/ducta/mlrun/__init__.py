@@ -87,6 +87,7 @@ _EXPORTS = {
     "TrainResult": ("ducta.mlrun.training", "TrainResult"),
     "train_with_search": ("ducta.mlrun.training", "train_with_search"),
     "run_summary": ("ducta.mlrun.summary", "run_summary"),
+    "load_model": ("ducta.mlrun.notebook", "load_model"),
     "CircuitBreaker": ("ducta.mlrun.resilience", "CircuitBreaker"),
     "RetryConfig": ("ducta.mlrun.resilience", "RetryConfig"),
     "SplitError": ("ducta.mlrun.split", "SplitError"),
@@ -297,4 +298,6 @@ __all__ = [
     "TrainResult",
     "train_with_search",
     "run_summary",
+    # notebook
+    "load_model",
 ]

@@ -187,10 +187,10 @@ class TestBaselineGate:
             task="classification",
             baseline_metric="auc_roc",
             min_delta=0.1,
-            extra_baselines={"baseline_auc_roc": 0.5},
         )
 
-        assert result.metrics["auc_roc"] > 0.6
+        assert result.metrics["test_auc"] > 0.6
+        assert result.metrics["baseline_auc"] == 0.5
         assert "baseline_f1" in result.metrics  # merged so promotion can compare_to: baseline
 
     def test_a_model_that_learned_nothing_is_stopped_before_registration(self, data, tmp_path):
@@ -206,7 +206,6 @@ class TestBaselineGate:
                 task="classification",
                 baseline_metric="auc_roc",
                 min_delta=0.3,
-                extra_baselines={"baseline_auc_roc": 0.5},
                 name="never_saved",
             )
 
@@ -224,8 +223,8 @@ class TestBaselineGate:
             baseline_metric="mae",
         )
 
-        assert result.metrics["mae"] < result.metrics["baseline_mae"]
-        assert {"rmse", "mae", "r2"} <= set(result.metrics)
+        assert result.metrics["test_mae"] < result.metrics["baseline_mae"]
+        assert {"test_rmse", "test_mae", "test_r2"} <= set(result.metrics)
 
 
 class TestTrackingAndRegistration:
@@ -347,7 +346,7 @@ class TestTrackingAndRegistration:
 
         assert result.persisted == {"artifact_uri": "x://m/1", "version": 1}
         assert seen["name"] == "tree" and seen["experiment_run_id"] == "run-1"
-        assert seen["metrics"]["accuracy"] == result.metrics["accuracy"]
+        assert seen["metrics"]["test_accuracy"] == result.metrics["test_accuracy"]
         assert seen["hyperparameters"]["max_depth"] in (2, 3)
         assert set(seen["input_schema"]) == {"a", "b"}
 
@@ -441,7 +440,8 @@ class TestARunThatFixesHyperparameters:
         result = self._train(data, cfg, {})
 
         assert result.metrics["val_f1"] == pytest.approx(result.cv_score)
-        assert result.metrics["f1"] != pytest.approx(result.cv_score)  # the held-out f1
+        assert result.metrics["test_f1"] != pytest.approx(result.cv_score)  # the held-out f1
+        assert "f1" not in result.metrics
 
     def test_a_partial_override_is_fixed_and_the_rest_is_still_searched(self, data):
         cfg = self._grid(max_depth=[1, 2, 3], min_samples_leaf=[1, 20, 60])
@@ -526,3 +526,133 @@ class TestARunThatFixesHyperparameters:
 
         with pytest.raises(ValueError, match="--search"):
             self._train(data, cfg, {"max_depth": 2})
+
+
+class TestPipelineNamedObjectives:
+    """The objective a hyperparams file declares for --search works in the node too."""
+
+    def test_val_auc_is_scored_as_roc_auc(self, data):
+        cfg = HyperparamConfig(
+            algorithm="grid",
+            cv_folds=3,
+            objective={"metric": "val_auc", "type": "maximize"},
+            search_space={"max_depth": [1, 3]},
+        )
+        result = train_with_search(
+            DecisionTreeClassifier(random_state=0),
+            *data,
+            _context(hyperparams_config=cfg),
+            task="classification",
+        )
+        assert result.metrics["val_auc"] == pytest.approx(result.cv_score)
+
+    def test_a_validation_partition_is_measured_and_ranks_the_search(self, data):
+        cfg = HyperparamConfig(
+            algorithm="grid",
+            cv_folds=3,
+            objective={"metric": "val_auc", "type": "maximize"},
+            search_space={"max_depth": [1, 3]},
+        )
+        split = {"method": "random", "test_size": 0.2, "val_size": 0.2, "seed": 1}
+        result = train_with_search(
+            DecisionTreeClassifier(random_state=0),
+            *data,
+            _context(hyperparams_config=cfg, split=split),
+            task="classification",
+        )
+        assert result.X_val is not None
+        assert {"val_auc", "val_f1", "test_auc", "test_f1", "best_cv_score"} <= set(result.metrics)
+        assert result.metrics["val_auc"] != pytest.approx(result.cv_score)
+
+    def test_an_unknown_objective_says_what_works(self, data):
+        from ducta.core.errors import ConfigurationError
+
+        with pytest.raises(ConfigurationError, match="val_auc"):
+            train_with_search(
+                LogisticRegression(), *data, _context(), task="classification", scoring="val_lift"
+            )
+
+    def test_a_baseline_metric_the_model_lacks_is_a_config_error(self, data):
+        from ducta.core.errors import ConfigurationError
+
+        with pytest.raises(ConfigurationError, match="baseline_metric 'lift'"):
+            train_with_search(
+                LogisticRegression(),
+                *data,
+                _context(),
+                task="classification",
+                baseline_metric="lift",
+            )
+
+
+class TestObjectiveSignAndMulticlass:
+    """Pre-commit review 2026-12-10: the search ranked on a negated error, and a
+    multiclass `f1` objective scored every fold NaN."""
+
+    def _regression(self):
+        rng = np.random.default_rng(3)
+        X = pd.DataFrame({"a": rng.normal(size=150), "b": rng.normal(size=150)})
+        y = pd.Series(3 * X["a"] + rng.normal(scale=0.5, size=150), name="y")
+        return X, y
+
+    @pytest.mark.parametrize("val_size", [None, 0.2])
+    def test_an_error_objective_is_positive_with_or_without_a_validation_split(self, val_size):
+        from sklearn.tree import DecisionTreeRegressor
+
+        cfg = HyperparamConfig(
+            algorithm="grid",
+            cv_folds=3,
+            objective={"metric": "val_rmse", "type": "minimize"},
+            search_space={"max_depth": [1, 4]},
+        )
+        split = {"method": "random", "test_size": 0.2, "seed": 1}
+        if val_size:
+            split["val_size"] = val_size
+        result = train_with_search(
+            DecisionTreeRegressor(random_state=0),
+            *self._regression(),
+            _context(hyperparams_config=cfg, split=split),
+            task="regression",
+        )
+        assert result.metrics["val_rmse"] > 0
+        if not val_size:
+            assert result.metrics["val_rmse"] == pytest.approx(-result.cv_score)
+
+    def test_a_neg_objective_keeps_sklearns_sign(self):
+        from ducta.mlrun.training import _objective_value
+
+        held_out = {"val_rmse": 2.0}
+        assert _objective_value("neg_root_mean_squared_error", held_out, None, None) == -2.0
+        assert _objective_value("val_rmse", {}, -2.0, "neg_root_mean_squared_error") == 2.0
+        assert (
+            _objective_value("neg_root_mean_squared_error", {}, -2.0, "neg_root_mean_squared_error")
+            == -2.0
+        )
+
+    def test_a_bare_f1_is_macro_averaged_on_a_multiclass_target(self):
+        from ducta.mlrun.training import sklearn_scoring
+
+        assert sklearn_scoring("f1", multiclass=True) == "f1_macro"
+        assert sklearn_scoring("roc_auc", multiclass=True) == "roc_auc_ovr"
+        assert sklearn_scoring("f1") == "f1"
+        assert sklearn_scoring("f1_weighted", multiclass=True) == "f1_weighted"
+
+    def test_a_multiclass_search_on_f1_has_a_real_score(self):
+        rng = np.random.default_rng(4)
+        X = pd.DataFrame({"a": rng.normal(size=210), "b": rng.normal(size=210)})
+        y = pd.Series(np.digitize(X["a"], [-0.5, 0.5]), name="label")
+        cfg = HyperparamConfig(
+            algorithm="grid",
+            cv_folds=3,
+            objective={"metric": "f1", "type": "maximize"},
+            search_space={"max_depth": [1, 3]},
+        )
+        result = train_with_search(
+            DecisionTreeClassifier(random_state=0),
+            X,
+            y,
+            _context(hyperparams_config=cfg),
+            task="classification",
+        )
+        assert result.cv_score == result.cv_score  # not NaN
+        assert result.cv_score > 0.5

@@ -51,7 +51,15 @@ nodes:
 ```
 
 A `file_stream` input needs `file_format` and a `schema`
-(`schema: event_id STRING, amount DOUBLE, ts TIMESTAMP`).
+(`schema: event_id STRING, amount DOUBLE, ts TIMESTAMP`); `ducta stream plan` reports one
+without it as an error.
+
+A `kafka` input with `parse_json: true` and `json_schema` (or a kafka catalog dataset with
+a `schema`) gets the message as columns plus `key`, `timestamp`, `topic`, `partition`,
+`offset` (a message field of the same name wins). `on_malformed`: `quarantine` (default; the raw message lands in the node's
+quarantine under `_ducta_malformed`, so the sink must be delta/parquet/json/csv), `fail`
+(stop the query), `keep` (NULL fields). A kafka sink without a `value` column sends each
+row as JSON.
 
 **Where keys go:** how the query runs (`checkpoint_location`, `trigger`,
 `output_mode`, `query_name`, `watermark`) belongs in `streaming:`. The same key beside
@@ -102,8 +110,8 @@ stream phase ends, and includes its stream nodes.
 
 Every run journals itself under `<output_path>/<env>/.ducta/streams/<pipeline>/<run_id>/`
 (`run.json`, `batches.jsonl`; a dead process reads as `interrupted`) and gets a Run
-Certificate when it ends. `alerts:` rules may name `stream_failed`, `stream_stalled`
-and `stream_quarantine`, sent while it runs.
+Certificate when it ends. Ducta sends no alerts: ducta-server's `alerts:` rules may name
+`stream_failed`, `stream_stalled` and `stream_quarantine`, raised while it runs.
 
 ## Transforms
 
@@ -159,7 +167,12 @@ twice exits 7.
 While it runs, `stream run` prints a small table (node, state, rows/s, batch) every 30 s
 (`DUCTA_STREAM_REPORT_SECONDS`) and when a node changes state, and a summary when it ends; `idle` is a quiet source, `stalled` a query reporting nothing, `restarting` a query that
 failed and is started again from its checkpoint (`streaming_restart_max_attempts`, default
-3, backoff `streaming_restart_backoff_seconds` 10 s doubling; 0 attempts = off).
+3, backoff `streaming_restart_backoff_seconds` 10 s doubling; 0 attempts = off). A failure
+a restart cannot fix (state vs logic mismatch, merge duplicates, config/analysis error) is
+not restarted: "failed (not restarted: …)" plus what to do.
+`ducta stream reset -p events [--node n] [--dry-run] [--yes]` removes the checkpoints
+(and a parquet/json/csv sink's `_spark_metadata`) so nodes start from scratch; it keeps data,
+quarantine and journal, and refuses while the pipeline runs.
 `ducta stream status` / `stop` only see streams of their own process. A stream that
 must outlive a terminal is started from the web server of ducta-server (`ducta-server ui`, or
 `POST .../pipelines/{name}/execute`): `GET /api/executions/{id}/streaming` shows it,
@@ -184,6 +197,9 @@ environments:
 | run ends `partial_failure` / exit code 4 | a node did not start or was skipped behind a failed one: see `failed_nodes` / `skipped_nodes` in the status |
 | transform not found | the module is not imported or does not call `registry.register` with that key |
 | `trigger` / `checkpoint_location` "not allowed here" | move it under `stream.streaming` |
+| node `failed (not restarted …)` with `StateSchemaNotCompatible` | the node's stateful logic changed: `ducta stream reset -p <pipeline> --node <node>`, then run again |
+| "`…/_spark_metadata` is left from Spark's own sink" at start | the node now writes per micro-batch (quarantine, quality, merge, Kafka `on_malformed: quarantine`): `ducta stream reset -p <p> --node <n>` (data stays) |
+| sink rows with all-NULL fields from Kafka | old behaviour (`on_malformed: keep`); default `quarantine` sends them to the quarantine |
 | `ducta stream status` lists nothing | it only sees its own process: check the terminal running `ducta stream run`, or the server's `GET /api/executions/{id}/streaming` |
 | scoring a stream fails on Java 21 | streaming model scoring needs Arrow: use JDK 17 |
 | a batch fails with "appear more than once in the incoming batch" | merge keys repeat within a batch: add `merge.dedupe_order_by` |

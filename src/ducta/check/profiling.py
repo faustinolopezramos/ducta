@@ -67,8 +67,26 @@ _NULL_RATE_HEADROOM = {"strict": 0.0, "balanced": 0.02, "lax": 0.05}
 #: collecting an unbounded set from a large frame.
 DEFAULT_DISTINCT_CAP = 50_000
 
+#: Margin added on each side of an observed range, as a share of its width. The
+#: extremes of one day are the luck of that day: a bound exactly at yesterday's
+#: maximum fails on the first value a cent above it, on perfectly normal data.
+_RANGE_MARGIN = {"strict": 0.0, "balanced": 0.10, "lax": 0.25}
+
+#: Most categories a column may have for ``accepted_values`` to be proposed, and the
+#: rows each needs on average: a category list read off a handful of rows is a guess.
+_ACCEPTED_VALUES_MAX = 20
+_ROWS_PER_CATEGORY = 5
+
 #: Checks this module can derive from a single dataset, and those it cannot.
-INFERABLE_CHECKS = ("empty_dataset", "schema", "row_count", "null_rate", "range", "duplicates")
+INFERABLE_CHECKS = (
+    "empty_dataset",
+    "schema",
+    "row_count",
+    "null_rate",
+    "range",
+    "duplicates",
+    "accepted_values",
+)
 NOT_INFERABLE_CHECKS = (
     "business_rules",
     "referential_integrity",
@@ -298,7 +316,8 @@ def _profile_column(
     elif kind in ("categorical", "boolean") and row_count > 0:
         try:
             profile.top_values = {
-                str(k): int(v) for k, v in adapter.value_counts(column, 10).items()
+                str(k): int(v)
+                for k, v in adapter.value_counts(column, _ACCEPTED_VALUES_MAX).items()
             }
         except Exception as e:  # noqa: BLE001
             logger.debug("Could not read top values for '{}': {}", column, e)
@@ -382,8 +401,7 @@ def _describe_shape(adapter: DFAdapter, profile: DatasetProfile) -> None:
 
 
 def _describe_column(series: Any, column: ColumnProfile) -> None:
-    import pandas as pd
-
+    """Shape and anomalies of one column, from its (sampled) values."""
     values = series.dropna()
     if column.distinct_count == 1 and len(series) > 1:
         column.anomalies.append({"kind": "constant", "detail": "every value is the same"})
@@ -397,50 +415,71 @@ def _describe_column(series: Any, column: ColumnProfile) -> None:
         )
     if values.empty:
         return
-    if column.kind == "numeric":
-        numbers = pd.to_numeric(values, errors="coerce").dropna().astype(float)
-        if numbers.empty:
-            return
-        counts, edges = _histogram(numbers)
-        column.histogram = [
-            {"lower": float(edges[i]), "upper": float(edges[i + 1]), "count": int(counts[i])}
-            for i in range(len(counts))
-        ]
-        q1, q3 = float(numbers.quantile(0.25)), float(numbers.quantile(0.75))
-        spread = q3 - q1
-        if spread > 0:
-            low, high = q1 - OUTLIER_IQR_FACTOR * spread, q3 + OUTLIER_IQR_FACTOR * spread
-            outside = int(((numbers < low) | (numbers > high)).sum())
-            if outside:
-                column.anomalies.append(
-                    {
-                        "kind": "outliers",
-                        "detail": f"{outside} value(s) outside [{_round(low)}, {_round(high)}]",
-                        "count": outside,
-                    }
-                )
-    elif column.kind == "temporal":
-        stamps = pd.to_datetime(values, errors="coerce").dropna()
-        if not stamps.empty:
-            column.min_text = stamps.min().isoformat()
-            column.max_text = stamps.max().isoformat()
-    elif column.kind == "categorical":
-        text = values.astype(str)
-        lengths = text.str.len()
-        column.min_length = int(lengths.min())
-        column.max_length = int(lengths.max())
-        column.mean_length = round(float(lengths.mean()), 2)
-        for shape, pattern in (("number", _NUMBER_TEXT), ("date", _DATE_TEXT)):
-            share = float(text.str.match(pattern).mean())
-            if share >= SHAPE_SHARE:
-                column.looks_like = shape
-                column.anomalies.append(
-                    {
-                        "kind": f"{shape}s_as_text",
-                        "detail": f"{share:.0%} of the values are {shape}s stored as text",
-                    }
-                )
-                break
+    describe = {
+        "numeric": _describe_numbers,
+        "temporal": _describe_dates,
+        "categorical": _describe_text,
+    }
+    if column.kind in describe:
+        describe[column.kind](values, column)
+
+
+def _describe_numbers(values: Any, column: ColumnProfile) -> None:
+    """Histogram and outliers (beyond 1.5 IQR) of a number column."""
+    import pandas as pd
+
+    numbers = pd.to_numeric(values, errors="coerce").dropna().astype(float)
+    if numbers.empty:
+        return
+    counts, edges = _histogram(numbers)
+    column.histogram = [
+        {"lower": float(edges[i]), "upper": float(edges[i + 1]), "count": int(counts[i])}
+        for i in range(len(counts))
+    ]
+    q1, q3 = float(numbers.quantile(0.25)), float(numbers.quantile(0.75))
+    spread = q3 - q1
+    if spread <= 0:
+        return
+    low, high = q1 - OUTLIER_IQR_FACTOR * spread, q3 + OUTLIER_IQR_FACTOR * spread
+    outside = int(((numbers < low) | (numbers > high)).sum())
+    if outside:
+        column.anomalies.append(
+            {
+                "kind": "outliers",
+                "detail": f"{outside} value(s) outside [{_round(low)}, {_round(high)}]",
+                "count": outside,
+            }
+        )
+
+
+def _describe_dates(values: Any, column: ColumnProfile) -> None:
+    """First and last date of a date/timestamp column."""
+    import pandas as pd
+
+    stamps = pd.to_datetime(values, errors="coerce").dropna()
+    if not stamps.empty:
+        column.min_text = stamps.min().isoformat()
+        column.max_text = stamps.max().isoformat()
+
+
+def _describe_text(values: Any, column: ColumnProfile) -> None:
+    """Lengths of a text column, and whether it holds numbers or dates as text."""
+    text = values.astype(str)
+    lengths = text.str.len()
+    column.min_length = int(lengths.min())
+    column.max_length = int(lengths.max())
+    column.mean_length = round(float(lengths.mean()), 2)
+    for shape, pattern in (("number", _NUMBER_TEXT), ("date", _DATE_TEXT)):
+        share = float(text.str.match(pattern).mean())
+        if share >= SHAPE_SHARE:
+            column.looks_like = shape
+            column.anomalies.append(
+                {
+                    "kind": f"{shape}s_as_text",
+                    "detail": f"{share:.0%} of the values are {shape}s stored as text",
+                }
+            )
+            break
 
 
 def _histogram(numbers: Any) -> Any:
@@ -482,6 +521,7 @@ def infer_spec(profile: DatasetProfile, strictness: str = DEFAULT_STRICTNESS) ->
     _add_null_rate_checks(checks, profile, strictness)
     _add_range_checks(checks, profile, strictness)
     _add_duplicate_checks(checks, profile)
+    _add_accepted_values_checks(checks, profile)
 
     return {"checks": checks}
 
@@ -508,36 +548,80 @@ def _add_null_rate_checks(checks: Dict[str, Any], profile: DatasetProfile, stric
 
 
 def _add_range_checks(checks: Dict[str, Any], profile: DatasetProfile, strictness: str) -> None:
-    """A range entry per numeric column. ``lax`` widens to the p01–p99 band."""
+    """A range entry per numeric column, wider than what was observed.
+
+    Not on a key column: an id (or any column unique on every row) grows with every
+    load, so yesterday's maximum is today's first new row, not a limit. The bounds
+    leave ``_RANGE_MARGIN`` of the observed width on each side, and never go below 0
+    for a column that had no negative value.
+    """
+    margin_share = _RANGE_MARGIN[strictness]
     for column in profile.columns:
         if column.kind != "numeric" or column.minimum is None or column.maximum is None:
             continue
-        low, high = column.minimum, column.maximum
-        if strictness == "lax" and column.p01 is not None and column.p99 is not None:
-            # Deliberately *outside* the observed extremes, never inside them:
-            # a band tighter than the data would reject the very rows it was
-            # derived from.
-            span = (column.p99 - column.p01) or abs(high - low) or 1.0
-            low, high = low - span * 0.1, high + span * 0.1
+        if column.is_key_candidate:
+            continue
+        low, high = float(column.minimum), float(column.maximum)
+        span = (high - low) or abs(high) or 1.0
+        margin = span * margin_share
+        proposed_low = low - margin
+        if low >= 0:
+            proposed_low = max(0.0, proposed_low)
         checks[f"range_{column.name}"] = {
             "type": "range",
             "enabled": True,
             "column": column.name,
-            "min": _round(low),
-            "max": _round(high),
+            "min": _round(proposed_low),
+            "max": _round(high + margin),
         }
 
 
 def _add_duplicate_checks(checks: Dict[str, Any], profile: DatasetProfile) -> None:
-    """Propose a uniqueness check only where uniqueness was actually observed."""
+    """A uniqueness check per column that was unique and complete on every row.
+
+    One per column, never one over all of them: ``duplicates`` with several columns
+    checks the *combination*, so ``[order_id, ts]`` let a repeated order_id through
+    as soon as its timestamp differed.
+    """
     keys = [c.name for c in profile.columns if c.is_key_candidate]
-    if not keys:
-        return
-    checks["duplicates"] = {
-        "enabled": True,
-        "columns": keys,
-        "max_duplicate_rate": 0.0,
-    }
+    for key in keys:
+        name = "duplicates" if len(keys) == 1 else f"duplicates_{key}"
+        entry: Dict[str, Any] = {"enabled": True, "columns": [key], "max_duplicate_rate": 0.0}
+        if name != "duplicates":
+            entry = {"type": "duplicates", **entry}
+        checks[name] = entry
+
+
+def _add_accepted_values_checks(checks: Dict[str, Any], profile: DatasetProfile) -> None:
+    """An ``accepted_values`` per text column with a short, completely seen category list."""
+    for column in profile.columns:
+        values = _complete_categories(column, profile.row_count)
+        if values is None:
+            continue
+        checks[f"accepted_values_{column.name}"] = {
+            "type": "accepted_values",
+            "enabled": True,
+            "column": column.name,
+            "values": values,
+        }
+
+
+def _complete_categories(column: ColumnProfile, row_count: int) -> Optional[List[str]]:
+    """Every value *column* had, when that list is short and certain; else ``None``."""
+    if column.kind != "categorical" or column.is_key_candidate:
+        return None
+    if not column.distinct_count:
+        return None
+    # A missing value is not a category (null_rate decides about it). The distinct
+    # count counts it once; pandas' value counts leave it out and Spark's keep it.
+    missing = {"None", "nan", "NaN", "NaT", "<NA>"} if column.null_count else set()
+    distinct = column.distinct_count - (1 if column.null_count else 0)
+    values = sorted(v for v in column.top_values if v not in missing)
+    if not values or distinct > _ACCEPTED_VALUES_MAX or len(values) != distinct:
+        return None
+    if row_count < distinct * _ROWS_PER_CATEGORY:
+        return None
+    return values
 
 
 def _ceil_to(value: float, digits: int) -> float:
@@ -623,9 +707,14 @@ def _provenance_note(
         return f"{len(profile.columns)} columns observed"
     if name == "empty_dataset":
         return "always proposed: a dataset with no rows fails everything downstream"
-    if name == "duplicates":
+    if name == "duplicates" or name.startswith("duplicates_"):
         columns = ", ".join(config.get("columns", []))
         return f"unique and non-null across all {profile.row_count} rows: {columns}"
+    if name.startswith("accepted_values_"):
+        column = by_column.get(config.get("column", ""))
+        if column is not None:
+            seen = ", ".join(f"{k} ({v})" for k, v in column.top_values.items())
+            return f"every value observed: {seen}"
     if name.startswith("null_rate"):
         null_columns = config.get("columns") or []
         if config.get("threshold") == 0.0:
@@ -639,7 +728,7 @@ def _provenance_note(
     if name.startswith("range"):
         column = by_column.get(config.get("column", ""))
         if column is not None:
-            return f"observed {column.minimum} to {column.maximum}"
+            return f"observed {column.minimum} to {column.maximum}; bounds leave a margin"
     return ""
 
 

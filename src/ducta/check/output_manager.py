@@ -18,6 +18,11 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 """
 
+# The per-check export of quality reports (``settings.quality.output.enabled``):
+# one row per check, for a dashboard or an audit, written as a dataset below the
+# environment's quality folder with the run's own id.
+
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,20 +30,60 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
-from ducta import state
 from ducta.check.core import QualityReport
-from ducta.check.serialization import QualityReportSerializer
-from ducta.check.storage import DEFAULT_PIPELINE_NAME, _sanitize_dataset_name, _sanitize_run_id
+from ducta.check.storage import (
+    DEFAULT_PIPELINE_NAME,
+    _sanitize_dataset_name,
+    _sanitize_run_id,
+    quality_root,
+)
 from ducta.gate.constants import is_cloud_path, join_cloud_path
 from ducta.gate.factories import WriterFactory
 
+#: Folder, below the quality root, the per-check export goes in.
+EXPORT_DIR_NAME = "_export"
+
 
 def _join(base: str, *parts: str) -> str:
-    """*base*/*parts*, keeping a cloud URI's ``scheme://`` (``Path`` turned ``s3://b``
-    into ``s3:/b``, which then wrote to a local folder called ``s3:``)."""
+    """*base*/*parts*, keeping a cloud URI's ``scheme://``."""
     if is_cloud_path(str(base)):
         return join_cloud_path(str(base), *parts)
     return str(Path(base, *parts))
+
+
+def report_records(report: QualityReport) -> List[Dict[str, Any]]:
+    """One row per check of *report*, its details as JSON text."""
+    written_at = datetime.now(timezone.utc).isoformat()
+    return [
+        {
+            "run_id": report.run_id or "unknown",
+            "dataset_name": report.dataset_name,
+            "check_name": r.check_name,
+            "passed": r.passed,
+            "severity": r.severity.value,
+            "message": r.message,
+            "details_json": json.dumps(r.details, default=str),
+            "executed_at": r.executed_at,
+            "report_created_at": report.created_at,
+            "report_timestamp_utc": written_at,
+            "workspace_path": report.workspace_path or "unknown",
+            "score": report.score,
+        }
+        for r in report.results
+    ]
+
+
+def _report_frame(report: QualityReport, context: Any) -> Any:
+    """*report*'s rows as a Spark DataFrame."""
+    spark = getattr(context, "spark", None)
+    if spark is None:
+        raise ValueError("context must have 'spark' attribute (SparkSession)")
+    records = report_records(report)
+    if not records:
+        return spark.createDataFrame(
+            [], schema="run_id STRING, dataset_name STRING, check_name STRING, passed BOOLEAN"
+        )
+    return spark.createDataFrame(records)
 
 
 @dataclass
@@ -49,7 +94,7 @@ class QualityOutputConfig:
     format: str = "parquet"
     write_mode: str = "overwrite"
     partition_by: Optional[List[str]] = None
-    base_path: Optional[str] = None  # e.g., "{workspace}/quality"
+    base_path: Optional[str] = None  # default: the environment's quality folder
     per_node: bool = True
     global_summary: bool = False
 
@@ -106,7 +151,7 @@ class QualityOutputManager:
         pipeline_name: str = DEFAULT_PIPELINE_NAME,
     ) -> Optional[QualityOutputPath]:
         return self._persist(
-            QualityReportSerializer.to_spark_dataframe(report, self.context),
+            _report_frame(report, self.context),
             node_name,
             run_id,
             config,
@@ -168,21 +213,6 @@ class QualityOutputManager:
         )
         return rows
 
-    def _resolve_base_path(self, base_path: Optional[str]) -> str:
-        """The folder quality reports go under: ``base_path`` interpolated, or the default."""
-        if not base_path:
-            base_path = str(
-                Path(getattr(self.context, "workspace_path", state.under(".", "quality")))
-                / "quality"
-            )
-        if "${" in base_path:
-            global_config = getattr(self.context, "global_config", {}) or {}
-            if global_config:
-                from ducta.setting.interpolator import VariableInterpolator
-
-                base_path = VariableInterpolator.interpolate(base_path, global_config)
-        return base_path
-
     def summary_path(self, base_path: Optional[str], pipeline_name: str, run_id: str) -> str:
         """Where a run's global quality summary goes, next to its reports (no extension).
 
@@ -190,7 +220,7 @@ class QualityOutputManager:
         never overwrites another's summary.
         """
         return _join(
-            self._resolve_base_path(base_path),
+            quality_root(self.context, base_path),
             "global_summary",
             _sanitize_dataset_name(pipeline_name),
             _sanitize_run_id(run_id),
@@ -204,14 +234,17 @@ class QualityOutputManager:
         report_type: str,
         pipeline_name: str = DEFAULT_PIPELINE_NAME,
     ) -> str:
-        base_path = self._resolve_base_path(base_path)
-        # Sanitize each identifier-derived path component (defense in depth,
-        # matching check/storage.py and stream/checkpoints.py) so none of them
-        # can escape base_path via "/" or "..". pipeline_name scopes reports
-        # the same way check/storage.py scopes reports/history/baselines, so
-        # two pipelines with a same-named node never collide here either.
+        # Each identifier-derived component is sanitized so none can escape the
+        # quality folder via "/" or "..".
         safe_report_type = _sanitize_dataset_name(report_type)
         safe_pipeline_name = _sanitize_dataset_name(pipeline_name)
         safe_node_name = _sanitize_dataset_name(node_name)
         safe_run_id = _sanitize_run_id(run_id)
-        return _join(base_path, safe_report_type, safe_pipeline_name, safe_node_name, safe_run_id)
+        return _join(
+            quality_root(self.context, base_path),
+            EXPORT_DIR_NAME,
+            safe_report_type,
+            safe_pipeline_name,
+            safe_node_name,
+            safe_run_id,
+        )

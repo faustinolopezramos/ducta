@@ -31,9 +31,6 @@ class MLNodeContext(Mapping):
 
     model_version: Optional[str] = None
     hyperparams: Dict[str, Any] = field(default_factory=dict)
-    # What this run was explicitly asked to use (`--hyperparams`, a `--sweep` or `--search`
-    # trial). Already merged into ``hyperparams``; kept apart so a search inside the node
-    # knows which values are fixed.
     cli_hyperparams: Dict[str, Any] = field(default_factory=dict)
     hyperparams_config: Optional[HyperparamConfig] = None
     seed: Optional[int] = None
@@ -47,15 +44,9 @@ class MLNodeContext(Mapping):
     mlops_run_id: Optional[str] = None
     spark: Any = None
     split_applied: bool = False
-    # A serving/evaluation node's model (``model:`` in the pipeline file): the loaded
-    # object, and a ``ducta.mlrun.serving.ServingModel`` saying exactly which one.
     model: Any = None
     model_ref: Any = None
-    # What the node registered (``persist_model`` appends one entry per version): the
-    # run certificate names them, so a training run says which version it produced.
     registered_models: List[Dict[str, Any]] = field(default_factory=list)
-    # The --sweep/--search this run is a trial of: a trial's model is registered, not
-    # promoted (the best one is, once the search has compared them).
     sweep_id: Optional[str] = None
 
     def _keys(self) -> List[str]:

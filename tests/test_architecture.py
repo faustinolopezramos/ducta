@@ -124,6 +124,22 @@ def test_no_new_pair_of_packages_imports_each_other_even_lazily():
     assert gone == [], f"{gone} no longer import each other: remove them from KNOWN_MUTUAL_PAIRS"
 
 
+def test_setting_loads_only_gate_beneath_it():
+    # The configuration layer is the bottom of the engine: at module level it may use
+    # gate's small helpers (validators, constants, connectors), nothing above it.
+    # `setting.contexts` imported `ducta.check` for a type hint, which loaded the whole
+    # quality engine with every config.
+    allowed = {"setting", "gate"}
+    upward = sorted(
+        (file, imported)
+        for (package, imported), sites in EDGES.items()
+        if package == "setting" and imported not in allowed
+        for file, top in sites
+        if top
+    )
+    assert upward == [], f"setting imports upwards at module level: {upward}"
+
+
 def test_intents_load_no_model_client():
     # `ducta start` imports the intent guard before every run: nothing in
     # ducta.intent may reach the AI layer or an HTTP client, even lazily.

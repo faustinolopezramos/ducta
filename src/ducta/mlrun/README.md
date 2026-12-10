@@ -8,7 +8,7 @@
 |---|---|
 | **Purpose** | Track experiments, version models, fingerprint data, and reproduce ML runs |
 | **Layer** | MLOps |
-| **Depends on** | `setting` (`Context`, interpolation, `ModelRef`); lazily `core.certificate` (in `summary`); optional MLflow / Databricks integrations |
+| **Depends on** | `setting` (`Context`, interpolation, `ModelRef`); lazily `core.certificate` (in `summary`, `gc`) and `core.errors`; optional MLflow / Databricks integrations |
 | **Used by** | `core` (ML/hybrid runs), `gate` (fingerprinting), `stream` (scoring), `setting` (hyperparams, lazily), `console` (registry, tracking) |
 | **Key entry points** | `MLOpsContext`, `ExperimentTracker`, `ModelRegistry`, `DataFingerprint`, `split_dataframe` |
 | **Install** | `pip install "ducta[mlops]"` |
@@ -46,6 +46,8 @@ Ducta Mlrun is the ML lifecycle layer, implementing:
 *   **MLflow bridge**: optional `MLflowPipelineTracker` / `MLflowNodeContext` that mirror runs to an MLflow tracking server when enabled (`mlflow.py`).
 *   **Reproducibility**: `DataFingerprint` (exact/sample/schema lineage hashing), `split_dataframe` (random/stratified/temporal/group), `HyperparamConfig` search specs, and baseline/drift comparison (`fingerprint.py`, `split.py`, `hyperparams.py`, `baseline.py`).
 *   **GC**: keep-newest-N / retention-days artifact garbage collection (`gc.py`).
+*   **Training in one call**: `train_with_search` (split → search → `val_*`/`test_*` metrics → baseline gate → register), with pipeline-named objectives (`val_auc` → sklearn `roc_auc`) (`training.py`); `persist_model` skips an identical retrain and tags search trials (`persistence.py`).
+*   **Notebook access**: `load_model(name, stage=|version=, env=, trust=)` loads a registered model as a run would, hash-checked (`notebook.py`); `ducta.read_dataset` reads a catalog dataset (`ducta/gate/notebook.py`).
 
 ---
 
@@ -60,7 +62,7 @@ Mlrun is driven by `MLOpsConfig` (constructed directly, `from_env`, or `from_con
 *   **`enable_retry`, `max_retries`, `retry_delay`, `enable_circuit_breaker`**: resilience.
 *   **`model_retention_days`, `max_versions_per_model`**: registry retention.
 
-From a pipeline `Context`, storage location is resolved with a 4-tier fallback (`base_path` → the `mlops_path` setting → `output_path/<env>/<pipeline>` → `output_path/<env>`); if none resolve safely, MLOps stays uninitialized rather than writing to the wrong place.
+From a pipeline `Context`, storage location is resolved with a 4-tier fallback (`base_path` → `settings.mlops.path` → `output_path/<env>/<pipeline>` → `output_path/<env>`); if none resolve safely, MLOps stays uninitialized rather than writing to the wrong place.
 
 ### Relevant environment variables
 `DUCTA_MLOPS_BACKEND`, `DUCTA_MLOPS_PATH`, `DATABRICKS_CATALOG`, `DATABRICKS_SCHEMA`, `DATABRICKS_VOLUME`, `DUCTA_MLOPS_MAX_ACTIVE_RUNS`, `DUCTA_MLFLOW_ENABLED`, and the rest of the `DUCTA_MLOPS_*` family.
@@ -75,14 +77,18 @@ version: 2
 project: sales_forecast
 paths: {input: data, output: data}
 settings:
-  mlops_enabled: true
-  mlops_required: false        # true = abort the run if MLOps init fails
   default_model_version: "v1"
-  mlops_path: ./mlops_data     # experiments + registry; the backend is DUCTA_MLOPS_BACKEND
+  mlops:
+    enabled: true
+    required: false            # true = abort the run if MLOps init fails
+    path: ./mlops_data         # experiments + registry; the backend is DUCTA_MLOPS_BACKEND
 ```
 
-`settings.mlops` takes only `enabled`, `promotion_policy`, `gc` (`max_versions_per_model`,
-`model_retention_days`, which override the env vars) and `storage_path`; the other
+`settings.mlops` takes only `enabled`, `required`, `path`, `promotion_policy`, `gc`
+(`max_versions_per_model`, `model_retention_days`, which override the env vars) and
+`storage_path`. The compiler (`setting/project/compiler.py`) turns `enabled`/`required`/
+`path` into the flat `mlops_enabled`/`mlops_required`/`mlops_path` the engine reads, which
+still work as aliases (a disagreement between the two is an error). The other
 `MLOpsConfig` fields above are `DUCTA_MLOPS_*` environment variables, and any other
 `settings.mlops` key is a configuration error.
 
@@ -157,13 +163,16 @@ import pandas as pd
 from ducta.mlrun import DataFingerprint, split_dataframe
 
 df = pd.read_parquet("data/sales.parquet")
-fp = DataFingerprint.from_file_and_df("sales", "data/sales.parquet", df, mode="fast")
+fp = DataFingerprint.from_file_and_df("sales", "data/sales.parquet", df, mode="exact")  # or auto, sample, schema
 print(fp.fingerprint)
 
 # split_config is a dict (or a SplitConfig); returns (train, test) or (train, val, test)
 train, test = split_dataframe(
     df, {"method": "temporal", "time_col": "event_date", "test_size": 0.2}, default_seed=42
 )
+
+# Inside a node, the node's ml_context carries the declared split and its seed:
+# train, val, test = split_dataframe(df, ml_context)
 ```
 
 ### Step 5: Load a hyperparameter search spec

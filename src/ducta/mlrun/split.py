@@ -93,10 +93,25 @@ def split_dataframe(
 
     Returns ``(train, test)``, or ``(train, val, test)`` with ``val_size``. A Spark
     DataFrame is split without being collected (see :func:`_split_spark`).
+
+    In a node, ``split_dataframe(df, ml_context)`` is enough: the split the pipeline
+    declares and the node's seed come from the context.
     """
+    if _is_ml_context(split_config):
+        ml_context = split_config
+        split_config = ml_context.get("split")
+        if default_seed is None:
+            default_seed = ml_context.get("node_seed") or ml_context.get("seed")
     parts = _split_dataframe_impl(df, split_config, default_seed)
     _mark_split_applied(ml_context)
     return parts
+
+
+def _is_ml_context(value: Any) -> bool:
+    """Whether *value* is a node's ``ml_context`` rather than a split config."""
+    from collections.abc import Mapping
+
+    return isinstance(value, Mapping) and ("node_seed" in value or "split" in value)
 
 
 _DEFAULT_PART_NAMES = {2: ("train", "test"), 3: ("train", "val", "test")}
