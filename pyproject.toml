@@ -38,6 +38,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Topic :: Software Development :: Libraries :: Application Frameworks",
     "Topic :: System :: Distributed Computing",
@@ -64,11 +65,17 @@ exclude = [
 "Issues" = "https://github.com/faustinolopezramos/ducta/issues"
 "Changelog" = "https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md"
 [tool.poetry.dependencies]
-python = ">=3.11,<3.15"
+python = ">=3.11,<3.16"
 
 loguru = "^0.7.0"
 PyYAML = "^6.0"
-pandas = "^2.0.0"
+# pandas 3 on Python 3.15 only: pandas 2 has no build for it (a source build crashes
+# in pd.to_datetime). Elsewhere pandas 2 stays until PySpark supports pandas 3 (4.2 warns
+# that it does not); ducta.pandas_to_spark keeps missing text null on both.
+pandas = [
+    { version = ">=2.0.0,<3.0.0", python = "<3.15" },
+    { version = ">=3.0.0,<4.0.0", python = ">=3.15" },
+]
 pydantic = "^2.0.0"
 rich = ">=13.0.0,<16.0.0"
 tomli-w = "^1.0.0"

@@ -93,7 +93,7 @@ def test_end_to_end_through_the_runner(tmp_path, rng):
 
 @pytest.mark.spark
 def test_spark_and_pandas_agree(rng):
-    pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark", minversion="3.5")
     from pyspark.sql import SparkSession
 
     spark = SparkSession.builder.master("local[1]").getOrCreate()

@@ -2,7 +2,8 @@
 
 Every rule here was seen failing: Spark 3.5 on Python 3.14 (RecursionError while
 pickling), Spark 4 on Java 11 (does not start), pandas 3 (None reaches Spark as
-the text 'NaN'), Arrow on Spark 3.5 with Java 21.
+the text 'NaN'), Arrow on Spark 3.5 with Java 21, pandas 2 on Python 3.15 (a source
+build that crashes).
 """
 
 from __future__ import annotations
@@ -52,7 +53,16 @@ def test_arrow_on_spark_3_with_java_21():
 
 def test_pandas_3():
     found = _one(Stack(python=(3, 13), pyspark="4.2.0", pandas="3.1.1", java=17))
-    assert "'NaN'" in found and "pandas<3" in found
+    assert "'nan'" in found and "pandas<3" in found
+
+
+def test_pandas_3_is_the_supported_choice_on_python_3_15():
+    assert problems(Stack(python=(3, 15), pyspark="4.2.1", pandas="3.1.2", java=17)) == []
+
+
+def test_pandas_2_on_python_3_15():
+    found = _one(Stack(python=(3, 15), pyspark="4.2.1", pandas="2.3.3", java=17))
+    assert "no build for Python 3.15" in found and "pandas>=3" in found
 
 
 def test_a_delta_build_for_another_spark():

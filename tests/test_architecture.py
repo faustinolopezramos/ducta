@@ -160,7 +160,8 @@ def test_the_engine_never_imports_the_cli_the_server_or_the_ai_layer():
 
 
 @pytest.mark.parametrize(
-    "module", ["reporting.py", "locking.py", "state.py", "fsio.py", "reserved_env.py"]
+    "module",
+    ["reporting.py", "locking.py", "state.py", "fsio.py", "reserved_env.py", "pandas_to_spark.py"],
 )
 def test_the_shared_low_level_modules_depend_on_nothing_in_ducta(module):
     # Every package may import them, so they may import none: no cycle can start here.

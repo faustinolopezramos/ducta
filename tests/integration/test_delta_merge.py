@@ -13,7 +13,7 @@ from ducta.gate.exceptions import ConfigurationError, WriteOperationError
 from ducta.gate.fingerprinting import delta_identity, delta_last_operation
 from ducta.gate.writers import DeltaWriter, ParquetWriter, validate_merge_spec
 
-pyspark = pytest.importorskip("pyspark")
+pyspark = pytest.importorskip("pyspark", minversion="3.5")
 pytest.importorskip("delta", exc_type=ImportError)  # also an incompatible pyspark
 
 

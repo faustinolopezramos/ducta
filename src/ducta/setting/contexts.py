@@ -432,27 +432,59 @@ class Context(MLConfigMixin):
     def _get_spark_ml_config(self) -> Dict[str, Any]:
         """Extract Spark configuration from global config.
 
-        A local session also gets Delta Lake wired in when any input or output
-        of the project is ``format: delta`` — without it, a local Delta read or
-        write failed with a class-not-found from Spark. ``spark_config`` keys
-        always win, and Databricks sessions ship Delta already.
+        A local session also gets the connectors its project uses, built for the
+        installed PySpark: Delta Lake when a catalog dataset or a stream node is
+        ``format: delta`` / ``delta_stream``, Kafka when a stream node reads or
+        writes ``format: kafka``. Without them a local read failed with Spark's
+        class-not-found. ``spark_config`` keys win; its ``spark.jars.packages`` is
+        merged with the automatic ones (its own Delta or Kafka coordinate is kept
+        instead of ours), and a connector it already has as a jar is not downloaded;
+        an empty ``spark.jars.packages`` downloads none. Databricks and remote clusters ship their own.
         """
         user = dict(self.global_config.get("spark_config", {}) or {})
-        if str(self.execution_mode).lower() != "local" or not self._uses_delta():
+        if str(self.execution_mode).lower() != "local":
             return user
-        from ducta.setting.session import local_delta_configs
+        from ducta.setting.session import (
+            local_delta_configs,
+            local_kafka_configs,
+            merge_spark_packages,
+            provided_connectors,
+        )
 
-        return {**local_delta_configs(self.global_config.get("delta_package")), **user}
+        formats = self._io_formats()
+        automatic: Dict[str, Any] = {}
+        if formats & {"delta", "delta_stream"}:
+            automatic = local_delta_configs(self.global_config.get("delta_package"))
+        kafka = local_kafka_configs() if "kafka" in formats else {}
+        provided = provided_connectors(user)
+        own = user.get("spark.jars.packages")
+        # Written but empty: this machine downloads nothing.
+        offline = "spark.jars.packages" in user and not str(own or "").strip()
+        packages = merge_spark_packages(
+            own,
+            None if offline or "delta" in provided else automatic.get("spark.jars.packages"),
+            None if offline or "kafka" in provided else kafka.get("spark.jars.packages"),
+        )
+        merged = {**automatic, **user}
+        merged.pop("spark.jars.packages", None)
+        if packages:
+            merged["spark.jars.packages"] = packages
+        return merged
 
-    def _uses_delta(self) -> bool:
+    def _io_formats(self) -> set:
+        """Every ``format`` the project reads or writes: catalog datasets and stream nodes."""
+        entries: List[Any] = []
         for catalog in (self.input_config, self.output_config):
-            for entry in (catalog or {}).values():
-                if not isinstance(entry, dict):
-                    continue
-                fmt = entry.get("format", "")
-                if str(getattr(fmt, "value", fmt)).lower() == "delta":
-                    return True
-        return False
+            entries.extend((catalog or {}).values())
+        for node in (self.nodes_config or {}).values():
+            if isinstance(node, dict):
+                entries.extend((node.get("input"), node.get("output")))
+        formats = set()
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("format"):
+                fmt = entry["format"]
+                formats.add(str(getattr(fmt, "value", fmt)).lower())
+        return formats
 
     def _interpolate_input_paths(self) -> None:
         """Interpolate variables in input/output data paths."""

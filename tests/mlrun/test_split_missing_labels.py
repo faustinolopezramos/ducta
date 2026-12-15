@@ -34,7 +34,7 @@ def test_stratified_kfold_refuses_rows_without_a_label():
 
 @pytest.mark.parametrize("label", ["string", "double"])
 def test_stratified_refuses_rows_without_a_label_on_spark(label):
-    pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark", minversion="3.5")
     from pyspark.sql import SparkSession
 
     spark = SparkSession.builder.master("local[1]").getOrCreate()

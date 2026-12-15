@@ -94,7 +94,7 @@ Get running in three commands:
 
 .. code-block:: bash
 
-   # 1. Install (Python 3.11–3.14; running pipelines needs the Spark extra and a JDK 17 or 21)
+   # 1. Install (Python 3.11–3.15; running pipelines needs the Spark extra and a JDK 17 or 21)
    pip install "ducta[spark]"
 
    # 2. Scaffold a project (Medallion layout: bronze → silver → gold)

@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.14"]
+        python-version: ["3.11", "3.15"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -112,9 +112,10 @@ jobs:
           # its own leg runs only the type contract: green means the cap can go.
           - name: pandas-next
             python-version: "3.14"
-          # The next Python, which pyproject.toml does not accept yet.
+          # The next Python, still a pre-release (allow-prereleases below), which
+          # pyproject.toml does not accept yet.
           - name: python-next
-            python-version: "3.15"
+            python-version: "3.16"
           # The newest PySpark (Ducta stops at <4.3). Delta has no build for it
           # yet, so its tests skip: that is part of what this leg reports.
           - name: spark-next
@@ -124,6 +125,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          allow-prereleases: true
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

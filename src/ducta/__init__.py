@@ -118,17 +118,236 @@ _PUBLIC_API: dict[str, str] = {
     "PreflightError": "ducta.core.errors",
     "SanityCheckFailedError": "ducta.core.errors",
     "SchemaValidationError": "ducta.core.errors",
+    # ── For platforms built on Ducta (ducta-server): the engine as they drive it ──
+    # Projects: files, settings, environments, problems
+    "apply_environment": "ducta.setting.project.loader",
+    "canonical": "ducta.setting.project.decompile",
+    "CATALOG_DIR": "ducta.setting.project.loader",
+    "catalog_dir_files": "ducta.setting.project.loader",
+    "CATALOG_FILE": "ducta.setting.project.loader",
+    "catalog_location": "ducta.setting.project.loader",
+    "ChecksBlock": "ducta.setting.project.schema",
+    "compare_environments": "ducta.setting.environment_compare",
+    "compile_checks": "ducta.setting.project.loader",
+    "compile_project": "ducta.setting.project.loader",
+    "dataset_producers": "ducta.setting.project.decompile",
+    "decompile": "ducta.setting.project.decompile",
+    "decompile_node": "ducta.setting.project.decompile",
+    "DEFAULT_ENVIRONMENTS": "ducta.setting.environments",
+    "detect_workspace": "ducta.setting.workspace",
+    "effective_node_config": "ducta.setting.node_effective_config",
+    "find_nearest_project": "ducta.setting.project.context",
+    "find_project_root": "ducta.setting.project.loader",
+    "first_difference": "ducta.setting.project.decompile",
+    "get_base_environment": "ducta.setting.environments",
+    "governance_problems": "ducta.setting.governance",
+    "INTENTS_DIR": "ducta.setting.project.reader",
+    "json_schema": "ducta.setting.project.schema",
+    "load_project_context": "ducta.setting.project.context",
+    "load_project_v2": "ducta.setting.project.loader",
+    "merge_pipeline_depends_on": "ducta.setting.dependency_inference",
+    "ml_plan": "ducta.setting.project.inspect",
+    "ModelRef": "ducta.setting.project.schema",
+    "NODE_TEMPLATES_DIR": "ducta.setting.project.defaults",
+    "normalize_environment": "ducta.setting.environments",
+    "normalize_workspace_path": "ducta.setting.workspace",
+    "other_format": "ducta.setting.project.reader",
+    "override_diff": "ducta.setting.project.decompile",
+    "parse_problems": "ducta.setting.problems",
+    "PIPELINE_TEMPLATES_DIR": "ducta.setting.project.defaults",
+    "PipelineDependencyResolver": "ducta.setting.pipeline_dependency_resolver",
+    "PipelineFile": "ducta.setting.project.schema",
+    "PIPELINES_DIR": "ducta.setting.project.loader",
+    "Project": "ducta.setting.project.loader",
+    "PROJECT_FILE": "ducta.setting.project.reader",
+    "project_file": "ducta.setting.project.loader",
+    "ProjectConfigError": "ducta.setting.project.loader",
+    "QUALITY_DIR": "ducta.setting.project.reader",
+    "QUALITY_FILE_KEYS": "ducta.setting.project.reader",
+    "quality_files": "ducta.setting.project.reader",
+    "QUALITY_PIPELINES_DIR": "ducta.setting.project.reader",
+    "quality_problems": "ducta.setting.project.quality_advice",
+    "read_project": "ducta.setting.project.loader",
+    "template_param_values": "ducta.setting.project.defaults",
+    "TransformNode": "ducta.setting.project.schema",
+    "UNCHANGED": "ducta.setting.project.decompile",
+    "validate_project": "ducta.setting.project.loader",
+    "visible_in": "ducta.setting.project.loader",
+    "wiring_problems": "ducta.setting.project.wiring",
+    # Running a project and seeing it run
+    "CoreSettings": "ducta.core.settings",
+    "execution_id_var": "ducta.core.execution_context",
+    "expand_sweep": "ducta.core.sweep",
+    "get_context_value": "ducta.core.context_utils",
+    "get_reporter": "ducta.reporting",
+    "get_storage_backend": "ducta.core.storage",
+    "new_sweep_id": "ducta.core.sweep",
+    "node_id_var": "ducta.core.execution_context",
+    "NODE_STATUS_RE": "ducta.core.execution.node_status",
+    "NodeCommand": "ducta.core.commands",
+    "pin_served_models": "ducta.core.scratch",
+    "prepare_reproduction": "ducta.core.scratch",
+    "redirect_writes": "ducta.core.scratch",
+    "reproduction_window": "ducta.core.scratch",
+    "RETRAIN_ATTR": "ducta.core.ledger",
+    "RUN_ID_ATTR": "ducta.core.ledger",
+    "run_on_pandas": "ducta.core.stages.runtime",
+    "SecureModuleImporter": "ducta.core.import_security",
+    "set_reporter": "ducta.reporting",
+    "SweepError": "ducta.core.sweep",
+    "validate_all_pipelines": "ducta.core.preflight",
+    "validate_pipeline": "ducta.core.preflight",
+    # Run certificates: where they are, signing, verifying
+    "candidate_runs_dirs": "ducta.core.certificate",
+    "certificate_dir": "ducta.core.certificate",
+    "diff_certificates": "ducta.core.certificate",
+    "ED25519_PREFIX": "ducta.core.signing",
+    "ed25519_sign": "ducta.core.signing",
+    "ed25519_verify": "ducta.core.signing",
+    "find_certificate_dir": "ducta.core.certificate",
+    "is_pem": "ducta.core.signing",
+    "iter_certificate_dirs": "ducta.core.certificate",
+    "resolve_signing_key_from_dir": "ducta.core.certificate",
+    "search_environments": "ducta.core.certificate",
+    "sign_certificate_file": "ducta.core.certificate",
+    "SIGNER_ENV": "ducta.core.certificate",
+    "TO_SIGN_ATTR": "ducta.core.certificate",
+    "verify_certificate_data": "ducta.core.certificate",
+    # Quality phases and checks
+    "COMMON_CHECK_PARAMS": "ducta.check.core",
+    "DFAdapter": "ducta.check.core",
+    "execute_check": "ducta.check.engine",
+    "infer_spec": "ducta.check.profiling",
+    "QUALITY_CHECKS_REGISTRY": "ducta.check.core",
+    "QualityChecksFailed": "ducta.check.core",
+    "QualityReporter": "ducta.check.engine",
+    "QualityService": "ducta.check.service",
+    "SanityPhaseRunner": "ducta.check.engine",
+    "ValidationPhaseRunner": "ducta.check",
+    # Data in and out: readers, inputs, connectors, the network guard
+    "check_host": "ducta.gate.gateway.netguard",
+    "check_spec": "ducta.gate.gateway.database",
+    "ConnectionSpec": "ducta.setting.connections",
+    "Connector": "ducta.gate.gateway.database",
+    "DatabaseSpec": "ducta.gate.gateway.database",
+    "ENGINES": "ducta.gate.factories",
+    "IngestionService": "ducta.setting.connections",
+    "IngestionServiceError": "ducta.setting.connections",
+    "InputLoader": "ducta.gate.input",
+    "IOManagerError": "ducta.gate.exceptions",
+    "PandasExcelReader": "ducta.gate.pandas_io",
+    "read_dotenv": "ducta.gate.gateway.credentials",
+    "READERS": "ducta.gate.pandas_io",
+    "validate_predicate": "ducta.gate.sql",
+    # Models: tracking, registry, serving
+    "DEFAULT_REGISTRY_PATH": "ducta.mlrun.config",
+    "DEFAULT_TRACKING_PATH": "ducta.mlrun.config",
+    "ExperimentTracker": "ducta.mlrun.experiment_tracking",
+    "LocalStorageBackend": "ducta.mlrun.storage",
+    "MLOpsConfig": "ducta.mlrun.config",
+    "ModelGarbageCollector": "ducta.mlrun.gc",
+    "ModelRegistry": "ducta.mlrun.model_registry",
+    "ModelStage": "ducta.mlrun.model_registry",
+    "pinned_versions": "ducta.mlrun.gc",
+    "PromotionPolicy": "ducta.mlrun.model_registry",
+    "resolve_model": "ducta.mlrun.serving",
+    "run_summary": "ducta.mlrun.summary",
+    "ServingError": "ducta.mlrun.serving",
+    "StorageBackendFactory": "ducta.mlrun.config",
+    # Streams: journal, node state, plan
+    "derive_node_state": "ducta.stream.node_state",
+    "find_run": "ducta.stream.journal",
+    "finite_number": "ducta.stream.node_state",
+    "journal_base": "ducta.stream.journal",
+    "node_names": "ducta.stream.node_state",
+    "PipelineType": "ducta.stream.constants",
+    "plan_pipeline": "ducta.stream.plan",
+    "summarize": "ducta.stream.journal",
+    # Console: exit codes, loggers, reporters, templates
+    "ConsoleReporter": "ducta.console.ux.reporter",
+    "ExitCode": "ducta.console.core",
+    "LoggerManager": "ducta.console.core",
+    "print_execution_header": "ducta.console.ux.rich_logger",
+    "print_process_separator": "ducta.console.ux.rich_logger",
+    "RichLoggerManager": "ducta.console.ux.rich_logger",
+    "SecurityValidator": "ducta.console.core",
+    "TemplateCommand": "ducta.console.template",
+    "TemplateFactory": "ducta.console.templates",
+    "TemplateGenerator": "ducta.console.templates",
+    "TemplateType": "ducta.console.templates",
+    # Utilities: atomic writes, locks, redaction, state folders
+    "atomic_write_bytes": "ducta.fsio",
+    "atomic_write_json": "ducta.fsio",
+    "atomic_write_text": "ducta.fsio",
+    "find_secrets": "ducta.redaction",
+    "redact": "ducta.redaction",
+    "redact_code": "ducta.redaction",
+    "redact_config": "ducta.redaction",
+    "redact_text": "ducta.redaction",
+    "try_lock_fd": "ducta.locking",
+    "unlock_fd": "ducta.locking",
+}
+
+
+#: Public names that are a module, or that differ from the name where they live (the
+#: name there says too little at the top level: `files`, `errors`, `RunStatus`, …).
+#: Public name → (module, attribute; None for the module itself).
+_PUBLIC_ALIASES: dict[str, tuple[str, str | None]] = {
+    "project_files": ("ducta.setting.project.files", None),
+    "load_project_file": ("ducta.setting.project.files", "load"),
+    "load_project_yaml": ("ducta.setting.project.files", "load_yaml"),
+    "ConfigProblem": ("ducta.setting.problems", "Problem"),
+    "detect_stack": ("ducta.runtime_check", "detect"),
+    "reserve_env": ("ducta.reserved_env", "reserve"),
+    "stack_problems": ("ducta.runtime_check", "problems"),
+    "mlops_exceptions": ("ducta.mlrun.exceptions", None),
+    "ExperimentRunStatus": ("ducta.mlrun.experiment_tracking", "RunStatus"),
+    "ModelValidationError": ("ducta.mlrun.validators", "ValidationError"),
+    "engine_errors": ("ducta.core.errors", None),
+    "state": ("ducta.state", None),
 }
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
-    from ducta.check import CheckResult, QualityReport, register_check
-    from ducta.check.profiling import ColumnProfile, DatasetProfile, profile_dataset
+    from ducta import state
+    from ducta.check import CheckResult, QualityReport, ValidationPhaseRunner, register_check
+    from ducta.check.core import (
+        COMMON_CHECK_PARAMS,
+        QUALITY_CHECKS_REGISTRY,
+        DFAdapter,
+        QualityChecksFailed,
+    )
+    from ducta.check.engine import QualityReporter, SanityPhaseRunner, execute_check
+    from ducta.check.profiling import ColumnProfile, DatasetProfile, infer_spec, profile_dataset
+    from ducta.check.service import QualityService
+    from ducta.console.core import ExitCode, LoggerManager, SecurityValidator
+    from ducta.console.template import TemplateCommand
+    from ducta.console.templates import TemplateFactory, TemplateGenerator, TemplateType
+    from ducta.console.ux.reporter import ConsoleReporter
+    from ducta.console.ux.rich_logger import (
+        RichLoggerManager,
+        print_execution_header,
+        print_process_separator,
+    )
+    from ducta.core import errors as engine_errors
     from ducta.core.certificate import (
+        SIGNER_ENV,
+        TO_SIGN_ATTR,
         RunCertificate,
         build_certificate,
+        candidate_runs_dirs,
+        certificate_dir,
+        diff_certificates,
+        find_certificate_dir,
+        iter_certificate_dirs,
         load_certificate,
+        resolve_signing_key_from_dir,
+        search_environments,
+        sign_certificate_file,
         verify_certificate,
+        verify_certificate_data,
     )
+    from ducta.core.commands import NodeCommand
+    from ducta.core.context_utils import get_context_value
     from ducta.core.errors import (
         ChainExecutionError,
         ConfigurationError,
@@ -146,36 +365,161 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
         SanityCheckFailedError,
         SchemaValidationError,
     )
+    from ducta.core.execution.node_status import NODE_STATUS_RE
+    from ducta.core.execution_context import execution_id_var, node_id_var
     from ducta.core.executors import PipelineExecutor
+    from ducta.core.import_security import SecureModuleImporter
+    from ducta.core.ledger import RETRAIN_ATTR, RUN_ID_ATTR
     from ducta.core.ml_context import MLNodeContext
-    from ducta.core.signing import generate_ed25519_pair
+    from ducta.core.preflight import validate_all_pipelines, validate_pipeline
+    from ducta.core.scratch import (
+        pin_served_models,
+        prepare_reproduction,
+        redirect_writes,
+        reproduction_window,
+    )
+    from ducta.core.settings import CoreSettings
+    from ducta.core.signing import (
+        ED25519_PREFIX,
+        ed25519_sign,
+        ed25519_verify,
+        generate_ed25519_pair,
+        is_pem,
+    )
     from ducta.core.stages.compile import STAGE_OPERATIONS, compile_stages, validate_stages
     from ducta.core.stages.errors import StageError
-    from ducta.core.stages.runtime import run_stages
+    from ducta.core.stages.runtime import run_on_pandas, run_stages
+    from ducta.core.storage import get_storage_backend
+    from ducta.core.sweep import SweepError, expand_sweep, new_sweep_id
+    from ducta.fsio import atomic_write_bytes, atomic_write_json, atomic_write_text
     from ducta.gate import ReaderFactory, WriterFactory
-    from ducta.gate.gateway.netguard import UnsafeHost, is_metadata_host, safe_address
+    from ducta.gate.exceptions import IOManagerError
+    from ducta.gate.factories import ENGINES
+    from ducta.gate.gateway.credentials import read_dotenv
+    from ducta.gate.gateway.database import Connector, DatabaseSpec, check_spec
+    from ducta.gate.gateway.netguard import UnsafeHost, check_host, is_metadata_host, safe_address
     from ducta.gate.gateway.source_errors import FileNotReadable, LandError, SourceUnreachable
+    from ducta.gate.input import InputLoader
     from ducta.gate.notebook import read_dataset
+    from ducta.gate.pandas_io import READERS, PandasExcelReader
+    from ducta.gate.sql import validate_predicate
+    from ducta.locking import try_lock_fd, unlock_fd
+    from ducta.mlrun import exceptions as mlops_exceptions
+    from ducta.mlrun.config import (
+        DEFAULT_REGISTRY_PATH,
+        DEFAULT_TRACKING_PATH,
+        MLOpsConfig,
+        StorageBackendFactory,
+    )
+    from ducta.mlrun.experiment_tracking import ExperimentTracker
+    from ducta.mlrun.experiment_tracking import RunStatus as ExperimentRunStatus
+    from ducta.mlrun.gc import ModelGarbageCollector, pinned_versions
+    from ducta.mlrun.model_registry import ModelRegistry, ModelStage, PromotionPolicy
+    from ducta.mlrun.serving import ServingError, resolve_model
+    from ducta.mlrun.storage import LocalStorageBackend
+    from ducta.mlrun.summary import run_summary
+    from ducta.mlrun.validators import ValidationError as ModelValidationError
+    from ducta.redaction import find_secrets, redact, redact_code, redact_config, redact_text
+    from ducta.reporting import get_reporter, set_reporter
+    from ducta.reserved_env import reserve as reserve_env
+    from ducta.runtime_check import detect as detect_stack
+    from ducta.runtime_check import problems as stack_problems
+    from ducta.setting.connections import ConnectionSpec, IngestionService, IngestionServiceError
     from ducta.setting.contexts import Context
-    from ducta.setting.project.loader import load_project
+    from ducta.setting.dependency_inference import merge_pipeline_depends_on
+    from ducta.setting.environment_compare import compare_environments
+    from ducta.setting.environments import (
+        DEFAULT_ENVIRONMENTS,
+        get_base_environment,
+        normalize_environment,
+    )
+    from ducta.setting.governance import governance_problems
+    from ducta.setting.node_effective_config import effective_node_config
+    from ducta.setting.pipeline_dependency_resolver import PipelineDependencyResolver
+    from ducta.setting.problems import Problem as ConfigProblem
+    from ducta.setting.problems import parse_problems
+    from ducta.setting.project import files as project_files
+    from ducta.setting.project.context import find_nearest_project, load_project_context
+    from ducta.setting.project.decompile import (
+        UNCHANGED,
+        canonical,
+        dataset_producers,
+        decompile,
+        decompile_node,
+        first_difference,
+        override_diff,
+    )
+    from ducta.setting.project.defaults import (
+        NODE_TEMPLATES_DIR,
+        PIPELINE_TEMPLATES_DIR,
+        template_param_values,
+    )
+    from ducta.setting.project.files import load as load_project_file
+    from ducta.setting.project.files import load_yaml as load_project_yaml
+    from ducta.setting.project.inspect import ml_plan
+    from ducta.setting.project.loader import (
+        CATALOG_DIR,
+        CATALOG_FILE,
+        PIPELINES_DIR,
+        Project,
+        ProjectConfigError,
+        apply_environment,
+        catalog_dir_files,
+        catalog_location,
+        compile_checks,
+        compile_project,
+        find_project_root,
+        load_project,
+        load_project_v2,
+        project_file,
+        read_project,
+        validate_project,
+        visible_in,
+    )
+    from ducta.setting.project.quality_advice import quality_problems
+    from ducta.setting.project.reader import (
+        INTENTS_DIR,
+        PROJECT_FILE,
+        QUALITY_DIR,
+        QUALITY_FILE_KEYS,
+        QUALITY_PIPELINES_DIR,
+        other_format,
+        quality_files,
+    )
+    from ducta.setting.project.schema import (
+        ChecksBlock,
+        ModelRef,
+        PipelineFile,
+        TransformNode,
+        json_schema,
+    )
+    from ducta.setting.project.wiring import wiring_problems
+    from ducta.setting.workspace import detect_workspace, normalize_workspace_path
+    from ducta.stream.constants import PipelineType
+    from ducta.stream.journal import find_run, journal_base, summarize
+    from ducta.stream.node_state import derive_node_state, finite_number, node_names
+    from ducta.stream.plan import plan_pipeline
 
 
 def __getattr__(name: str) -> Any:
     """Resolve a public name on first access (PEP 562)."""
-    module_path = _PUBLIC_API.get(name)
-    if module_path is None:
-        raise AttributeError(f"module 'ducta' has no attribute {name!r}")
-
     import importlib
 
-    return getattr(importlib.import_module(module_path), name)
+    module_path = _PUBLIC_API.get(name)
+    if module_path is not None:
+        return getattr(importlib.import_module(module_path), name)
+    if name in _PUBLIC_ALIASES:
+        module_path, attr = _PUBLIC_ALIASES[name]
+        module = importlib.import_module(module_path)
+        return module if attr is None else getattr(module, attr)
+    raise AttributeError(f"module 'ducta' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
     return sorted(__all__)
 
 
-# Spelled out rather than derived from `_PUBLIC_API`, so that linters, IDEs and
+# Spelled out rather than derived from `_PUBLIC_API` and `_PUBLIC_ALIASES`, so that linters, IDEs and
 # `from ducta import *` see the surface statically. `test_public_api.py` asserts
 # the two stay in step.
 __all__ = [
@@ -234,4 +578,184 @@ __all__ = [
     "PreflightError",
     "SanityCheckFailedError",
     "SchemaValidationError",
+    # ── For platforms built on Ducta (ducta-server) ──
+    # Projects: files, settings, environments, problems
+    "apply_environment",
+    "canonical",
+    "CATALOG_DIR",
+    "catalog_dir_files",
+    "CATALOG_FILE",
+    "catalog_location",
+    "ChecksBlock",
+    "compare_environments",
+    "compile_checks",
+    "compile_project",
+    "ConfigProblem",
+    "dataset_producers",
+    "decompile",
+    "decompile_node",
+    "DEFAULT_ENVIRONMENTS",
+    "detect_workspace",
+    "effective_node_config",
+    "find_nearest_project",
+    "find_project_root",
+    "first_difference",
+    "get_base_environment",
+    "governance_problems",
+    "INTENTS_DIR",
+    "json_schema",
+    "load_project_context",
+    "load_project_file",
+    "load_project_v2",
+    "load_project_yaml",
+    "merge_pipeline_depends_on",
+    "ml_plan",
+    "ModelRef",
+    "NODE_TEMPLATES_DIR",
+    "normalize_environment",
+    "normalize_workspace_path",
+    "other_format",
+    "override_diff",
+    "parse_problems",
+    "PIPELINE_TEMPLATES_DIR",
+    "PipelineDependencyResolver",
+    "PipelineFile",
+    "PIPELINES_DIR",
+    "Project",
+    "PROJECT_FILE",
+    "project_file",
+    "project_files",
+    "ProjectConfigError",
+    "QUALITY_DIR",
+    "QUALITY_FILE_KEYS",
+    "quality_files",
+    "QUALITY_PIPELINES_DIR",
+    "quality_problems",
+    "read_project",
+    "template_param_values",
+    "TransformNode",
+    "UNCHANGED",
+    "validate_project",
+    "visible_in",
+    "wiring_problems",
+    # Running a project and seeing it run
+    "CoreSettings",
+    "detect_stack",
+    "execution_id_var",
+    "expand_sweep",
+    "get_context_value",
+    "get_reporter",
+    "get_storage_backend",
+    "new_sweep_id",
+    "node_id_var",
+    "NODE_STATUS_RE",
+    "NodeCommand",
+    "pin_served_models",
+    "prepare_reproduction",
+    "redirect_writes",
+    "reproduction_window",
+    "reserve_env",
+    "RETRAIN_ATTR",
+    "RUN_ID_ATTR",
+    "run_on_pandas",
+    "SecureModuleImporter",
+    "set_reporter",
+    "stack_problems",
+    "SweepError",
+    "validate_all_pipelines",
+    "validate_pipeline",
+    # Run certificates: where they are, signing, verifying
+    "candidate_runs_dirs",
+    "certificate_dir",
+    "diff_certificates",
+    "ED25519_PREFIX",
+    "ed25519_sign",
+    "ed25519_verify",
+    "find_certificate_dir",
+    "is_pem",
+    "iter_certificate_dirs",
+    "resolve_signing_key_from_dir",
+    "search_environments",
+    "sign_certificate_file",
+    "SIGNER_ENV",
+    "TO_SIGN_ATTR",
+    "verify_certificate_data",
+    # Quality phases and checks
+    "COMMON_CHECK_PARAMS",
+    "DFAdapter",
+    "execute_check",
+    "infer_spec",
+    "QUALITY_CHECKS_REGISTRY",
+    "QualityChecksFailed",
+    "QualityReporter",
+    "QualityService",
+    "SanityPhaseRunner",
+    "ValidationPhaseRunner",
+    # Data in and out: readers, inputs, connectors, the network guard
+    "check_host",
+    "check_spec",
+    "ConnectionSpec",
+    "Connector",
+    "DatabaseSpec",
+    "ENGINES",
+    "IngestionService",
+    "IngestionServiceError",
+    "InputLoader",
+    "IOManagerError",
+    "PandasExcelReader",
+    "read_dotenv",
+    "READERS",
+    "validate_predicate",
+    # Models: tracking, registry, serving
+    "DEFAULT_REGISTRY_PATH",
+    "DEFAULT_TRACKING_PATH",
+    "ExperimentRunStatus",
+    "ExperimentTracker",
+    "LocalStorageBackend",
+    "mlops_exceptions",
+    "MLOpsConfig",
+    "ModelGarbageCollector",
+    "ModelRegistry",
+    "ModelStage",
+    "ModelValidationError",
+    "pinned_versions",
+    "PromotionPolicy",
+    "resolve_model",
+    "run_summary",
+    "ServingError",
+    "StorageBackendFactory",
+    # Streams: journal, node state, plan
+    "derive_node_state",
+    "find_run",
+    "finite_number",
+    "journal_base",
+    "node_names",
+    "PipelineType",
+    "plan_pipeline",
+    "summarize",
+    # Console: exit codes, loggers, reporters, templates
+    "ConsoleReporter",
+    "ExitCode",
+    "LoggerManager",
+    "print_execution_header",
+    "print_process_separator",
+    "RichLoggerManager",
+    "SecurityValidator",
+    "TemplateCommand",
+    "TemplateFactory",
+    "TemplateGenerator",
+    "TemplateType",
+    # Utilities: atomic writes, locks, redaction, state folders
+    "atomic_write_bytes",
+    "atomic_write_json",
+    "atomic_write_text",
+    "engine_errors",
+    "find_secrets",
+    "redact",
+    "redact_code",
+    "redact_config",
+    "redact_text",
+    "state",
+    "try_lock_fd",
+    "unlock_fd",
 ]

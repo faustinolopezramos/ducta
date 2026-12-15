@@ -1,0 +1,25 @@
+# Dependency updates (CONTRIBUTING.md, "Dependency updates").
+# Users never get poetry.lock: `pip install ducta` takes the newest release inside each
+# range in pyproject.toml. So Dependabot only refreshes the lock (what CI tests), in one
+# weekly PR. A release past a cap is not proposed here: compat.yml's advisory legs
+# report it, and the cap is lifted by hand once that leg is green.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    versioning-strategy: lockfile-only
+    groups:
+      python:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

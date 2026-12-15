@@ -23,7 +23,7 @@ from typing import List
 
 import pytest
 
-pytest.importorskip("pyspark")
+pytest.importorskip("pyspark", minversion="3.5")
 
 SRC = str(Path(__file__).resolve().parents[2] / "src")
 # `sys.exit(main())`, as the `ducta` console script does: `main()` alone exits 0.

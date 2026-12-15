@@ -25,7 +25,7 @@ from ducta.mlrun.fingerprint import (
 
 @pytest.fixture(scope="module")
 def spark():
-    pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark", minversion="3.5")
     from pyspark.sql import SparkSession
 
     return SparkSession.builder.master("local[1]").getOrCreate()

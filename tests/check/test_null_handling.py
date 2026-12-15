@@ -30,7 +30,7 @@ class TestMissingValues:
         assert result.details["amount"] == {"skipped": "no non-null values"}
 
     def test_spark_range_sees_a_value_next_to_a_nan(self):
-        pytest.importorskip("pyspark")
+        pytest.importorskip("pyspark", minversion="3.5")
         from pyspark.sql import SparkSession
 
         spark = SparkSession.builder.master("local[1]").getOrCreate()

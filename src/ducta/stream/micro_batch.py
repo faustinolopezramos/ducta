@@ -40,7 +40,7 @@ from loguru import logger  # type: ignore
 
 from ducta.setting.environments import sanitize_env_for_path
 from ducta.spark_jvm import hadoop_configuration, jvm
-from ducta.stream.checkpoints import CheckpointManager
+from ducta.stream.checkpoints import CheckpointManager, has_batches, logs_batches
 from ducta.stream.context_utils import get_active_env, get_context_value
 from ducta.stream.exceptions import StreamingConfigurationError
 from ducta.stream.factories import spark_option_value
@@ -107,6 +107,34 @@ def leftover_sink_log(node_config: Dict[str, Any]) -> Optional[str]:
     local = Path(path[len("file://") :] if path.startswith("file://") else path)
     log = local / "_spark_metadata"
     return str(log) if log.is_dir() else None
+
+
+def skipped_batches_problem(
+    node_config: Dict[str, Any], checkpoint: str, pipeline_name: str, spark: Any = None
+) -> Optional[str]:
+    """Why Spark's file sink would drop this query's first batches; None when it will not.
+
+    The sink skips any batch id its ``_spark_metadata`` already lists. A checkpoint that
+    has not started (deleted, moved, another pipeline name) counts from 0 again, so its
+    new rows were never written while the run ended as a success.
+    """
+    output = single_spec(node_config, "output")
+    if needs_micro_batch(node_config) or not isinstance(output, dict):
+        return None
+    path = str(output.get("path") or "").rstrip("/")
+    if not path or str(output.get("format") or "").lower() not in _NATIVE_FILE_SINKS:
+        return None
+    if has_batches(checkpoint, spark) is not False:
+        return None
+    if not logs_batches(f"{path}/_spark_metadata", spark):
+        return None
+    return (
+        f"has no progress in its checkpoint ({checkpoint}), but {path}/_spark_metadata lists "
+        "batches already written: Spark would skip the new ones and lose their rows. "
+        "Put the previous checkpoint back to continue, or run "
+        f"`ducta stream reset -p {pipeline_name} --node {node_config.get('name')}` to "
+        "reprocess the source from the start."
+    )
 
 
 class _BufferedStorage:
@@ -204,6 +232,8 @@ class MicroBatchSink:
         self._runner: Any = None
         self._batches_seen = 0
         self._warned_at_least_once = False
+        self._warned_uncached = False
+        self._batch_uncached = False
 
     # ── the batch ────────────────────────────────────────────────────────────
 
@@ -218,13 +248,14 @@ class MicroBatchSink:
             "rows_quarantined": 0,
             "gate": None,
         }
-        batch_df.persist()
+        cached = self._cache(batch_df, stats)
+        self._batch_uncached = not cached
         try:
-            stats["rows_in"] = batch_df.count()
             if stats["rows_in"]:
                 self._process(batch_df, batch_id, stats)
         finally:
-            batch_df.unpersist()
+            if cached:
+                batch_df.unpersist()
         stats["duration_ms"] = round((time.time() - started) * 1000.0, 1)
         self._batches_seen += 1
         if self.on_batch is not None:
@@ -232,6 +263,32 @@ class MicroBatchSink:
                 self.on_batch(stats)
             except Exception as e:  # bookkeeping must never fail the batch  # noqa: BLE001 — logged: a micro-batch side task must not fail the batch
                 logger.debug("on_batch hook for '{}' failed: {}", self.node_name, e)
+
+    def _cache(self, batch_df: Any, stats: Dict[str, Any]) -> bool:
+        """Cache the batch (it is read several times) and count it; ``True`` if cached.
+
+        Spark cannot cache some micro-batches: after a streaming aggregation with
+        ``max(struct(...))`` or ``max_by``, counting the cached batch fails with
+        ``NoSuchElementException: key not found: <column>`` (Spark 3.5 and 4.2). Such a
+        batch is processed uncached — Spark recomputes it for each read, which is
+        slower but correct — instead of failing the query on every micro-batch.
+        """
+        batch_df.persist()
+        try:
+            stats["rows_in"] = batch_df.count()
+            return True
+        except Exception as e:  # noqa: BLE001 — retried below without the cache
+            batch_df.unpersist()
+            if not self._warned_uncached:
+                self._warned_uncached = True
+                logger.warning(
+                    "Stream node '{}': Spark could not cache its micro-batch ({}); "
+                    "processing such batches (and their checks) without the cache.",
+                    self.node_name,
+                    str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__,
+                )
+        stats["rows_in"] = batch_df.count()
+        return False
 
     def _process(self, df: Any, batch_id: int, stats: Dict[str, Any]) -> None:
         from pyspark.sql import functions as F  # type: ignore
@@ -300,6 +357,14 @@ class MicroBatchSink:
         from ducta.check import QualityChecksFailed
         from ducta.check.core import QualityConfigError, QualityEngineError, QualityGateBlocked
 
+        if self._batch_uncached:
+            # Nor may the checks cache it: they would fail the same way.
+            from ducta.check.measure import NO_CACHE_ATTR
+
+            try:
+                setattr(df, NO_CACHE_ATTR, True)
+            except Exception:  # noqa: BLE001 — a frame that takes no attribute is cached
+                pass
         runner = self._quality_runner()
         storage = _BufferedStorage(runner.storage)
         runner.storage = storage

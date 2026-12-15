@@ -26,7 +26,7 @@ ROWS = [
 
 @pytest.fixture(scope="module")
 def spark():
-    pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark", minversion="3.5")
     from pyspark.sql import SparkSession
 
     return SparkSession.builder.master("local[1]").getOrCreate()
@@ -100,6 +100,21 @@ def test_an_uncached_frame_is_held_for_its_checks_and_released_after(sdf):
     with measured_once(sdf, adapter, entries):
         assert sdf.is_cached
     assert not sdf.is_cached
+
+
+@pytest.mark.spark
+def test_a_frame_marked_no_cache_is_not_cached(sdf):
+    """A stream micro-batch Spark cannot cache: caching it would fail every check."""
+    from ducta.check.measure import NO_CACHE_ATTR
+
+    setattr(sdf, NO_CACHE_ATTR, True)
+    try:
+        adapter = DFAdapter(sdf)
+        entries = [("row_count", {"min": 1}), ("null_rate", {"columns": ["id"]})]
+        with measured_once(sdf, adapter, entries):
+            assert not sdf.is_cached
+    finally:
+        delattr(sdf, NO_CACHE_ATTR)
 
 
 @pytest.mark.spark

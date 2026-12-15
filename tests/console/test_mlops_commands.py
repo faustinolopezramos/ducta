@@ -502,3 +502,17 @@ class TestModelGcHonorsProjectRetention:
         rc = mlops_commands.model_gc(str(tmp_path), dry_run=False)
         assert rc == ExitCode.CONFIGURATION_ERROR.value
         assert "ran" not in seen
+
+
+class TestMainMetric:
+    """``model list`` judges a version by its first ``val_*`` in the order logged."""
+
+    def test_first_validation_metric_as_logged_not_by_name(self):
+        metrics = {"val_pr_auc": 0.79, "test_pr_auc": 0.8, "val_fraud_cases": 57}
+        assert mlops_commands._main_metric(metrics) == ("val_pr_auc", 0.79)
+
+    def test_without_validation_metrics_the_first_number(self):
+        assert mlops_commands._main_metric({"note": "x", "rmse": 1.5, "mae": 1.0}) == ("rmse", 1.5)
+
+    def test_no_numbers_no_metric(self):
+        assert mlops_commands._main_metric({"note": "x"}) is None

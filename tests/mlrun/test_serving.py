@@ -472,7 +472,7 @@ class TestSparkMlClassComesFromPysparkMl:
         import json
         from types import SimpleNamespace
 
-        pytest.importorskip("pyspark")
+        pytest.importorskip("pyspark", minversion="3.5")
         from pyspark.sql import SparkSession
 
         first = json.dumps({"class": jvm_class})

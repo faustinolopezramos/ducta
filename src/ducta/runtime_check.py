@@ -80,10 +80,19 @@ def problems(stack: Stack) -> List[str]:
             f"PySpark {stack.pyspark} on Java {java}: Arrow conversions (toPandas, "
             "pandas nodes, vectorized scoring) can fail. Use Java 17, or PySpark 4."
         )
-    if stack.pyspark and _major(stack.pandas) >= 3:
+    if stack.pandas and _major(stack.pandas) < 3 and stack.python >= (3, 15):
         found.append(
-            f"pandas {stack.pandas} with PySpark: a missing text value reaches Spark as the "
-            "string 'NaN', with no error. Ducta supports pandas 2: pip install 'pandas<3'."
+            f"pandas {stack.pandas} has no build for Python {py}: one compiled from source "
+            "crashes Python in pd.to_datetime. Install pandas 3: pip install 'pandas>=3,<4'."
+        )
+    elif stack.pyspark and _major(stack.pandas) >= 3 and stack.python < (3, 15):
+        # Ducta's own conversions keep it null (ducta.pandas_to_spark); a node calling
+        # spark.createDataFrame itself does not. Python 3.15 has no pandas 2: there,
+        # pandas 3 is the supported choice and the README says how nodes stay safe.
+        found.append(
+            f"pandas {stack.pandas} with PySpark: a missing text value that a node hands to "
+            "spark.createDataFrame itself reaches Spark as the string 'nan', with no error. "
+            f"Ducta uses pandas 2 on Python {py}: pip install 'pandas<3'."
         )
     if stack.pyspark and stack.databricks_connect:
         found.append(

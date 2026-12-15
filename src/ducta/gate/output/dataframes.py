@@ -27,6 +27,7 @@ from loguru import logger  # type: ignore
 
 from ducta.gate.base import BaseIO
 from ducta.gate.exceptions import ConfigurationError, WriteOperationError
+from ducta.pandas_to_spark import to_spark
 
 try:
     from pyspark.sql import DataFrame as SparkDataFrame  # type: ignore
@@ -74,11 +75,7 @@ class _DataFrameManager(BaseIO):
 
         if pd and isinstance(dataframe, pd.DataFrame):
             logger.debug("Converting pandas DataFrame to Spark")
-            return (
-                spark.createDataFrame(dataframe, schema=schema)
-                if schema
-                else spark.createDataFrame(dataframe)
-            )
+            return to_spark(spark, dataframe, schema)
 
         if pl and isinstance(dataframe, pl.DataFrame):
             logger.debug("Converting Polars DataFrame to Spark")
@@ -92,11 +89,7 @@ class _DataFrameManager(BaseIO):
                         pandas_dataframe = arrow_table.to_pandas()
                 else:
                     pandas_dataframe = dataframe.to_pandas()
-                return (
-                    spark.createDataFrame(pandas_dataframe, schema=schema)
-                    if schema
-                    else spark.createDataFrame(pandas_dataframe)
-                )
+                return to_spark(spark, pandas_dataframe, schema)
             except Exception as error:
                 raise WriteOperationError(f"Polars conversion failed: {error}") from error
 

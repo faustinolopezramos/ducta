@@ -538,17 +538,17 @@ apply below; these are the rest:
    * - ``stream_journal_dir``
      - Where runs are journaled (``<paths.output>/<env>/.ducta/streams``).
 
-A ``kafka`` source or sink needs Spark's Kafka connector, which Ducta does **not**
-add for you (it does add Delta's). Put the package for your Spark in
-``spark_config``, with the Scala suffix of your build (``_2.12`` for Spark 3.5,
-``_2.13`` for Spark 4)::
-
-   settings:
-     spark_config:
-       spark.jars.packages: org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0
-
-Without it the first start fails with ``Failed to find data source: kafka`` and the
-message names the coordinate to use.
+A ``kafka`` source or sink needs Spark's Kafka connector, and a ``delta`` /
+``delta_stream`` one needs Delta Lake. A **local** session gets both on its own, built
+for the installed PySpark (``spark-sql-kafka-0-10_2.13:4.2.0`` on PySpark 4.2.0,
+``_2.12:3.5.x`` on 3.5): there is nothing to pin, and the same project runs on Spark 3.5
+and 4. A ``spark.jars.packages`` of your own is added to them, not replaced, and your
+own Delta or Kafka coordinate (a mirror, another build) is used instead of Ducta's.
+**Without internet**, give the connector as a file in ``spark.jars`` (or in PySpark's own
+``jars`` folder) and it is not downloaded; ``spark.jars.packages: ""`` downloads nothing.
+On a cluster (Databricks, ``distributed``) the connectors are the cluster's: without
+Kafka the first start fails with ``Failed to find data source: kafka`` and the message
+names the coordinate for that Spark.
 
 Terminating runs (backfills and CI)
 -----------------------------------

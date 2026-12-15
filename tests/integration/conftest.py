@@ -15,7 +15,9 @@ from pathlib import Path
 
 import pytest
 
-pyspark = pytest.importorskip("pyspark", reason="integration tests require pyspark")
+pyspark = pytest.importorskip(
+    "pyspark", minversion="3.5", reason="integration tests require pyspark"
+)
 
 # The workers' interpreter is pinned in the root conftest (PYSPARK_PYTHON).
 

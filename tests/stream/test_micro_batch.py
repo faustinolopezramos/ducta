@@ -253,3 +253,69 @@ class TestWrites:
     def test_unsupported_sink_is_refused(self, context):
         with pytest.raises(StreamingConfigurationError, match="do not support"):
             self._sink(context, {"format": "console"})
+
+
+class _BatchDF:
+    """A micro-batch whose cached count fails, as Spark's does after ``max(struct)``."""
+
+    def __init__(self, rows, cache_fails):
+        self.rows, self.cache_fails = rows, cache_fails
+        self.cached = False
+        self.calls = []
+
+    def persist(self):
+        self.cached = True
+        self.calls.append("persist")
+
+    def unpersist(self):
+        self.cached = False
+        self.calls.append("unpersist")
+
+    def count(self):
+        self.calls.append("count")
+        if self.cached and self.cache_fails:
+            raise RuntimeError("java.util.NoSuchElementException: key not found: user_id#10")
+        return self.rows
+
+
+class TestUncacheableBatch:
+    def _sink(self, context, monkeypatch):
+        sink = MicroBatchSink(context, _node(), "sales", "/ckpt/sales/orders")
+        processed = []
+        monkeypatch.setattr(sink, "_process", lambda df, bid, stats: processed.append(bid))
+        return sink, processed
+
+    def test_a_batch_spark_cannot_cache_is_processed_uncached(self, context, monkeypatch):
+        sink, processed = self._sink(context, monkeypatch)
+        stats = []
+        sink.on_batch = stats.append
+        df = _BatchDF(rows=64, cache_fails=True)
+        sink(df, 1)
+        assert processed == [1]
+        assert stats[0]["rows_in"] == 64
+        assert df.calls == ["persist", "count", "unpersist", "count"]
+
+    def test_the_checks_of_an_uncached_batch_do_not_cache_it(self, context, monkeypatch):
+        from ducta.check.measure import NO_CACHE_ATTR
+
+        sink = MicroBatchSink(context, _node(), "sales", "/ckpt/sales/orders")
+        seen = []
+
+        class Runner:
+            storage = None
+
+            def run(self, df, **kwargs):
+                seen.append(getattr(df, NO_CACHE_ATTR, False))
+
+        monkeypatch.setattr(sink, "_quality_runner", lambda: Runner())
+        sink.quality = {"checks": {"row_count": {"min": 1}}}
+        sink._batch_uncached = True
+        sink._check(_BatchDF(rows=1, cache_fails=True), 1, {})
+        assert seen == [True]
+
+    def test_a_cacheable_batch_is_cached_once_and_released(self, context, monkeypatch):
+        sink, processed = self._sink(context, monkeypatch)
+        df = _BatchDF(rows=3, cache_fails=False)
+        sink(df, 2)
+        assert processed == [2]
+        assert df.calls == ["persist", "count", "unpersist"]

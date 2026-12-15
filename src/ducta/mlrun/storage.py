@@ -822,7 +822,9 @@ class DatabricksStorageBackend(StorageBackend):
 
             if self.spark is not None:
                 # Convert to Spark DataFrame and write as Delta
-                spark_df = self.spark.createDataFrame(df)
+                from ducta.pandas_to_spark import to_spark
+
+                spark_df = to_spark(self.spark, df)
                 table_name = self._get_table_name(path)
 
                 spark_df.write.format("delta").mode(mode).saveAsTable(table_name)

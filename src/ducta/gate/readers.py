@@ -194,7 +194,9 @@ class PickleReader(SparkReaderBase):
                 if isinstance(data, pd.DataFrame):
                     spark = self._ctx_spark()
                     if spark is not None:
-                        return spark.createDataFrame(data)
+                        from ducta.pandas_to_spark import to_spark
+
+                        return to_spark(spark, data)
             except Exception as e:  # noqa: BLE001
                 # The node then gets the pandas frame, not the Spark one it expects.
                 logger.warning(

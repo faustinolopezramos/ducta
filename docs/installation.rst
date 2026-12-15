@@ -15,15 +15,24 @@ The extras below (Spark, MLOps…) are the engine's.
 Requirements
 ------------
 
-* **Python**: 3.11, 3.12, 3.13 or 3.14
+* **Python**: 3.11, 3.12, 3.13, 3.14 or 3.15
 * **Spark**: 3.5 or 4.2 (``ducta[spark]`` installs 4.2). Python 3.14 needs Spark 4.
+* **pandas**: 2, and 3 on Python 3.15 (pandas 2 has no build for it)
 * **Java**: a JDK 17 or 21 for the ``spark`` extra (Spark 4 does not start on older
   ones; Spark 3.5 runs Arrow only on 17)
 * **Package Manager**: ``pip``, ``conda``, or ``poetry``
 * **OS**: Linux, macOS, or Windows
 
 ``ducta check`` (and the start of a local Spark session) warns about combinations known
-not to work — Spark 3.5 on Python 3.14, Spark 4 on Java 11, pandas 3 — with the fix.
+not to work — Spark 3.5 on Python 3.14, Spark 4 on Java 11, pandas 3 before Python 3.15,
+pandas 2 on 3.15 — with the fix.
+
+On pandas 3 a missing text value is ``NaN``, and Spark's row-by-row conversion writes it
+as the text ``"nan"``. Ducta's own conversions (a pandas node's result, a pickle
+dataset, a write) turn it into null first. A node that calls ``spark.createDataFrame``
+on a pandas frame itself should do the same:
+``frame.astype(object).where(frame.notna(), None)``, or return the pandas frame and let
+Ducta convert it.
 
 To stay on Spark 3.5, pin it: ``pip install "ducta[spark,delta]" "pyspark>=3.5,<3.6"``
 (pip then picks the Delta release for 3.5).
@@ -140,9 +149,10 @@ Supported versions
 
 Ducta supports the versions their own projects still support:
 
-* **Python**: every version that has not reached its end of life, from the first
-  Ducta release after it comes out. A version is dropped in the first minor release
-  after its end of life (Python 3.10 ended in October 2026, and is no longer supported).
+* **Python**: every version that has not reached its end of life. A new version is
+  added once every dependency ships a build for it and the test suite passes on it
+  (Python 3.15 came with pandas 3, the only pandas built for it). A version is dropped in the first minor release after its
+  end of life (Python 3.10 ended in October 2026, and is no longer supported).
 * **Spark**: the lines Apache still maintains and Delta Lake builds for — today 3.5
   (until November 2027) and 4.2. A new Spark line is added once Delta Lake ships a
   build for it.
@@ -151,7 +161,8 @@ Ducta supports the versions their own projects still support:
 Every change of this list is announced under *Changed (breaking)* in the
 `changelog <https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md>`_.
 A weekly job tests the newest release of every dependency, so a release that breaks
-Ducta is found before a user finds it.
+Ducta is found before a user finds it (how updates are handled: ``CONTRIBUTING.md``,
+*Dependency updates*).
 
 Professional Setup (Recommended)
 --------------------------------

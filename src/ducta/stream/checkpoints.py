@@ -166,6 +166,30 @@ class CheckpointManager:
         )
         return str(Path(local_base) / safe_pipeline / safe_node)
 
+    def locate_checkpoint(
+        self,
+        base_checkpoint: Optional[str],
+        pipeline_name: str,
+        node_name: str,
+        spark: Any = None,
+    ) -> str:
+        """The node's checkpoint: ``<base>/<pipeline>/<node>``, without creating it.
+
+        The streaming phase of a ``type: hybrid`` pipeline used to run as
+        ``<pipeline>__streaming``. A checkpoint left there (and none under the
+        pipeline's name yet) is used where it is, so the stream resumes: a new one
+        would restart its batch ids, and a parquet/json/csv sink skips the ids its
+        ``_spark_metadata`` already lists, dropping the new rows without a word.
+        """
+        base = self.determine_checkpoint_base(base_checkpoint)
+        current = self.build_checkpoint_path(base, pipeline_name, node_name)
+        if not is_hybrid_pipeline(self.context, pipeline_name):
+            return current
+        old = self.build_checkpoint_path(base, pipeline_name + OLD_HYBRID_SUFFIX, node_name)
+        if has_batches(current, spark) is False and has_batches(old, spark):
+            return old
+        return current
+
     def ensure_checkpoint_dir(self, checkpoint_path: str) -> None:
         """Ensure checkpoint directory exists for local filesystems."""
         try:
@@ -179,12 +203,17 @@ class CheckpointManager:
             ) from e
 
     def get_checkpoint_location(
-        self, base_checkpoint: Optional[str], pipeline_name: str, node_name: str
+        self,
+        base_checkpoint: Optional[str],
+        pipeline_name: str,
+        node_name: str,
+        spark: Any = None,
     ) -> str:
         """Get checkpoint location for the streaming query with validation."""
         try:
-            checkpoint_base = self.determine_checkpoint_base(base_checkpoint)
-            checkpoint_path = self.build_checkpoint_path(checkpoint_base, pipeline_name, node_name)
+            checkpoint_path = self.locate_checkpoint(
+                base_checkpoint, pipeline_name, node_name, spark
+            )
 
             if not self.is_cloud_path(checkpoint_path):
                 self.ensure_checkpoint_dir(checkpoint_path)
@@ -288,6 +317,59 @@ class CheckpointManager:
 
 #: What a Spark checkpoint directory contains; a tree with none of these is not one.
 CHECKPOINT_MARKERS = frozenset({"offsets", "commits", "metadata"})
+
+#: What a hybrid pipeline's streaming phase added to its name up to Ducta 0.3.
+OLD_HYBRID_SUFFIX = "__streaming"
+
+
+def is_hybrid_pipeline(context: Any, pipeline_name: str) -> bool:
+    pipelines = get_context_value(context, "pipelines_config", {})
+    config = pipelines.get(pipeline_name) if isinstance(pipelines, dict) else None
+    kind = config.get("type") if isinstance(config, dict) else None
+    return str(getattr(kind, "value", kind)).lower() == "hybrid"
+
+
+def folder_names(path: str, spark: Any = None) -> Optional[List[str]]:
+    """The names in the folder *path* (empty when it does not exist).
+
+    A cloud folder is listed through *spark*'s Hadoop filesystem; ``None`` when that is
+    not possible (no session, Spark Connect, no access): unknown, not empty.
+    """
+    if not CheckpointManager.is_cloud_path(path):
+        local = Path(path[len("file://") :] if path.startswith("file://") else path)
+        return os.listdir(local) if local.is_dir() else []
+    if spark is None:
+        return None
+    from ducta.spark_jvm import hadoop_configuration, jvm
+
+    try:
+        gateway, conf = jvm(spark), hadoop_configuration(spark)
+        if gateway is None or conf is None:
+            return None
+        folder = gateway.org.apache.hadoop.fs.Path(path)
+        fs = folder.getFileSystem(conf)
+        if not fs.exists(folder):
+            return []
+        return [str(entry.getPath().getName()) for entry in fs.listStatus(folder)]
+    except Exception as e:  # noqa: BLE001 — logged: a folder that cannot be listed is unknown
+        logger.debug("Could not list '{}': {}", path, e)
+        return None
+
+
+def _batch_names(names: Optional[List[str]]) -> Optional[bool]:
+    if names is None:
+        return None
+    return any(n.split(".", 1)[0].isdigit() for n in names)
+
+
+def has_batches(checkpoint: str, spark: Any = None) -> Optional[bool]:
+    """Whether the checkpoint has started any batch (``None``: cannot tell)."""
+    return _batch_names(folder_names(f"{checkpoint.rstrip('/')}/offsets", spark))
+
+
+def logs_batches(sink_log: str, spark: Any = None) -> Optional[bool]:
+    """Whether a file sink's ``_spark_metadata`` lists any batch (``None``: cannot tell)."""
+    return _batch_names(folder_names(sink_log, spark))
 
 
 def looks_like_checkpoint_tree(directory: Any) -> bool:
@@ -397,12 +479,15 @@ class _CheckpointCleanupMixin:
             if not bases:
                 return {"status": "error", "message": "Could not determine checkpoint base"}
 
-            safe_pipeline = self.query_manager._sanitize_path_component(pipeline_name)
+            names = [pipeline_name]
+            if is_hybrid_pipeline(self.context, pipeline_name):
+                names.append(pipeline_name + OLD_HYBRID_SUFFIX)  # resumed from when present
+            folders = [self.query_manager._sanitize_path_component(n) for n in names]
             cleared: List[str] = []
             manual: List[str] = []
             refused: List[str] = []
 
-            for base in bases:
+            for base, safe_pipeline in ((b, f) for b in bases for f in folders):
                 if CheckpointManager.is_cloud_path(base):
                     manual.append(f"{base.rstrip('/')}/{safe_pipeline}")
                     continue

@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Python **3.11 to 3.14**.
+- Python **3.11 to 3.15** (pandas 3 on 3.15).
 - For Spark pipelines: a **JDK 17 or 21** on `PATH` (or `JAVA_HOME`). `ducta[spark]`
   installs Spark 4.2, which does not start on older Java; Spark 3.5 (pin
   `pyspark>=3.5,<3.6`) runs on Java 17, and on Java 21 its Arrow path cannot run (see

@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         # poetry.lock resolves Spark 4.2. Spark 3.5 is still supported (until its
         # end of life, 2027-11-30): one more leg runs the suite on it. `spark` is a
         # dimension of its own so that leg is added, not merged into py3.11's.
@@ -97,6 +97,34 @@ jobs:
         with:
           name: coverage
           path: coverage.xml
+
+  # Contributors work on Windows and macOS too. One Python, no Spark: native Windows
+  # needs winutils for Spark (contributors use WSL2 or Docker for it), so the Spark
+  # tests skip and everything else runs. Advisory until it has been green for a while:
+  # then drop `continue-on-error`.
+  test-os:
+    name: Tests (${{ matrix.os }}, py3.13, no Spark)
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Poetry
+        run: pipx install "poetry==$POETRY_VERSION"
+      # The extras of CONTRIBUTING.md's "without Spark" install.
+      - name: Install dependencies
+        run: poetry install --extras "local excel steps signing mlops"
+      - name: Run tests
+        run: poetry run pytest
 
   # Databricks is reached through Spark Connect, which behaves differently from the
   # classic session the suite above uses (temp views are resolved when a result runs).
@@ -136,7 +164,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -13,7 +13,7 @@ import pytest
 from ducta.gate.readers import CSVReader, JSONReader, ORCReader, ParquetReader
 from ducta.gate.writers import CSVWriter, JSONWriter, ORCWriter, ParquetWriter
 
-pytest.importorskip("pyspark")
+pytest.importorskip("pyspark", minversion="3.5")
 
 ROWS = [
     (1, 'has "quote"'),

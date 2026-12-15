@@ -180,7 +180,7 @@ def test_a_step_error_is_a_stage_error():
 
 @pytest.fixture(scope="module")
 def spark():
-    pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark", minversion="3.5")
     if os.environ.get("DUCTA_SKIP_SPARK_TESTS"):
         pytest.skip("Spark tests disabled")
     from pyspark.sql import SparkSession

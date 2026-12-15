@@ -115,7 +115,8 @@ gold.sales.customers:
   the run certificate. Preflight rejects `merge` on a non-Delta format.
 * Needs the `delta-spark` Python package (`pip install "ducta[delta]"`). A local
   session gets the matching Delta jar automatically when any dataset uses
-  `format: delta` (override with `settings.delta_package`).
+  `format: delta`, in the catalog or on a stream node (override with
+  `settings.delta_package`; a `spark.jars.packages` of the project is added to it).
 
 ---
 

@@ -346,7 +346,10 @@ Settings
    * - ``delta_package``
      - Maven coordinate of the Delta Lake jar a **local** session loads, e.g.
        ``io.delta:delta-spark_2.12:3.2.1``. By default Ducta picks the build that
-       matches the installed PySpark; set it only when yours has none.
+       matches the installed PySpark; set it only when yours has none. (Kafka is
+       wired the same way when a stream node uses ``format: kafka``; a
+       ``spark.jars.packages`` in ``spark_config`` is added to both; a connector
+       given as a file in ``spark.jars`` is not downloaded.)
    * - ``ml_default_sanity_checks``
      - ML nodes whose inputs nothing checks (no ``input_checks``, no contract on
        what they read) get a minimal input check (``empty_dataset``) (``true``,

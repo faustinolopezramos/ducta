@@ -426,9 +426,13 @@ def _parse_model_version(text: Any) -> int:
 
 
 def _main_metric(metrics: Dict[str, Any]) -> Optional[Tuple[str, float]]:
-    """The metric a version is judged by: its first ``val_*``, else its first number."""
+    """The metric a version is judged by: its first ``val_*``, else its first number.
+
+    First in the order the node logged them (a stable sort on the prefix only): sorted
+    by name, a count such as ``val_fraud_cases`` came before ``val_pr_auc``.
+    """
     numbers = {k: v for k, v in (metrics or {}).items() if isinstance(v, (int, float))}
-    for key in sorted(numbers, key=lambda k: (not k.startswith("val_"), k)):
+    for key in sorted(numbers, key=lambda k: not k.startswith("val_")):
         return key, float(numbers[key])
     return None
 

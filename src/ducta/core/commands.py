@@ -136,7 +136,9 @@ def _maybe_convert_vectorized_result(
                 spark = df.sparkSession
                 break
     if spark:
-        result = spark.createDataFrame(result)
+        from ducta.pandas_to_spark import to_spark
+
+        result = to_spark(spark, result)
     return result
 
 

@@ -221,9 +221,9 @@ def _checkpoint_for(
     context: Any, node_name: str, pipeline_name: str, streaming: Dict[str, Any]
 ) -> str:
     """Where the node's checkpoint will be, without creating it."""
-    manager = CheckpointManager(context)
-    base = manager.determine_checkpoint_base(streaming.get("checkpoint_location"))
-    return manager.build_checkpoint_path(base, pipeline_name, node_name)
+    return CheckpointManager(context).locate_checkpoint(
+        streaming.get("checkpoint_location"), pipeline_name, node_name
+    )
 
 
 def _after(node_config: Dict[str, Any]) -> List[str]:
@@ -381,6 +381,8 @@ def plan_pipeline(
             plan.issues.append(Issue(ERROR, "the hybrid pipeline has no streaming nodes"))
             return plan
 
+    from ducta.stream.micro_batch import skipped_batches_problem
+
     validator = StreamingValidator(get_context_value(context, "format_policy", None))
 
     # Transforms: global modules, then each node's own, into one scratch registry.
@@ -480,6 +482,9 @@ def plan_pipeline(
                 node.issues.append(Issue(WARNING, f"source path '{path}' does not exist yet"))
 
         if node.checkpoint:
+            skipped = skipped_batches_problem(cfg, node.checkpoint, pipeline_name)
+            if skipped:
+                node.issues.append(Issue(ERROR, skipped))
             if node.checkpoint in seen_checkpoints:
                 node.issues.append(
                     Issue(

@@ -58,7 +58,7 @@ def test_a_context_without_spark_is_refused():
 
 
 def test_spark_frames_for_a_report_and_an_empty_report():
-    pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark", minversion="3.5")
     from pyspark.sql import SparkSession
 
     context = SimpleNamespace(spark=SparkSession.builder.master("local[1]").getOrCreate())

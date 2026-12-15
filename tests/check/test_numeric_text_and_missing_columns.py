@@ -19,7 +19,7 @@ def _range(df, **params):
 
 
 def _spark():
-    pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark", minversion="3.5")
     from pyspark.sql import SparkSession
 
     return SparkSession.builder.master("local[1]").getOrCreate()

@@ -355,7 +355,7 @@ class TestShapeOfTheData:
         assert profile.gaps == [] and profile.duplicate_rows is None
 
     def test_spark_gets_the_same_shape_from_its_sample(self, orders):
-        pytest.importorskip("pyspark")
+        pytest.importorskip("pyspark", minversion="3.5")
         from pyspark.sql import SparkSession
 
         spark = SparkSession.builder.master("local[1]").getOrCreate()

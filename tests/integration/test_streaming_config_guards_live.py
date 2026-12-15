@@ -316,3 +316,38 @@ def test_every_quarantined_row_of_a_node_has_the_malformed_column(spark, tmp_pat
     rejected = sink._tag(spark.createDataFrame([(-1,)], "id INT"), "reject_when: id < 0", 0)
     assert "_ducta_malformed" in rejected.columns
     assert rejected.collect()[0]["_ducta_malformed"] is None
+
+
+def test_a_lost_checkpoint_over_a_file_sink_is_refused_not_a_silent_loss(spark, tmp_path):
+    """Review 2026-12-12: the run ended as a success and the new rows were never written."""
+    import shutil
+
+    source = tmp_path / "in"
+    source.mkdir()
+    node = {
+        "name": "n",
+        "input": {
+            "format": "file_stream",
+            "file_format": "json",
+            "path": str(source),
+            "schema": "id LONG",
+        },
+        "output": {"format": "parquet", "path": str(tmp_path / "sink")},
+        "streaming": {"trigger": {"type": "available_now"}},
+    }
+    cfg = {"type": "streaming", "nodes": [node]}
+
+    def run():
+        manager, _ = _manager(spark, tmp_path, {"p": cfg}, streaming_restart_max_attempts=1)
+        eid = manager.start_pipeline("p", cfg)
+        try:
+            assert manager.wait_for_pipeline_done(eid, 120)
+            return manager.get_pipeline_status(eid, True).get("failed_nodes") or {}
+        finally:
+            manager.shutdown(20)
+
+    (source / "a.json").write_text(json.dumps({"id": 1}))
+    assert not run()
+    shutil.rmtree(tmp_path / "dev" / "streaming_checkpoints")
+    (source / "b.json").write_text(json.dumps({"id": 2}))
+    assert "_spark_metadata" in str(run()["n"])

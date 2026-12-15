@@ -95,6 +95,17 @@ class TestStreamingPhaseReportsRealOutcomes:
 
         assert executor.unified_state.get_node_status("enrich").value == "completed"
 
+    def test_the_stream_phase_runs_under_the_pipeline_name(self):
+        """Its checkpoints, quality history and quarantine live under that name: where
+        `ducta stream plan` prints them and `ducta stream reset` removes them. A
+        "<name>__streaming" put them where reset never looked."""
+        manager = FakeStreamingManager(started=["enrich"])
+        executor = _executor(manager)
+
+        executor._execute_streaming_phase(["enrich"], {}, "async")
+
+        assert [call["name"] for call in manager.start_calls] == ["hybrid_pipe"]
+
     def test_it_waits_for_startup_before_judging(self):
         manager = FakeStreamingManager(started=["enrich"])
         executor = _executor(manager)

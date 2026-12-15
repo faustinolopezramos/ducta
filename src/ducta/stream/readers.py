@@ -269,9 +269,12 @@ class KafkaStreamingReader(BaseStreamingReader):
         package = (
             f"org.apache.spark:spark-sql-kafka-0-10_{scala_suffix(spark_version)}:{spark_version}"
         )
+        # A local session gets this connector on its own (Context._get_spark_ml_config):
+        # this is a cluster without it, or a PySpark whose version could not be read.
         return (
-            f"{error_message}. Configure global_config.spark_config with "
-            f"'spark.jars.packages={package}' and restart the pipeline."
+            f"{error_message}. Add the Kafka connector to the cluster, or to "
+            f"settings.spark_config: 'spark.jars.packages: {package}', and restart the "
+            "pipeline."
         )
 
     def read_stream(self, config: Dict[str, Any]) -> DataFrame:

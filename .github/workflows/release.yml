@@ -84,7 +84,7 @@ jobs:
         run: |
           poetry export --extras all --without-hashes -o exported.txt
           python -m pip install packaging
-          python scripts/constraints.py exported.txt 3.11 3.12 3.13 3.14
+          python scripts/constraints.py exported.txt 3.11 3.12 3.13 3.14 3.15
       - uses: actions/upload-artifact@v4
         with:
           name: constraints

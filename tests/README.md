@@ -58,8 +58,10 @@ local working copy regardless of any editable install.
 
 ## Environment notes
 
-- Required test deps: `poetry install` (the dev group). The AI layer and the web
-  server, and their tests, are in the separate ducta-server repository.
+- Test deps: `poetry install --extras all`, as CI (without Spark, e.g. on plain
+  Windows: `--extras "local excel steps signing mlops"`; see CONTRIBUTING.md). A bare
+  `poetry install` leaves out pyarrow and the Parquet tests fail. The AI layer and
+  the web server, and their tests, are in the separate ducta-server repository.
 - Optional deps that gate some tests: `pyspark`, `delta-spark`, `polars`,
   `sqlglot`, `mlflow` (absent → the relevant paths are skipped or exercised via
   their pure-Python fallbacks).
@@ -71,6 +73,10 @@ Their `conftest.py` files install stand-ins for **missing** optional packages
 (`pyspark`, `polars`…) so the modules import; a package that is installed is
 never replaced. Run in one process with the real dependencies installed, the whole
 suite passes.
+
+Because of those stand-ins, `pytest.importorskip("pyspark")` alone finds the fake and
+does not skip. Write `pytest.importorskip("pyspark", minversion="3.5")`: the fake has
+no `__version__`, so the test skips when the real package is missing.
 
 On macOS, torch and xgboost each bring their own OpenMP runtime and crash a process
 that loads both. Tests that would load torch without needing it keep it out

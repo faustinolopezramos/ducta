@@ -35,7 +35,10 @@ HELP_CONFIG_FILE = (
 )
 
 
-_INVALID_CHOICE = re.compile(r"invalid choice: '([^']*)' \(choose from (.*)\)")
+# Python 3.15's argparse adds its own ", maybe you meant 'x'?" before the choices.
+_INVALID_CHOICE = re.compile(
+    r"invalid choice: '([^']*)'(?:, maybe you meant '[^']*'\?)? \(choose from (.*)\)"
+)
 
 
 class _SuggestingParser(argparse.ArgumentParser):
@@ -59,7 +62,8 @@ class _SuggestingParser(argparse.ArgumentParser):
         found = _INVALID_CHOICE.search(message)
         if found:
             typed = found.group(1)
-            choices = re.findall(r"'([^']*)'", found.group(2))
+            # Quoted ('start', 'stop') or not (start, stop) depending on the patch release.
+            choices = [choice.strip().strip("'") for choice in found.group(2).split(",")]
             close = difflib.get_close_matches(typed, choices, n=1, cutoff=0.6)
             if close:
                 message = f"unknown command '{typed}'. Did you mean '{close[0]}'?"

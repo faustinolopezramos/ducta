@@ -21,7 +21,7 @@ def frame(request):
     data = pd.DataFrame({"status": STATUS})
     if request.param == "pandas":
         return data
-    pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark", minversion="3.5")
     from pyspark.sql import SparkSession
 
     spark = SparkSession.builder.master("local[1]").getOrCreate()

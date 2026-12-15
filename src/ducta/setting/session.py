@@ -26,7 +26,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Set
 
 from loguru import logger  # type: ignore
 
@@ -395,6 +395,106 @@ def local_delta_configs(package: Optional[str] = None) -> Dict[str, str]:
         "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension",
         "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
     }
+
+
+def local_kafka_configs() -> Dict[str, str]:
+    """The Kafka connector for the installed PySpark, for a local session.
+
+    Spark publishes ``spark-sql-kafka-0-10`` with every release, built for Spark's own
+    Scala: ``_2.13:4.2.0`` for PySpark 4.2.0, ``_2.12:3.5.3`` for 3.5.3. A connector
+    of another Scala resolves and then fails on its first read
+    (``NoClassDefFoundError: scala/Serializable``).
+    """
+    import re
+
+    from ducta.spark_jvm import scala_suffix
+
+    try:
+        import pyspark  # type: ignore
+
+        match = re.match(r"\d+\.\d+\.\d+", pyspark.__version__)
+    except Exception:  # noqa: BLE001
+        match = None
+    if match is None:
+        logger.warning(
+            "Unknown PySpark version: add the Kafka connector yourself, "
+            "settings.spark_config 'spark.jars.packages: "
+            "org.apache.spark:spark-sql-kafka-0-10_<scala>:<spark version>'."
+        )
+        return {}
+    version = match.group(0)
+    return {
+        "spark.jars.packages": (
+            f"org.apache.spark:spark-sql-kafka-0-10_{scala_suffix(version)}:{version}"
+        )
+    }
+
+
+def _package_family(coordinate: str) -> str:
+    """What a Maven coordinate provides, so that two builds of it are not both loaded."""
+    group, _, rest = coordinate.partition(":")
+    artifact = rest.split(":", 1)[0]
+    # Delta itself (delta-core up to 2.4), not its companions: delta-sharing-spark,
+    # delta-iceberg or delta-storage do not bring the Delta data source.
+    if artifact.startswith(("delta-spark_", "delta-core_")):
+        return "delta"
+    if artifact.startswith("spark-sql-kafka-0-10"):
+        return "kafka"
+    if group == "io.delta" and not artifact.startswith("delta-"):
+        return "delta"  # a mirror's own name
+    return coordinate.rsplit(":", 1)[0]
+
+
+def provided_connectors(spark_config: Dict[str, Any]) -> Set[str]:
+    """The connectors (``delta``, ``kafka``) the project already has as jar files.
+
+    They are in ``spark.jars`` or a driver class path, or in PySpark's own ``jars``
+    folder: how a machine without internet runs. Downloading them again from Maven
+    stopped the session from starting there.
+    """
+    import glob
+    import os
+
+    entries: List[str] = []
+    for part in str(spark_config.get("spark.jars") or "").split(","):
+        entries.append(part.strip())
+    for part in str(spark_config.get("spark.driver.extraClassPath") or "").split(os.pathsep):
+        entries.append(part.strip())
+    try:
+        import pyspark  # type: ignore
+
+        home = os.path.dirname(getattr(pyspark, "__file__", None) or "")
+    except ImportError:
+        home = ""
+    if home:
+        entries.append(os.path.join(home, "jars", "*"))
+    names: List[str] = []
+    for entry in filter(None, entries):
+        local = entry[len("file://") :] if entry.startswith("file://") else entry
+        names += [os.path.basename(p) for p in glob.glob(local)] or [os.path.basename(local)]
+    found = set()
+    for name in names:
+        if "spark-sql-kafka-0-10" in name:
+            found.add("kafka")
+        elif "delta-spark_" in name or "delta-core_" in name:
+            found.add("delta")
+    return found
+
+
+def merge_spark_packages(user: Optional[str], *automatic: Optional[str]) -> str:
+    """``spark.jars.packages``: the project's own, then each automatic one it lacks.
+
+    The project's coordinate for Delta or Kafka wins over the automatic one (it may be
+    a mirror or another build); every other automatic package is added, not dropped.
+    """
+    merged = [p.strip() for p in str(user or "").split(",") if p.strip()]
+    families = {_package_family(p) for p in merged}
+    for value in automatic:
+        for package in (p.strip() for p in str(value or "").split(",") if p.strip()):
+            if _package_family(package) not in families:
+                merged.append(package)
+                families.add(_package_family(package))
+    return ",".join(merged)
 
 
 class SparkSessionFactory:

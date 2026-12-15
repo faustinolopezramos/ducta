@@ -417,7 +417,11 @@ class HybridExecutor(BaseExecutor):
             return execution_ids
 
         satisfied = self._completed_batch_nodes()
-        stream_pipeline_name = f"{self._mlops_pipeline_name or 'hybrid'}__streaming"
+        # The pipeline's own name: checkpoints, quality history and quarantine are kept
+        # under it, where `ducta stream plan` and `ducta stream reset` look. (A
+        # "<name>__streaming" here put them where reset never found them; a checkpoint left
+        # there is resumed: CheckpointManager.locate_checkpoint.)
+        stream_pipeline_name = self._mlops_pipeline_name or "hybrid"
         try:
             from ducta.core.ledger import ledger_for
 

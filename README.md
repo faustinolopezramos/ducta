@@ -12,7 +12,7 @@
 An open-source Python framework for building **reproducible**, **quality-controlled**
 and **auditable** data pipelines across local Spark and Databricks.
 
-[![Python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13%20|%203.14-blue)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13%20|%203.14%20|%203.15-blue)](https://www.python.org/)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/faustinolopezramos/ducta/blob/main/LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)](https://github.com/faustinolopezramos/ducta/blob/main/CHANGELOG.md)
 [![PyPI](https://img.shields.io/pypi/v/ducta)](https://pypi.org/project/ducta/)
@@ -27,7 +27,7 @@ and **auditable** data pipelines across local Spark and Databricks.
 
 ## Quick Start
 
-**Requires Python 3.11–3.14 and a JDK 17 or 21** (Spark runs on it). From nothing
+**Requires Python 3.11–3.15 and a JDK 17 or 21** (Spark runs on it). From nothing
 to a verified run in under five minutes:
 
 <!--
@@ -472,8 +472,15 @@ ducta.register_reader, ducta.register_writer                   # a format for ev
 ducta.DuctaError                                               # base of every Ducta exception
 ```
 
-`dir(ducta)` lists the full set. Anything reached through a deeper path —
-`ducta.core.executors.batch`, `ducta.check.engine` — is internal and may move
+The same façade carries what a platform built on Ducta needs to drive the engine —
+reading and validating a project, running it and following the run, certificates and
+signing, the quality phases, connectors, the model registry, stream journals.
+ducta-server is that platform: it installs `ducta` from PyPI and imports nothing else
+of it.
+
+`dir(ducta)` lists the full set (`tests/public_api.txt` holds it: within a minor
+release a name is added, never removed or renamed). Anything reached through a deeper
+path — `ducta.core.executors.batch`, `ducta.check.engine` — is internal and may move
 between releases. These names resolve lazily, so `import ducta` costs nothing
 and stays usable on a bare `pip install ducta` with no Spark present.
 

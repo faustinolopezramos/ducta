@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("pyspark")
+pytest.importorskip("pyspark", minversion="3.5")
 
 SRC = str(Path(__file__).resolve().parents[2] / "src")
 #: The server's tree too: the sample-run test drives its `redirect_to_scratch`.

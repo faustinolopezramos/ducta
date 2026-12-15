@@ -72,6 +72,11 @@ def series_columns(entries: List[Any]) -> List[str]:
     return list(dict.fromkeys(columns))
 
 
+#: Set to ``True`` on a Spark frame that must not be cached: a stream micro-batch Spark
+#: cannot cache (``MicroBatchSink``) fails every check that reads it cached.
+NO_CACHE_ATTR = "_ducta_no_cache"
+
+
 @contextmanager
 def measured_once(df: Any, adapter: DFAdapter, entries: List[Any]) -> Iterator[None]:
     """Run the checks of *entries* against *df* reading it as few times as possible.
@@ -83,7 +88,7 @@ def measured_once(df: Any, adapter: DFAdapter, entries: List[Any]) -> Iterator[N
     released after them; then the cheap measurements are taken in one job.
     """
     held = False
-    if adapter.engine == "spark" and len(entries) >= 2:
+    if adapter.engine == "spark" and len(entries) >= 2 and not getattr(df, NO_CACHE_ATTR, False):
         try:
             if not df.is_cached:
                 df.persist()

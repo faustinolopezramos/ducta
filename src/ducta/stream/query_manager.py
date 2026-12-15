@@ -861,6 +861,7 @@ class StreamingQueryManager:
                 streaming_config.get("checkpoint_location"),
                 pipeline_name,
                 node_name,
+                getattr(df, "sparkSession", None),
             )
 
             # Validate and reserve checkpoint atomically before Spark operations
@@ -909,6 +910,7 @@ class StreamingQueryManager:
                     leftover_sink_log,
                     needs_micro_batch,
                     quarantines_malformed,
+                    skipped_batches_problem,
                 )
 
                 if needs_micro_batch(node_config):
@@ -944,6 +946,17 @@ class StreamingQueryManager:
                         return write_stream.foreachBatch(sink).start()
 
                 else:
+                    skipped = skipped_batches_problem(
+                        node_config,
+                        checkpoint_location,
+                        pipeline_name,
+                        getattr(df, "sparkSession", None),
+                    )
+                    if skipped:
+                        raise StreamingConfigurationError(
+                            f"Stream node '{node_name}' {skipped}",
+                            config_section="output.path",
+                        )
                     writer = self.writer_factory.get_writer(output_format)
 
                     def start_query() -> StreamingQuery:
@@ -1001,10 +1014,11 @@ class StreamingQueryManager:
         base_checkpoint: Optional[str],
         pipeline_name: str,
         node_name: str,
+        spark: Any = None,
     ) -> str:
         """Get checkpoint location for the streaming query with validation."""
         return self.checkpoint_manager.get_checkpoint_location(
-            base_checkpoint, pipeline_name, node_name
+            base_checkpoint, pipeline_name, node_name, spark
         )
 
     def _validate_and_reserve_checkpoint(self, checkpoint_path: str, node_name: str) -> None:

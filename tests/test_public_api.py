@@ -46,7 +46,10 @@ class TestSurface:
         # `__all__` is spelled out so linters and IDEs see it statically; the
         # lazy `__getattr__` resolves from `_PUBLIC_API`. A name added to one
         # and not the other is either invisible to tooling or unresolvable.
-        assert set(ducta.__all__) == {"__version__"} | set(ducta._PUBLIC_API)
+        assert set(ducta.__all__) == {"__version__"} | set(ducta._PUBLIC_API) | set(
+            ducta._PUBLIC_ALIASES
+        )
+        assert not set(ducta._PUBLIC_API) & set(ducta._PUBLIC_ALIASES)
 
     def test_the_documented_extension_points_are_public(self):
         # README points contributors at these by name.
@@ -111,3 +114,27 @@ class TestImportCost:
         before, after = (int(x) for x in out.split())
         assert before == 1, f"import ducta eagerly loaded {before} ducta modules"
         assert after > before, "touching PipelineExecutor should resolve it on demand"
+
+
+#: Every public name, one per line: tests/public_api.txt.
+_LISTED = Path(__file__).resolve().parent / "public_api.txt"
+
+
+class TestStability:
+    """Within a minor release a public name may be added, never removed or renamed:
+    ducta-server, and any platform built on Ducta, imports only these."""
+
+    def _listed(self) -> set[str]:
+        lines = _LISTED.read_text(encoding="utf-8").splitlines()
+        return {line.strip() for line in lines if line.strip() and not line.startswith("#")}
+
+    def test_no_listed_name_is_removed_or_renamed(self):
+        missing = sorted(self._listed() - set(ducta.__all__))
+        assert not missing, (
+            "public names that are gone (a breaking change: only in a new minor release, "
+            f"with tests/public_api.txt updated): {missing}"
+        )
+
+    def test_a_new_name_is_listed(self):
+        unlisted = sorted(set(ducta.__all__) - self._listed())
+        assert not unlisted, f"add to tests/public_api.txt: {unlisted}"

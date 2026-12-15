@@ -12,7 +12,7 @@ Platform markers (``sys_platform``…) are kept for pip to evaluate.
 
 Usage:
     poetry export --extras all --without-hashes -o exported.txt
-    python scripts/constraints.py exported.txt 3.11 3.12 3.13 3.14   # writes constraints-py3.X.txt
+    python scripts/constraints.py exported.txt 3.11 3.12 3.13 3.14 3.15   # writes constraints-py3.X.txt
 """
 
 from __future__ import annotations
