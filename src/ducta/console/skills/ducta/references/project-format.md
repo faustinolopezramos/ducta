@@ -17,7 +17,7 @@ file and the schema disagree, the schema wins.
 
 Commands look from the current directory (or `--base-path`) upwards for the first
 folder holding a `ducta.yaml` with `version: 2` (at its root or under `config/`).
-`ducta stream …` takes `--config` instead.
+`ducta stream …` takes the same `--base-path` (or its older name, `--config`).
 
 ## ducta.yaml
 
@@ -173,5 +173,6 @@ ducta config show --pipeline etl --format json          # one pipeline and its d
 ducta config show --engine --format json                # the five documents the engine reads
 ducta config explain settings.max_parallel_nodes --env prod   # where a value comes from
 ducta config diff dev prod                              # every value that differs
+ducta config graph --pipeline etl                       # what waits for what, and why
 ducta config list-pipelines --output-format json
 ```

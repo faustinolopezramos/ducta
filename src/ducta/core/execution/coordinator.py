@@ -151,10 +151,14 @@ class ParallelCoordinator:
         try:
             # The compact view prints its own summary: the reporter skips the banner.
             rows = self._summary_rows(execution_state)
+            # A hybrid's batch phase says it is one: its stream nodes come after.
+            scope = getattr(self.context, "_ducta_summary_scope", None)
             get_reporter().section(
                 "summary",
                 "EXECUTION SUMMARY",
-                f"{len(rows)} node{'' if len(rows) == 1 else 's'}",
+                scope
+                if isinstance(scope, str) and scope
+                else f"{len(rows)} node{'' if len(rows) == 1 else 's'}",
             )
             get_reporter().run_summary(rows)
             registered = self._registered_models()
@@ -585,7 +589,7 @@ class ParallelCoordinator:
             reason_fn=lambda dep: (
                 f"skipped: missing inputs — upstream node '{node_name}' skipped"
             ),
-            log_message="Node '{}' skipped (missing dependencies); skipping {} descendant(s): {}",
+            log_message="Node '{}' skipped (missing inputs); skipping {} descendant(s): {}",
         )
         return False
 

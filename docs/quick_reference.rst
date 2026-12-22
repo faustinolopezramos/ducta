@@ -15,10 +15,8 @@ Core CLI Commands
    * - ``ducta start``
      - Runs a pipeline: ``--pipeline <name>``, plus ``--env <env>`` (default ``base``).
    * - ``ducta init project --name NAME``
-     - Creates a project in the recommended layout (``--type batch|ml|streaming|hybrid``,
+     - Creates a project in the recommended layout (``--type batch|ml|ml-scoring|streaming|hybrid``,
        ``--format yaml|toml|json``, ``--layout split|single``).
-   * - ``ducta template``
-     - Scaffolds a new project from a professional template, with every dataset in one catalog file.
    * - ``ducta list``
      - Shows the project's pipelines (the same as ``ducta config list-pipelines``).
    * - ``ducta check``
@@ -31,6 +29,8 @@ Core CLI Commands
      - Where one value comes from, with the file and line of each step.
    * - ``ducta config diff ENV_A ENV_B``
      - Every value that differs between two environments.
+   * - ``ducta config graph [--pipeline NAME]``
+     - What waits for what (pipelines and nodes), declared or deduced from the datasets, and what ``ducta start`` runs first.
    * - ``ducta config convert --to F --out DIR``
      - The configuration files rewritten as yaml, toml or json.
    * - ``ducta start --validate-only``
@@ -49,9 +49,6 @@ Core CLI Commands
      - Verifies an Ed25519 signature with the public key.
    * - ``ducta certify verify --require-signature``
      - Fails unless the signature was checked with a key (for CI).
-   * - ``ducta ai|ui|server``
-     - Moved to the separate ducta-server package (``pip install ducta-server``, then
-       ``ducta-server …``): these commands only say so, with exit code 5.
    * - ``ducta --version``
      - Displays the installed version.
 
@@ -60,9 +57,10 @@ Common Runtime Flags
 
 *   ``-p, --pipeline <name>``: The target pipeline to execute (required for ``ducta start``).
 *   ``-e, --env <env>``: The environment to load — ``base``, ``dev``, ``sandbox``, ``prod``, or ``sandbox_<developer>`` (defaults to ``base``).
-*   ``-n, --node <name>``: Execute a single specific node.
+*   ``-n, --node <name>``: Execute a single specific node (the pipelines before it are not run).
+*   ``--only``: Run the pipeline without the pipelines it depends on.
 *   ``--validate-only``: Dry run mode — validates config and DAG without executing.
-*   ``--dry-run``: Log all actions without executing the pipeline.
+*   ``--dry-run``: Log what would run (the chain, what is reused) without executing the pipeline.
 *   ``--verbose``: Increase logging detail (equivalent to ``--log-level DEBUG``).
 *   ``--quiet``: Reduce output (equivalent to ``--log-level ERROR``).
 
@@ -184,7 +182,7 @@ Node Template
          }
 
 Other kinds: ``kind: ingest`` (``ingest: {source, table | query, columns, where}``)
-and ``kind: stream`` (``stream: {input, transform, output, streaming: {trigger, checkpoint_location}}``).
+and ``kind: stream`` (``run: module:function`` and ``stream: {input, params, output, streaming: {trigger, checkpoint_location}}``).
 
 Dataset Template
 ----------------

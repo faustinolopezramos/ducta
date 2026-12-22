@@ -97,3 +97,46 @@ class TestScore:
     def test_an_unknown_or_broken_run_is_a_general_error(self, monkeypatch, error):
         _service(monkeypatch, "get_score", error)
         assert QualityCommands._pipeline_score(_args(run_id="r1")) == ExitCode.GENERAL_ERROR.value
+
+
+class TestReportFindsTheDatasetOrItsNode:
+    """UX/DX review 2026-12-17: `quality report --dataset silver.etl.clean_data -e dev`
+    found nothing: reports are stored under the node that checked the data, in its
+    pipeline's folder, and `-p` was required."""
+
+    def _context(self):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            pipelines_config={"etl": {"nodes": ["extract", "transform"]}},
+            nodes_config={
+                "extract": {"output": ["bronze.raw"]},
+                "transform": {"input": ["bronze.raw"], "output": ["silver.clean"]},
+            },
+        )
+
+    def test_a_dataset_name_leads_to_the_node_that_wrote_it(self):
+        from ducta.console.commands.quality_cmds import _report_candidates
+
+        pairs = _report_candidates(self._context(), "silver.clean", None)
+
+        assert ("transform", "etl") in pairs
+        assert pairs[0] == ("silver.clean", "etl")
+
+    def test_a_pipeline_narrows_the_search(self):
+        from ducta.console.commands.quality_cmds import _report_candidates
+
+        assert _report_candidates(self._context(), "transform", "etl") == [("transform", "etl")]
+
+
+def test_reading_reports_creates_no_folders(tmp_path):
+    """A read used to leave `quality/_adhoc/<dataset>/` behind in the project's data."""
+    from ducta.check.storage import FileStorageBackend
+
+    storage = FileStorageBackend(str(tmp_path))
+    assert storage.list_reports("silver.clean", "etl") == []
+    assert storage.list_reports_by_recency("silver.clean", "etl") == []
+    assert storage.load_report("r1", "silver.clean", "etl") is None
+    assert storage.load_baseline("silver.clean", "etl") is None
+    assert not storage.delete_report("r1", "silver.clean", "etl")
+    assert list(tmp_path.rglob("*")) == []

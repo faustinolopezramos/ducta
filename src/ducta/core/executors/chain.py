@@ -53,6 +53,60 @@ NO_NODE_CODE = "none"
 class _ChainMixin(_ExecutorState):
     """Pipeline chains: run them in order, skip up-to-date steps, and record what each produced."""
 
+    def plan_pipeline_chain(
+        self,
+        pipeline_name: str,
+        node_name: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        reuse_upstream: bool = False,
+        rerun_all: bool = False,
+        node_names: Optional[List[str]] = None,
+        only: bool = False,
+    ) -> List[Tuple[str, str]]:
+        """What :meth:`run_pipeline_chain` would do: ``[(pipeline, "run" | "reuse")]``.
+
+        A node (``node_name``/``node_names``) or ``only`` runs the target alone: the
+        pipelines it depends on are not run, their outputs are read as they are.
+        Otherwise the chain runs in order, and an ancestor already up to date is
+        reused when reuse is on."""
+        chain = self._resolve_chain(pipeline_name, bool(only or node_name or node_names))
+        self._force_reuse = bool(reuse_upstream)
+        self._force_rerun_all = bool(rerun_all)
+        return [
+            (name, self._chain_step_action(name, pipeline_name, start_date, end_date))
+            for name in chain
+        ]
+
+    def _resolve_chain(self, pipeline_name: str, alone: bool) -> List[str]:
+        """The pipelines to go through, in order: the target last."""
+        from ducta.setting.dependency_inference import merge_pipeline_depends_on
+        from ducta.setting.pipeline_dependency_resolver import PipelineDependencyResolver
+
+        if alone:
+            return [pipeline_name]
+        pipelines_config = getattr(self.context, "pipelines_config", {}) or {}
+        nodes_config = getattr(self.context, "nodes_config", {}) or {}
+        depends_on_map = merge_pipeline_depends_on(pipelines_config, nodes_config)
+        if not depends_on_map.get(pipeline_name):
+            return [pipeline_name]
+        return PipelineDependencyResolver.resolve_execution_chain(
+            pipeline_name, pipelines_config, depends_on_map
+        )
+
+    def _chain_step_action(
+        self, name: str, target: str, start_date: Optional[str], end_date: Optional[str]
+    ) -> str:
+        """``"reuse"`` for an ancestor whose outputs are up to date and reuse is on."""
+        if name == target:
+            return "run"
+        pipelines_config = getattr(self.context, "pipelines_config", {}) or {}
+        if self._reuse_enabled_for(pipelines_config.get(name, {})) and self._pipeline_is_up_to_date(
+            name, start_date, end_date
+        ):
+            return "reuse"
+        return "run"
+
     def run_pipeline_chain(
         self,
         pipeline_name: str,
@@ -65,22 +119,18 @@ class _ChainMixin(_ExecutorState):
         reuse_upstream: bool = False,
         rerun_all: bool = False,
         node_names: Optional[List[str]] = None,
+        only: bool = False,
     ) -> PipelineRunResult:
         """Execute *pipeline_name* and its transitive dependencies in topological order.
 
-        ``node_names`` (a subset of the target's nodes) runs only those: no
-        upstream pipelines, as for a single node."""
-        from ducta.setting.dependency_inference import merge_pipeline_depends_on
-        from ducta.setting.pipeline_dependency_resolver import PipelineDependencyResolver
-
+        A single node (``node_name``), a subset of the target's nodes
+        (``node_names``) or ``only`` runs the target alone: the pipelines it
+        depends on are not run, their outputs are read as they are."""
+        self.reused_pipelines = []
         self._force_reuse = bool(reuse_upstream)
         self._force_rerun_all = bool(rerun_all)
-        self.reused_pipelines = []
-        pipelines_config = getattr(self.context, "pipelines_config", {}) or {}
-        nodes_config = getattr(self.context, "nodes_config", {}) or {}
-        depends_on_map = merge_pipeline_depends_on(pipelines_config, nodes_config)
-
-        if not depends_on_map.get(pipeline_name) or node_names:
+        chain = self._resolve_chain(pipeline_name, bool(only or node_name or node_names))
+        if len(chain) == 1:
             return self.run_pipeline(
                 pipeline_name,
                 node_name,
@@ -92,9 +142,6 @@ class _ChainMixin(_ExecutorState):
                 node_names=node_names,
             )
 
-        chain = PipelineDependencyResolver.resolve_execution_chain(
-            pipeline_name, pipelines_config, depends_on_map
-        )
         logger.info("Pipeline chain resolved: {}", " → ".join(chain))
         self._check_chain_dates(chain, start_date, end_date)
 
@@ -102,12 +149,8 @@ class _ChainMixin(_ExecutorState):
         for step, current_pipeline in enumerate(chain, 1):
             is_target = current_pipeline == pipeline_name
 
-            if (
-                not is_target
-                and node_name is None
-                and self._reuse_enabled_for(pipelines_config.get(current_pipeline, {}))
-                and self._pipeline_is_up_to_date(current_pipeline, start_date, end_date)
-            ):
+            action = self._chain_step_action(current_pipeline, pipeline_name, start_date, end_date)
+            if action == "reuse":
                 logger.info(
                     "[{}/{}] Reusing materialized '{}' (skip, up-to-date)",
                     step,
@@ -121,7 +164,7 @@ class _ChainMixin(_ExecutorState):
             try:
                 last_result = self.run_pipeline(
                     pipeline_name=current_pipeline,
-                    node_name=node_name if is_target else None,
+                    node_name=None,
                     start_date=start_date,
                     end_date=end_date,
                     model_version=model_version if is_target else None,

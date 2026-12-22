@@ -13,11 +13,10 @@ import pytest
 
 pytest.importorskip("rich")
 
-from rich.console import Console  # noqa: E402
 from rich.style import Style  # noqa: E402
 from rich.table import Table  # noqa: E402
 
-from ducta.console.ux import formatters, rich_logger, schema_formatter  # noqa: E402
+from ducta.console.ux import rich_logger, schema_formatter  # noqa: E402
 
 _WHITES = {"white", "bright_white"}
 
@@ -61,27 +60,3 @@ def test_schema_table_uses_the_shared_palette():
     assert not [s for s in _table_styles(table) if _unreadable(s)]
     assert schema_formatter.PRIMARY == rich_logger.PRIMARY
     assert not _unreadable(schema_formatter._get_type_color("unknown"))
-
-
-def test_status_dashboard_header_is_readable(monkeypatch):
-    built: list[Table] = []
-
-    class RecordingTable(formatters.Table):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            built.append(self)
-
-    console = Console(record=True, width=120)
-    monkeypatch.setattr(formatters, "Table", RecordingTable)
-    monkeypatch.setattr(
-        formatters.PipelineStatusFormatter, "_get_console", staticmethod(lambda: console)
-    )
-
-    formatters.PipelineStatusFormatter.format_multiple_pipelines(
-        [{"pipeline_name": "sales", "status": "weird", "nodes": [], "execution_time": 1.0}]
-    )
-
-    assert built, "the dashboard printed no table"
-    for table in built:
-        assert not [s for s in _table_styles(table) if _unreadable(s)]
-    assert not _unreadable(formatters.PipelineStatusFormatter._get_status_color("unknown"))

@@ -81,16 +81,14 @@ pipeline's ``type`` can be left out: it is deduced from its nodes.
          nodes:
            clean_events:
              kind: stream
+             run: pipelines.transforms:clean_events   # fn(df) or fn(df, params)
              stream:
+               params: {min_amount: 0.0}
                input:
                  format: kafka
                  options:
                    kafka.bootstrap.servers: broker:9092
                    subscribe: events
-               transform:
-                 key: clean_events                 # a registered transform
-                 module: pipelines.transforms      # imported so it can register itself
-                 params: {min_amount: 0.0}
                output:
                  format: delta
                  path: ${paths.output}/${env}/silver/events
@@ -177,10 +175,14 @@ pipeline's ``type`` can be left out: it is deduced from its nodes.
        stream its change data feed instead (``auto_enable_cdf``, on by default,
        then turns the feed on for a table without it — Ducta never alters a table
        it only reads).
+   * - ``params``
+     - Handed to the node's ``run: module:function`` (on the node, beside
+       ``kind``) as its ``params``. Omit ``run`` to copy the stream as-is (or,
+       with ``model``, to score it).
    * - ``transform``
-     - The registered transform to apply: ``key``, optional ``module`` to
-       import first and ``params`` passed to it. Omit it to copy the stream
-       as-is (or, with ``model``, to score it).
+     - Instead of ``run``: a registered transform, ``key``, optional ``module``
+       to import first (its ``register_transforms`` runs) and ``params`` passed
+       to it.
    * - ``model``
      - A registered model to score each micro-batch with — the same block as a
        serving node's (see :doc:`mlops`). Applied by the built-in scorer, or
@@ -214,8 +216,10 @@ the old checkpoint lives under, or move the old one into that layout.
 Node-level keys (``description``, ``after``, ``metadata``…) work as on any
 node. A stream node's ``quality`` runs on every micro-batch (see `Merge, quarantine and
 quality`_); ``input_checks`` and the input datasets' contracts do not, and preflight
-warns about them. Stream nodes that depend on each other run in order: order them
-with ``after`` when one reads the other's output path.
+warns about them. Stream nodes that depend on each other start in order: one whose
+``input`` names the dataset another writes starts after it, with no ``after``. Name the
+table they share in the catalog rather than repeating its path in both: two streams
+connected only by a path are not ordered, and ``ducta check`` says so.
 
 .. important::
    **Keep data and checkpoints apart per environment.** Build ``path`` and
@@ -227,8 +231,8 @@ Transforms
 ----------
 
 A transform takes the streaming DataFrame and the node's ``params`` and returns
-a DataFrame. It is looked up by name in a registry, so only functions you
-register can run:
+a DataFrame. The node names it as a batch node does, ``run: module:function``,
+and ``stream.params`` reach it as ``params``:
 
 .. code-block:: python
 
@@ -241,13 +245,14 @@ register can run:
            "ingested_at", F.current_timestamp()
        )
 
+Nothing needs registering: the function is imported when the query starts, and
+``ducta check`` / ``ducta stream plan`` report one that cannot be imported.
+A node has ``run`` or ``stream.transform``, not both.
 
-   def register_transforms(registry) -> None:
-       registry.register("clean_events", clean_events)
-
-Ducta calls ``register_transforms(registry)`` of every module named in the
-transform's ``module``, in ``settings.streaming_transform_modules``, or passed
-with ``ducta stream run --transforms-module``.
+``stream.transform: {key, module, params}`` still names a transform from a
+registry: Ducta calls ``register_transforms(registry)`` of every module named in
+the transform's ``module``, in ``settings.streaming_transform_modules``, or passed
+with ``ducta stream run --transforms-module``, and looks the ``key`` up there.
 
 Merge, quarantine and quality
 -----------------------------
@@ -354,8 +359,8 @@ grouping columns:
 
    orders_per_minute:
      kind: stream
+     run: pipelines.transforms:count_per_minute
      stream:
-       transform: {key: count_per_minute, module: pipelines.transforms}
        input: {format: kafka, options: {kafka.bootstrap.servers: localhost:9092, subscribe: orders}}
        output:
          format: delta
@@ -402,20 +407,21 @@ datasets, like any other input:
    nodes:
      enrich_orders:
        kind: stream
+       run: pipelines.transforms:enrich_orders
        stream:
          input: bronze.shop.orders
          output: silver.shop.orders_enriched
          lookups:
            customers: silver.crm.customers
-         transform: {key: enrich_orders, module: pipelines.transforms}
 
 Each lookup reaches the transform as ``params["customers"]`` — the dataset's name,
 format and (expanded) path from the catalog — and ``ducta.stream.read_lookup``
 reads it. Call it inside the transform: the table is read again on every
 micro-batch (Delta: its latest version), so a refreshed dimension is picked up
-without a restart. Because the dataset is named, ``ducta check`` connects the
+without a restart. Because the dataset is named, Ducta connects the
 stream with the node that writes it (in a ``hybrid`` pipeline that batch node
-runs first, with no ``after``), and ``ducta stream plan`` lists it
+runs first, with no ``after``; in another pipeline, ``ducta start`` runs that
+pipeline first), and ``ducta stream plan`` lists it
 (``looks up silver.crm.customers (delta …)``). A lookup is not a stream: a
 ``kafka`` dataset is refused. Below, the transform of that node, and a
 stream-stream join, which reads its other side itself:
@@ -478,7 +484,8 @@ non-zero when a node did not start or a query failed. While a node waits out its
 restart backoff (below) the command keeps waiting too: the run has not ended.
 
 Stopping is how a running stream ends: Ctrl+C exits ``0`` and SIGTERM (``docker
-stop``, Kubernetes) exits ``143``, and the certificate says ``success`` — unless a
+stop``, Kubernetes) exits ``143``, and the certificate says ``success``, with each
+node's state and totals, in ``--mode async`` and ``--mode sync`` alike — unless a
 node had failed for good (it did not start, or gave up after its restarts), which
 makes the run ``failed`` and the exit code ``4``. A stream run holds the run lock
 on what its nodes write (their ``path``, else their topic or table) until it ends,
@@ -501,9 +508,19 @@ needs ``execution.write``).
 To keep a stream running without a terminal, start it from the server (``ducta
 ui``, or ``POST .../pipelines/{name}/execute``): ``GET
 /api/executions/{id}/streaming`` shows its queries and ``POST
-/api/executions/{id}/cancel`` stops it. ``ducta stream status`` and ``ducta
-stream stop`` only see streams of their own process — a stream started by
-another command or by the server is not visible to them.
+/api/executions/{id}/cancel`` stops it.
+
+``ducta stream status [-p events]`` lists the latest runs of each stream from their
+journal, without Spark: whether each is running (and its pid), stopped, failed or
+interrupted, and the batches and rows of each node, whichever terminal or process
+started it. A stream run from the CLI is stopped with Ctrl+C (or SIGTERM) where it
+runs; there is no ``stop`` subcommand any more, because it only ever saw its own process.
+
+With ``settings.fail_on_error: true`` (the default) a node that fails for good — it
+never started, or gave up restarting — stops the whole stream: the other queries
+stop gracefully, the closing summary prints and the command exits 4 with a
+``failed`` certificate. The run's status stays ``partial_failure`` (not a clean
+``stopped``), so ``ducta stream status`` marks it with ``!``. ``false`` keeps the other nodes running until Ctrl+C.
 
 Streaming settings
 ~~~~~~~~~~~~~~~~~~
@@ -612,9 +629,11 @@ suits backfills, local runs and CI. Switch the trigger for one environment only:
            }
          }
 
-The ``streaming_basic`` template (``ducta template --template streaming_basic``)
-reads a file stream, applies a registered transform and writes Parquet, with
-per-node checkpoints; it runs out of the box on local files.
+The ``streaming_basic`` template (``ducta init project --type streaming``)
+reads a file stream, applies the silver node's ``run`` function and writes Parquet. Its two
+tables are catalog datasets, so the order between the nodes is deduced, and each
+node checkpoints in its own folder with nothing to set; it runs out of the box on
+local files.
 
 Fault tolerance
 ---------------
@@ -669,8 +688,8 @@ Fault tolerance
   and its Run Certificate when it ends. A stream node's entry carries its batches
   and its rows read, written and quarantined.
 - **Stream health**: it is checked every ``streaming_health_interval_seconds``
-  (default 30; 0 turns it off). Ducta sends no alerts: ``alerts:`` rules belong to
-  the platform that runs it.
+  (default 30; 0 turns it off). Ducta sends no alerts: alert rules (``server.alerts``)
+  belong to the platform that runs it.
 
 From Python
 -----------

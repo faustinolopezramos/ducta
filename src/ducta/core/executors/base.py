@@ -31,12 +31,14 @@ from loguru import logger  # type: ignore
 from ducta.check import (
     QualityCheckError,
     QualityChecksFailed,
+    QualityGateBlocked,
     QualityOutputManager,
     QualityReport,
     QualityReporter,
     SanityPhaseRunner,
 )
 from ducta.core.errors import MLOpsRequiredError, PipelineNotFoundError, SanityCheckFailedError
+from ducta.core.execution.quality import render_blocked_report, seed_preflight_verdicts
 from ducta.core.execution.runner import NodeExecutor
 from ducta.core.mlops_auto_config import MLOpsAutoConfigurator
 from ducta.core.mlops_integration import MLOpsExecutorIntegration
@@ -231,7 +233,7 @@ class BaseExecutor:
 
         if split:
             semantics_doc = document_split_semantics(split)
-            logger.info("Pipeline '{}' train/test split config:\n{}", pipeline_name, semantics_doc)
+            logger.debug("Pipeline '{}' train/test split config:\n{}", pipeline_name, semantics_doc)
 
         return split
 
@@ -296,7 +298,15 @@ class BaseExecutor:
                 # The pipeline's own label, not a registry version (those are v1, v2…).
                 logger.info("Pipeline model_version: {}", model_version)
         else:
-            logger.info("Running {} pipeline '{}'", pipeline_type.lower(), pipeline_name)
+            # An ML pipeline runs on the batch executor: say the type the project gave it.
+            pipelines = getattr(self.context, "pipelines_config", {}) or {}
+            declared = (pipelines.get(pipeline_name) or {}).get("type") or pipeline_type
+            label = str(getattr(declared, "value", declared)).lower()
+            logger.info("Running {} pipeline '{}'", label, pipeline_name)
+        hyperparams = (ml_info or {}).get("hyperparams")
+        if hyperparams:
+            # Once per run, not once per node: every ML node got the same merge.
+            logger.info("Hyperparameters: {}", json.dumps(hyperparams, default=str))
 
     def _get_node_configs(self, pipeline_nodes: List[str]) -> Dict[str, Dict[str, Any]]:
         """Collect node configs for the nodes present in a pipeline."""
@@ -439,11 +449,15 @@ class BaseExecutor:
                 start_date=start_date,
                 end_date=end_date,
             )
+        except QualityGateBlocked as e:
+            render_blocked_report(e)
+            raise
         except QualityCheckError as e:
             # A failed check is a verdict on the data (exit 4, as the same check
             # failing inside the node), not an unexpected error.
             raise SanityCheckFailedError(e.node_name or "?", 1, detail=str(e)) from e
         except QualityChecksFailed as e:
+            render_blocked_report(e)
             raise SanityCheckFailedError(
                 e.dataset_name,
                 e.errors_count,
@@ -452,6 +466,7 @@ class BaseExecutor:
             ) from e
 
         QualityReporter().render_pipeline_summary(reports, show_details=True)
+        seed_preflight_verdicts(self.context, reports)
 
         logger.info(
             "Preflight sanity checks completed: {} node(s) checked, {} error(s)",

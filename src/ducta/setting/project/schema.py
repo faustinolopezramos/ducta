@@ -103,13 +103,8 @@ class GovernanceWarnings(_Strict):
 
 
 class Governance(_Strict):
-    """Who may do what where, and what the project expects of itself."""
+    """What the project expects of itself (``ducta check`` reports what falls short)."""
 
-    protected_environments: List[str] = Field(
-        default_factory=lambda: ["prod", "production"],
-        description="Environments the platform protects (who may run there is its decision); "
-        "Ducta refuses unsafe actions there",
-    )
     warnings: GovernanceWarnings = Field(default_factory=GovernanceWarnings)
 
 
@@ -198,21 +193,10 @@ class ProjectFile(_Strict):
         default_factory=dict, description="Free-form project metadata; not read by Ducta"
     )
     governance: Governance = Field(default_factory=Governance)
-    # The platform's sections (ducta-server validates and reads them); the engine ignores them,
-    # so a project file keeps them whatever runs it.
-    alerts: List[Dict[str, Any]] = Field(
-        default_factory=list,
-        description="Alert rules, read by the platform (ducta-server); the engine ignores them",
-    )
-    sentinel: Dict[str, Any] = Field(
+    server: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Ducta Sentinel's policy, read by the platform (ducta-server); the engine "
-        "ignores it",
-    )
-    ai: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="The AI features' policy, read by the platform (ducta-server); the engine "
-        "ignores it",
+        description="The platform's settings (ducta-server: alerts, sentinel, ai, "
+        "protected_environments), validated by it; the engine ignores them",
     )
 
     @field_validator("environments")
@@ -680,6 +664,9 @@ STAGES_RUNNER = "ducta.core.stages.runtime:run_stages"
 
 
 class TransformNode(_NodeBase):
+    """A node that turns its ``inputs`` into its ``outputs``: a Python function (``run``)
+    or declarative ``steps``; also a model's training or serving node."""
+
     kind: Literal["transform"] = "transform"
     run: Optional[str] = Field(
         default=None,
@@ -1023,7 +1010,14 @@ class StreamSpec(_Strict):
     """Structured Streaming node: where it reads, what it applies, where it writes."""
 
     transform: Optional[Union[str, StreamTransform]] = Field(
-        default=None, description="A registered transform: its name, or {key, module, params}"
+        default=None,
+        description="A registered transform: its name, or {key, module, params}. The "
+        "node's 'run: module:function' needs no registration.",
+    )
+    params: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Handed to the node's 'run' function as its params "
+        "(a registered transform takes them in transform.params)",
     )
     model: Optional[ModelRef] = Field(
         default=None,
@@ -1069,16 +1063,29 @@ class StreamSpec(_Strict):
                 raise ValueError("a dataset name cannot be empty")
         return value
 
-    @model_validator(mode="after")
-    def _lookups_go_to_the_transform(self) -> "StreamSpec":
+    def check_function(self, run: Optional[str]) -> None:
+        """What the node applies: ``run`` (on the node) or ``transform``, not both, and
+        what reaches it as params (``params``, ``lookups``) needs one of them."""
+        if run is not None and self.transform is not None:
+            raise ValueError(
+                "a stream node has either 'run' (module:function) or 'stream.transform' "
+                "(a registered transform), not both"
+            )
+        if self.params is not None and run is None:
+            raise ValueError(
+                "stream.params go to the node's 'run' function; a registered transform "
+                "takes them in stream.transform.params"
+            )
         if not self.lookups:
-            return self
-        if self.transform is None:
+            return
+        if run is None and self.transform is None:
             raise ValueError(
                 "lookups are handed to the transform (params), so they need a transform: "
-                "stream: {transform: {key: ..., module: ...}}"
+                "run: module:function on the node (or stream.transform)"
             )
-        params = self.transform.params if isinstance(self.transform, StreamTransform) else None
+        params = (
+            self.transform.params if isinstance(self.transform, StreamTransform) else self.params
+        )
         clash = sorted(set(self.lookups) & set(params or {}))
         if clash:
             raise ValueError(
@@ -1088,7 +1095,6 @@ class StreamSpec(_Strict):
         for name, dataset in self.lookups.items():
             if not isinstance(dataset, str) or not dataset.strip():
                 raise ValueError(f"lookup '{name}' must name a catalog dataset")
-        return self
 
     @property
     def input_dataset(self) -> Optional[str]:
@@ -1103,7 +1109,21 @@ class StreamSpec(_Strict):
 
 class StreamNode(_NodeBase):
     kind: Literal["stream"]
+    run: Optional[str] = Field(
+        default=None,
+        description="'package.module:function' applied to each micro-batch: fn(df) or "
+        "fn(df, params). Nothing to register; stream.transform is the registered form.",
+    )
     stream: StreamSpec
+
+    _run_is_module_function = field_validator("run")(
+        TransformNode._run_is_module_function.__func__  # type: ignore[attr-defined]
+    )
+
+    @model_validator(mode="after")
+    def _one_function(self) -> "StreamNode":
+        self.stream.check_function(self.run)
+        return self
 
     @model_validator(mode="after")
     def _writes_through_its_output(self) -> "StreamNode":

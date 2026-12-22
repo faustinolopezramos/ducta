@@ -14,7 +14,6 @@ only), before or after the command name.
 - [`ducta check`](#ducta-check)
 - [`ducta start`](#ducta-start)
 - [`ducta stream`](#ducta-stream)
-- [`ducta template`](#ducta-template)
 - [`ducta config`](#ducta-config)
 - [`ducta profile`](#ducta-profile)
 - [`ducta quality`](#ducta-quality)
@@ -22,9 +21,6 @@ only), before or after the command name.
 - [`ducta model`](#ducta-model)
 - [`ducta init`](#ducta-init)
 - [`ducta certify`](#ducta-certify)
-- [`ducta ai`](#ducta-ai)
-- [`ducta ui`](#ducta-ui)
-- [`ducta server`](#ducta-server)
 - [`ducta skill`](#ducta-skill)
 
 ## ducta list
@@ -65,6 +61,7 @@ Run a pipeline, and the pipelines it depends on, directly and without orchestrat
 | `--start-date` | First day to process (YYYY-MM-DD) |
 | `--end-date` | Last day to process (YYYY-MM-DD) |
 | `--reuse-upstream` | In a depends_on chain, skip upstream pipelines whose outputs are already materialized (reads them from disk instead of recomputing) |
+| `--only` | Run this pipeline only: the pipelines it depends on are not run, their outputs are read as they are (--node does the same for one node) |
 | `--rerun-all` | Re-run the whole depends_on chain, ignoring chain reuse |
 | `--mode`, `-m` | Either way the command runs while the queries do: 'async' (default) reports their status and stops them on Ctrl+C; 'sync' waits inside the engine — one of `sync`, `async`; default `async` |
 | `--model-version` | Model version |
@@ -89,7 +86,7 @@ Start a streaming pipeline and keep it running in this terminal. It prints what 
 
 | Option | What it does |
 |---|---|
-| `--config`, `-c` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory) |
+| `--config`, `-c`, `--base-path` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory); --base-path, as in the other commands, is the same option |
 | `--pipeline`, `-p` | Pipeline name to execute — *(required)* |
 | `--env`, `-e` | Execution environment (base, dev, prod, …) — default `base` |
 | `--mode`, `-m` | Either way the command runs while the queries do (they live in its process): 'async' (default) reports their status and stops them on Ctrl+C; 'sync' waits inside the engine — one of `sync`, `async`; default `async` |
@@ -101,7 +98,7 @@ Resolve a streaming pipeline and print, per node, what it reads, what it writes,
 
 | Option | What it does |
 |---|---|
-| `--config`, `-c` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory) |
+| `--config`, `-c`, `--base-path` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory); --base-path, as in the other commands, is the same option |
 | `--pipeline`, `-p` | Pipeline name to plan — *(required)* |
 | `--env`, `-e` | Execution environment (base, dev, prod, …) — default `base` |
 | `--transforms-module` | Python module path(s) to import before checking transforms, as for `stream run` |
@@ -113,7 +110,7 @@ Remove the checkpoint of each stream node (and the batch log of a native file si
 
 | Option | What it does |
 |---|---|
-| `--config`, `-c` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory) |
+| `--config`, `-c`, `--base-path` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory); --base-path, as in the other commands, is the same option |
 | `--pipeline`, `-p` | Pipeline to reset — *(required)* |
 | `--env`, `-e` | Execution environment (base, dev, prod, …) — default `base` |
 | `--node`, `-n` | Reset only this stream node (repeatable; default: every stream node) |
@@ -122,40 +119,16 @@ Remove the checkpoint of each stream node (and the batch log of a native file si
 
 ### ducta stream status
 
-Check streaming pipeline status
+Show the latest runs of this project's streaming and hybrid pipelines from their on-disk journal (no Spark): status, start time and the batches and rows each node read. A run whose process is gone shows as interrupted. To stop a running stream, press Ctrl+C in the terminal that runs it.
 
 | Option | What it does |
 |---|---|
-| `--config`, `-c` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory) |
+| `--config`, `-c`, `--base-path` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory); --base-path, as in the other commands, is the same option |
 | `--env`, `-e` | Execution environment — default `base` |
-| `--execution-id`, `-i` | Specific execution ID to check |
+| `--pipeline`, `-p` | Only this pipeline (default: every streaming pipeline) |
+| `--execution-id`, `-i` | Only the run with this execution or run ID (a prefix is enough) |
+| `--limit` | Runs to show per pipeline, newest first (default: 5) — default `5` |
 | `--output-format`, `-f` | Output format — one of `table`, `json`; default `table` |
-
-### ducta stream stop
-
-Stop streaming pipeline
-
-| Option | What it does |
-|---|---|
-| `--config`, `-c` | ducta.yaml, or any file or directory inside the project (default: the project containing the current directory) |
-| `--env`, `-e` | Execution environment — default `base` |
-| `--execution-id`, `-i` | Execution ID to stop — *(required)* |
-| `--timeout`, `-t` | Seconds to wait for each query to stop gracefully (default: 60); under 5 stops them at once — default `60` |
-
-## ducta template
-
-Generate Ducta project templates and boilerplate code
-
-| Option | What it does |
-|---|---|
-| `--template` | Template type to generate |
-| `--project-name` | Project name for template |
-| `--output-path` | Output path for generated files |
-| `--sandbox-developers` | List of developer names for sandbox environments |
-| `--format` | Format of ducta, catalog and pipeline files (default: yaml, which keeps the explanatory comments; toml and json are the same project without them) — one of `yaml`, `toml`, `json`; default `yaml` |
-| `--no-sample-code` | Do not include sample code in generated template |
-| `--list-templates` | List available templates |
-| `--evidence-level` | How much evidence each run must leave (written to global_config): off = no certificate; record = certificate, a write failure only warns (default); required = a run without its certificate fails; signed = required + a signature, preflight fails without DUCTA_CERTIFICATE_KEY or DUCTA_CERTIFICATE_PRIVATE_KEY — one of `off`, `record`, `required`, `signed`; default `record` |
 
 ## ducta config
 
@@ -231,6 +204,17 @@ Show what differs between two environments
 | `<env_b>` | Second environment — *(required)* |
 | `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
 
+### ducta config graph
+
+The dependencies between pipelines and between the nodes of each one: declared (after, depends_on), deduced from the datasets they read and write, or both. With --pipeline, also what `ducta start` runs first.
+
+| Option | What it does |
+|---|---|
+| `-p`, `--pipeline` | Only this pipeline, and the chain it runs |
+| `-e`, `--env` | Environment to resolve (default: base) |
+| `--output-format` | Output format (default: rich) — one of `rich`, `json`; default `rich` |
+| `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
+
 ### ducta config convert
 
 Rewrites ducta, catalog, pipelines/ and templates/ as YAML, TOML or JSON in a new directory. Comments are not carried over; your Python and data are not copied.
@@ -290,13 +274,13 @@ Show stored quality reports for a dataset
 
 | Option | What it does |
 |---|---|
-| `--dataset`, `-d` | Dataset name whose reports to display — *(required)* |
+| `--dataset`, `-d` | The dataset whose reports to display: with --env, the dataset a node writes (silver.etl.clean_data) or the node that checked it (transform) — *(required)* |
 | `--workspace`, `-w` | Workspace root path (default: current directory) — default `.` |
 | `--run-id`, `-r` | Specific run ID to display (default: latest) |
 | `--all` | List all stored run IDs for the dataset |
 | `--output-format` | Report output format (default: rich) — one of `rich`, `json`; default `rich` |
 | `--env`, `-e` | Environment to resolve the project's real quality.output storage from (base, dev, sandbox, prod, ...), instead of the standalone --workspace/.quality convention used by 'ducta quality run'. Reads reports a real pipeline run persisted. |
-| `--pipeline`, `-p` | Pipeline name the report was recorded under (as named in config/pipelines, e.g. 'golden.transformation'). A report saved by a real pipeline run is scoped under its pipeline name, not the standalone default — omitting this when --env is a real project looks in the wrong place and reports no reports found. |
+| `--pipeline`, `-p` | Only the reports recorded by this pipeline (default with --env: every pipeline of the project) |
 | `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
 
 ### ducta quality trend
@@ -449,12 +433,12 @@ Initialize Ducta pipeline components (ingestion, etc.)
 
 ### ducta init project
 
-Create a new Ducta project: ducta.<ext>, catalog/<layer>.<ext>, quality/profiles.<ext>, pipelines/<pipeline>.<ext> (one file per pipeline), the Python the nodes run, and the editor schemas. `ducta template` writes the same projects with every dataset in one catalog file (--layout single here).
+Create a new Ducta project: ducta.<ext>, catalog/<layer>.<ext>, quality/profiles.<ext>, pipelines/<pipeline>.<ext> (one file per pipeline), the Python the nodes run, and the editor schemas.
 
 | Option | What it does |
 |---|---|
 | `--name` | Project name — *(required)* |
-| `--type` | What the project does (default: batch, a bronze/silver/gold ETL) — one of `batch`, `ml`, `streaming`, `hybrid`; default `batch` |
+| `--type` | What the project does (default: batch, a bronze/silver/gold ETL; ml-scoring: train and promote a model, then score new data with it) — one of `batch`, `ml`, `ml-scoring`, `streaming`, `hybrid`; default `batch` |
 | `--format` | Format of the configuration files (default: yaml, which keeps the comments) — one of `yaml`, `toml`, `json`; default `yaml` |
 | `--path` | Directory to create (default: ./<name>; it must be empty or new) |
 | `--layout` | split: catalog/ by layer + quality/profiles (default); single: one catalog file — one of `split`, `single`; default `split` |
@@ -540,18 +524,6 @@ Compare two run certificates (config, outputs, quality)
 | `--dir` | Runs directory (default: resolved per environment from config) |
 | `-e`, `--env` | Environment to scope the search to (default: search all environments) |
 | `--base-path` | Project directory (default: the current directory or its nearest parent holding ducta.yaml) |
-
-## ducta ai
-
-`ducta ai` moved to ducta-server: pip install ducta-server, then `ducta-server <command>`.
-
-## ducta ui
-
-`ducta ui` moved to ducta-server: pip install ducta-server, then `ducta-server ui`.
-
-## ducta server
-
-`ducta server` moved to ducta-server: pip install ducta-server, then `ducta-server server`.
 
 ## ducta skill
 

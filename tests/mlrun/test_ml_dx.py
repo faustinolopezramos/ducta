@@ -109,6 +109,47 @@ class TestRegistryListingAndSearchWinner:
         assert mc.search_winner("s-9", "val_auc", "maximize") is None
 
 
+class TestTheSearchHintNeverPromotesAWorseModel:
+    """UX/DX review 2026-12-17: the search's last line proposed `ducta model promote`
+    for a trial worse than Production, which the gate then refused (exit 4)."""
+
+    def test_production_score_reads_the_version_in_production(self, store, tmp_path, monkeypatch):
+        from ducta.mlrun.model_registry import ModelStage
+
+        _register(store, tmp_path, "a", {"val_auc": 0.80})
+        prod = _register(store, tmp_path, "b", {"val_auc": 0.95})
+        _registry(store).promote_model("churn", prod.version, ModelStage.PRODUCTION)
+        monkeypatch.setattr(mc, "_resolve_storage_path", lambda *a: store)
+
+        assert mc.production_score("churn", "val_auc") == (prod.version, 0.95)
+
+    def test_no_production_is_none(self, store, tmp_path, monkeypatch):
+        _register(store, tmp_path, "a", {"val_auc": 0.80})
+        monkeypatch.setattr(mc, "_resolve_storage_path", lambda *a: store)
+
+        assert mc.production_score("churn", "val_auc") is None
+
+    @pytest.mark.parametrize(
+        "production, promotes", [((2, 0.95), False), ((2, 0.80), True), (None, True)]
+    )
+    def test_the_hint_compares_with_production(self, monkeypatch, production, promotes):
+        from types import SimpleNamespace
+
+        from ducta.console.commands import execution_cmds
+
+        lines = []
+        monkeypatch.setattr(mc, "search_winner", lambda *a: ("churn", 7, 0.90))
+        monkeypatch.setattr(mc, "production_score", lambda *a: production)
+        monkeypatch.setattr(execution_cmds.logger, "success", lambda m, *a: lines.append(m))
+        monkeypatch.setattr(execution_cmds.logger, "info", lambda m, *a: lines.append(m))
+        cmd = SimpleNamespace(config=SimpleNamespace(env="dev", pipeline="churn_model"))
+
+        execution_cmds.ExecutionCommands._announce_search_winner(cmd, "s-1", "val_auc", "maximize")
+
+        assert any("promote it with" in m for m in lines) is promotes
+        assert any("nothing to promote" in m for m in lines) is not promotes
+
+
 class TestRunSummaryLine:
     def test_it_says_where_the_version_went_and_its_score(self):
         from ducta.reporting import describe_registered_model

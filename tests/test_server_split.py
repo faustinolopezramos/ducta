@@ -1,8 +1,8 @@
 """The engine and the CLI work without ducta-server or anything it depends on.
 
 The web server (API + UI) and the AI layer moved to a separate distribution,
-``ducta-server``, that depends on ``ducta`` (0.4.0). Nothing Ducta runs may need them;
-``ducta ai``, ``ducta ui`` and ``ducta server`` only say where they went.
+``ducta-server``, that depends on ``ducta`` (0.4.0). Nothing Ducta runs may need them,
+and ``ducta ai``, ``ducta ui`` and ``ducta server`` are not Ducta commands.
 """
 
 from __future__ import annotations
@@ -18,21 +18,13 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 REPO = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize(
-    "argv, says",
-    [
-        (["ui"], "ducta-server ui"),
-        (["server", "start", "--port", "9"], "ducta-server server start --port 9"),
-        (["ai", "new", "count orders"], "ducta-server new count orders"),
-    ],
-)
-def test_the_moved_commands_say_where_they_went(argv, says, monkeypatch):
-    from ducta.console import cli
+@pytest.mark.parametrize("name", ["ui", "server", "ai"])
+def test_the_platform_commands_are_not_ducta_commands(name):
+    # They are ducta-server's (`ducta-server ui`, ...); 0.4.0 removed the notices too.
+    from ducta.console.parser import UnifiedArgumentParser
 
-    messages = []
-    monkeypatch.setattr(cli.logger, "error", lambda msg, *a: messages.append(msg.format(*a)))
-    assert UnifiedCLI().run(argv) == ExitCode.DEPENDENCY_ERROR.value
-    assert "pip install ducta-server" in messages[-1] and says in messages[-1]
+    with pytest.raises(SystemExit):
+        UnifiedArgumentParser.create().parse_args([name])
 
 
 def _poetry(path: Path) -> dict:

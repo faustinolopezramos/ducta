@@ -63,15 +63,6 @@ class TestConnectionManagerInit:
         with pytest.raises(ValueError, match="Unsupported format"):
             ConnectionManager(cfg)
 
-    def test_get_source_info_nonexistent(self, temp_dir):
-        from ducta.gate.gateway.manager import ConnectionManager
-
-        cfg = temp_dir / "sources.yaml"
-        cfg.write_text("sources: {}\n")
-        cm = ConnectionManager(cfg)
-        with pytest.raises(ValueError, match="not found"):
-            cm.get_source_info("db")
-
 
 class TestConnectionManagerGet:
     def test_get_nonexistent(self, temp_dir):
@@ -130,20 +121,6 @@ class TestConnection:
         assert props["user"] == "testuser"
         assert props["password"] == "testpass"
         assert props["driver"] == "org.postgresql.Driver"
-
-    @patch("ducta.gate.gateway.manager.ConnectionManager._create_connector")
-    def test_get_source_info(self, mock_create, temp_dir):
-        from ducta.gate.gateway.manager import ConnectionManager
-
-        cfg = temp_dir / "sources.yaml"
-        cfg.write_text(
-            "sources:\n  db:\n    type: postgresql\n    host: localhost\n    port: 5432\n    database: mydb\n    description: My DB\n"
-        )
-        cm = ConnectionManager(cfg)
-        info = cm.get_source_info("db")
-        assert info["name"] == "db"
-        assert info["type"] == "postgresql"
-        assert info["description"] == "My DB"
 
 
 class TestCircuitBreakerIntegration:

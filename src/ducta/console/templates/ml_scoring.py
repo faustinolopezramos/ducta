@@ -152,9 +152,11 @@ new_customers:
 gold.churn.validation_scores:
   description: The promoted model's scores on its validation set - the reference
     prediction_drift compares every scoring run against
+  metadata: {owner: data-team}      # who answers for this table
 
 gold.churn.scores:
   description: Every new customer with its churn score
+  metadata: {owner: data-team}      # who answers for this table
 """
 
     def pipeline_yamls(self) -> Dict[str, str]:
@@ -167,6 +169,7 @@ gold.churn.scores:
 description: "Churn: train a model and promote it if it beats the baseline"
 type: ml
 requires_dates: false
+metadata: {owner: data-team}  # who answers for this pipeline
 model_version: "1.0.0"
 
 hyperparams: {n_estimators: 100, max_depth: 6}
@@ -189,6 +192,7 @@ nodes:
 description: "Churn: score new customers with the production model"
 type: ml
 requires_dates: false
+metadata: {owner: data-team}  # who answers for this pipeline
 
 # When the scores drift from the validation reference, Ducta runs `train` right after
 # this run. The new model reaches production only if it passes

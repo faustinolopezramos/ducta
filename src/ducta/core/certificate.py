@@ -21,7 +21,6 @@ SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import os
 from dataclasses import dataclass, field
@@ -32,12 +31,11 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 from loguru import logger  # type: ignore
 
 from ducta.core.context_utils import get_context_value as _ctx_get
+from ducta.core.signing import canonical_hash
 from ducta.fsio import atomic_write_text
 from ducta.redaction import redact_text
 
 SCHEMA_VERSION = "1.12"
-_HASH_PREFIX = "sha256:"
-_SIG_PREFIX = "hmac-sha256:"
 _SIGNING_KEY_ENV = "DUCTA_CERTIFICATE_KEY"
 SIGNER_ENV = "DUCTA_CERTIFICATE_SIGNER"
 TO_SIGN_ATTR = "_certificates_to_sign"
@@ -102,15 +100,6 @@ def key_id_of(key: bytes) -> str:
     return hashlib.sha256(key).hexdigest()[:8]
 
 
-def _canonical_json(payload: Any) -> str:
-    """Deterministic JSON for hashing: sorted keys, compact, str-coerced fallbacks."""
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-
-
-def _sha256(text: str) -> str:
-    return _HASH_PREFIX + hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def config_fingerprint(context: Any) -> str:
     """Hash the five config documents so a config change is visible in the certificate."""
     configs = {
@@ -123,7 +112,7 @@ def config_fingerprint(context: Any) -> str:
             "output_config",
         )
     }
-    return _sha256(_canonical_json(configs))
+    return canonical_hash(configs)
 
 
 _config_fingerprint = config_fingerprint
@@ -242,20 +231,15 @@ class RunCertificate:
 
     def compute_hash(self) -> str:
         """SHA-256 over the canonical content (independent of the stored hash)."""
-        return _sha256(_canonical_json(self.content()))
+        return canonical_hash(self.content())
 
     def sign(self, key: bytes) -> None:
         """Attach a signature over the certificate hash: Ed25519 when *key* is a private
         key PEM, HMAC-SHA256 otherwise (attribution)."""
-        from ducta.core.signing import ed25519_sign, is_pem
+        from ducta.core.signing import sign_digest
 
         self.signed = True
-        if is_pem(key):
-            self.signature, self.key_id = ed25519_sign(key, self.compute_hash())
-            return
-        digest = hmac.new(key, self.compute_hash().encode("utf-8"), hashlib.sha256).hexdigest()
-        self.signature = _SIG_PREFIX + digest
-        self.key_id = key_id_of(key)
+        self.signature, self.key_id = sign_digest(key, self.compute_hash())
 
     def sealed(self) -> Dict[str, Any]:
         """Full certificate dict with hash (and signature, when present)."""
@@ -480,17 +464,16 @@ def sign_certificate_file(path: Path, key: bytes, run_id: str) -> Path:
     content = {
         k: v for k, v in data.items() if k not in ("certificate_hash", "signature", "key_id")
     }
-    if _sha256(_canonical_json(content)) != data.get("certificate_hash"):
+    if canonical_hash(content) != data.get("certificate_hash"):
         raise ValueError(f"{path} was altered after the run wrote it (hash mismatch)")
+    from ducta.core.signing import sign_digest
+
     content["signed"] = True
-    digest = _sha256(_canonical_json(content))
-    sealed = {
-        **content,
-        "certificate_hash": digest,
-        "signature": _SIG_PREFIX
-        + hmac.new(key, digest.encode("utf-8"), hashlib.sha256).hexdigest(),
-        "key_id": key_id_of(key),
-    }
+    digest = canonical_hash(content)
+    # Ed25519 for a private key PEM, as a run signs: an HMAC over the PEM's bytes
+    # verified with no key an auditor holds.
+    signature, key_id = sign_digest(key, digest)
+    sealed = {**content, "certificate_hash": digest, "signature": signature, "key_id": key_id}
     return _write_sealed(sealed, path.parent, run_id)
 
 
@@ -556,7 +539,7 @@ def verify_certificate_data(
     content = {
         k: v for k, v in data.items() if k not in ("certificate_hash", "signature", "key_id")
     }
-    recomputed = _sha256(_canonical_json(content))
+    recomputed = canonical_hash(content)
     if recomputed != stored:
         return VerifyResult(
             ok=False,
@@ -635,20 +618,21 @@ def verify_certificate_data(
             level=LEVEL_INTEGRITY,
             policy_satisfied=not policy_signed,
         )
-    from ducta.core.signing import ED25519_PREFIX, ed25519_verify, is_pem
+    from ducta.core.signing import ED25519_PREFIX, verify_digest
 
-    if str(stored_sig).startswith(ED25519_PREFIX) or is_pem(signing_key):
-        if not (str(stored_sig).startswith(ED25519_PREFIX) and is_pem(signing_key)):
-            return VerifyResult(
-                ok=False,
-                run_id=run_id,
-                reason=(
-                    "the signature and the key are of different kinds (Ed25519 needs the "
-                    "public key PEM: --public-key; HMAC needs DUCTA_CERTIFICATE_KEY)"
-                ),
-                signature="invalid",
-            )
-        if ed25519_verify(signing_key, stored, str(stored_sig)):
+    valid = verify_digest(signing_key, stored, str(stored_sig))
+    if valid is None:
+        return VerifyResult(
+            ok=False,
+            run_id=run_id,
+            reason=(
+                "the signature and the key are of different kinds (Ed25519 needs the "
+                "public key PEM: --public-key; HMAC needs DUCTA_CERTIFICATE_KEY)"
+            ),
+            signature="invalid",
+        )
+    if str(stored_sig).startswith(ED25519_PREFIX):
+        if valid:
             return VerifyResult(
                 ok=True,
                 run_id=run_id,
@@ -662,10 +646,7 @@ def verify_certificate_data(
             reason="Ed25519 signature does not match — certificate or signature was altered",
             signature="invalid",
         )
-    expected = (
-        _SIG_PREFIX + hmac.new(signing_key, stored.encode("utf-8"), hashlib.sha256).hexdigest()
-    )
-    if hmac.compare_digest(expected, stored_sig):
+    if valid:
         return VerifyResult(
             ok=True,
             run_id=run_id,

@@ -54,7 +54,7 @@ logger.disable("ducta")
 # Resolved lazily through PEP 562's module `__getattr__`. Importing these eagerly
 # would pull `ducta.core` (and transitively pyspark, mlflow, pydantic…) into
 # every `import ducta`, and a bare `pip install ducta` deliberately supports
-# `ducta template`, `ducta config` and `ducta certify` with none of those
+# `ducta init`, `ducta config` and `ducta certify` with none of those
 # installed. `import ducta` stays cheap; `ducta.PipelineExecutor` pays for what
 # it touches, and raises the underlying ImportError naming the missing extra.
 
@@ -127,14 +127,12 @@ _PUBLIC_API: dict[str, str] = {
     "CATALOG_FILE": "ducta.setting.project.loader",
     "catalog_location": "ducta.setting.project.loader",
     "ChecksBlock": "ducta.setting.project.schema",
-    "compare_environments": "ducta.setting.environment_compare",
     "compile_checks": "ducta.setting.project.loader",
     "compile_project": "ducta.setting.project.loader",
     "dataset_producers": "ducta.setting.project.decompile",
     "decompile": "ducta.setting.project.decompile",
     "decompile_node": "ducta.setting.project.decompile",
     "DEFAULT_ENVIRONMENTS": "ducta.setting.environments",
-    "detect_workspace": "ducta.setting.workspace",
     "effective_node_config": "ducta.setting.node_effective_config",
     "find_nearest_project": "ducta.setting.project.context",
     "find_project_root": "ducta.setting.project.loader",
@@ -150,7 +148,6 @@ _PUBLIC_API: dict[str, str] = {
     "ModelRef": "ducta.setting.project.schema",
     "NODE_TEMPLATES_DIR": "ducta.setting.project.defaults",
     "normalize_environment": "ducta.setting.environments",
-    "normalize_workspace_path": "ducta.setting.workspace",
     "other_format": "ducta.setting.project.reader",
     "override_diff": "ducta.setting.project.decompile",
     "parse_problems": "ducta.setting.problems",
@@ -202,10 +199,7 @@ _PUBLIC_API: dict[str, str] = {
     "certificate_dir": "ducta.core.certificate",
     "diff_certificates": "ducta.core.certificate",
     "ED25519_PREFIX": "ducta.core.signing",
-    "ed25519_sign": "ducta.core.signing",
-    "ed25519_verify": "ducta.core.signing",
     "find_certificate_dir": "ducta.core.certificate",
-    "is_pem": "ducta.core.signing",
     "iter_certificate_dirs": "ducta.core.certificate",
     "resolve_signing_key_from_dir": "ducta.core.certificate",
     "search_environments": "ducta.core.certificate",
@@ -286,6 +280,19 @@ _PUBLIC_API: dict[str, str] = {
     "redact_text": "ducta.redaction",
     "try_lock_fd": "ducta.locking",
     "unlock_fd": "ducta.locking",
+    # Engine rules a platform calls instead of keeping a copy of them
+    "function_source_hash": "ducta.core.code_fingerprint",
+    "resolve_node_dependencies": "ducta.setting.dependency_inference",
+    "canonical_hash": "ducta.core.signing",
+    "sign_digest": "ducta.core.signing",
+    "verify_digest": "ducta.core.signing",
+    "dataset_location": "ducta.gate.output.paths",
+    "resolved_tree": "ducta.setting.project.inspect",
+    "absolute_paths": "ducta.setting.project.context",
+    "project_graph": "ducta.setting.project.graph",
+    "dependency_notes": "ducta.setting.project.wiring",
+    "node_reads": "ducta.setting.project.validation",
+    "node_writes": "ducta.setting.project.validation",
 }
 
 
@@ -346,6 +353,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
         verify_certificate,
         verify_certificate_data,
     )
+    from ducta.core.code_fingerprint import function_source_hash
     from ducta.core.commands import NodeCommand
     from ducta.core.context_utils import get_context_value
     from ducta.core.errors import (
@@ -381,10 +389,10 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
     from ducta.core.settings import CoreSettings
     from ducta.core.signing import (
         ED25519_PREFIX,
-        ed25519_sign,
-        ed25519_verify,
+        canonical_hash,
         generate_ed25519_pair,
-        is_pem,
+        sign_digest,
+        verify_digest,
     )
     from ducta.core.stages.compile import STAGE_OPERATIONS, compile_stages, validate_stages
     from ducta.core.stages.errors import StageError
@@ -401,6 +409,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
     from ducta.gate.gateway.source_errors import FileNotReadable, LandError, SourceUnreachable
     from ducta.gate.input import InputLoader
     from ducta.gate.notebook import read_dataset
+    from ducta.gate.output.paths import dataset_location
     from ducta.gate.pandas_io import READERS, PandasExcelReader
     from ducta.gate.sql import validate_predicate
     from ducta.locking import try_lock_fd, unlock_fd
@@ -426,8 +435,10 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
     from ducta.runtime_check import problems as stack_problems
     from ducta.setting.connections import ConnectionSpec, IngestionService, IngestionServiceError
     from ducta.setting.contexts import Context
-    from ducta.setting.dependency_inference import merge_pipeline_depends_on
-    from ducta.setting.environment_compare import compare_environments
+    from ducta.setting.dependency_inference import (
+        merge_pipeline_depends_on,
+        resolve_node_dependencies,
+    )
     from ducta.setting.environments import (
         DEFAULT_ENVIRONMENTS,
         get_base_environment,
@@ -439,7 +450,11 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
     from ducta.setting.problems import Problem as ConfigProblem
     from ducta.setting.problems import parse_problems
     from ducta.setting.project import files as project_files
-    from ducta.setting.project.context import find_nearest_project, load_project_context
+    from ducta.setting.project.context import (
+        absolute_paths,
+        find_nearest_project,
+        load_project_context,
+    )
     from ducta.setting.project.decompile import (
         UNCHANGED,
         canonical,
@@ -456,7 +471,8 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
     )
     from ducta.setting.project.files import load as load_project_file
     from ducta.setting.project.files import load_yaml as load_project_yaml
-    from ducta.setting.project.inspect import ml_plan
+    from ducta.setting.project.graph import project_graph
+    from ducta.setting.project.inspect import ml_plan, resolved_tree
     from ducta.setting.project.loader import (
         CATALOG_DIR,
         CATALOG_FILE,
@@ -493,8 +509,8 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion
         TransformNode,
         json_schema,
     )
-    from ducta.setting.project.wiring import wiring_problems
-    from ducta.setting.workspace import detect_workspace, normalize_workspace_path
+    from ducta.setting.project.validation import node_reads, node_writes
+    from ducta.setting.project.wiring import dependency_notes, wiring_problems
     from ducta.stream.constants import PipelineType
     from ducta.stream.journal import find_run, journal_base, summarize
     from ducta.stream.node_state import derive_node_state, finite_number, node_names
@@ -587,7 +603,6 @@ __all__ = [
     "CATALOG_FILE",
     "catalog_location",
     "ChecksBlock",
-    "compare_environments",
     "compile_checks",
     "compile_project",
     "ConfigProblem",
@@ -595,7 +610,6 @@ __all__ = [
     "decompile",
     "decompile_node",
     "DEFAULT_ENVIRONMENTS",
-    "detect_workspace",
     "effective_node_config",
     "find_nearest_project",
     "find_project_root",
@@ -613,7 +627,6 @@ __all__ = [
     "ModelRef",
     "NODE_TEMPLATES_DIR",
     "normalize_environment",
-    "normalize_workspace_path",
     "other_format",
     "override_diff",
     "parse_problems",
@@ -669,10 +682,7 @@ __all__ = [
     "certificate_dir",
     "diff_certificates",
     "ED25519_PREFIX",
-    "ed25519_sign",
-    "ed25519_verify",
     "find_certificate_dir",
-    "is_pem",
     "iter_certificate_dirs",
     "resolve_signing_key_from_dir",
     "search_environments",
@@ -758,4 +768,17 @@ __all__ = [
     "state",
     "try_lock_fd",
     "unlock_fd",
+    # ── Engine rules a platform calls instead of keeping a copy of them ──
+    "function_source_hash",
+    "resolve_node_dependencies",
+    "canonical_hash",
+    "sign_digest",
+    "verify_digest",
+    "dataset_location",
+    "resolved_tree",
+    "absolute_paths",
+    "project_graph",
+    "dependency_notes",
+    "node_reads",
+    "node_writes",
 ]

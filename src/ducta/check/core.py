@@ -127,10 +127,21 @@ class QualityCheckError(QualityError):
 
 
 class QualityChecksFailed(QualityError):
-    def __init__(self, results: list, dataset_name: str, run_id: Optional[str] = None) -> None:
+    """Error-severity checks failed for *dataset_name*: ``results`` holds every check
+    result, ``report`` the full ``QualityReport`` when there is one."""
+
+    def __init__(
+        self,
+        results: list,
+        dataset_name: str,
+        run_id: Optional[str] = None,
+        report: Any = None,
+    ) -> None:
         self.results = results
         self.dataset_name = dataset_name
         self.run_id = run_id
+        #: The full report, so whoever catches this can show every check, not a count.
+        self.report = report
         super().__init__(
             f"Quality checks failed for '{dataset_name}': {self.errors_count} errors, {self.warnings_count} warnings"
             + (f" (run_id: {run_id})" if run_id else "")
@@ -156,10 +167,18 @@ class QualityChecksFailed(QualityError):
 
 
 class QualityGateBlocked(QualityError):
-    def __init__(self, gate_result: Any, dataset_name: str, run_id: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        gate_result: Any,
+        dataset_name: str,
+        run_id: Optional[str] = None,
+        report: Any = None,
+    ) -> None:
         self.gate_result = gate_result
         self.dataset_name = dataset_name
         self.run_id = run_id
+        #: The report the gate judged: a blocked run shows which checks failed and why.
+        self.report = report
         self.skip_retry: bool = True
         triggered = getattr(gate_result, "triggered_rules", [])
         super().__init__(

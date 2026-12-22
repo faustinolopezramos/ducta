@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import inspect
 from pathlib import Path
@@ -136,6 +137,31 @@ def fingerprint_callable(
 
     _CACHE[cache_key] = dict(record)
     return record
+
+
+def function_source_hash(source: str, function: str) -> Optional[str]:
+    """The ``source_hash`` a run records for the top-level *function* of *source*,
+    computed from the file's text without importing it (None when it is not there).
+
+    The same lines :func:`fingerprint_callable` hashes: from the first decorator, to
+    the end of the block as :func:`inspect.getblock` (so ``inspect.getsource``) reads
+    it, trailing comments of the body included. A platform compares the two to tell a
+    node whose code changed since its last run.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    lines = source.splitlines(keepends=True)
+    found = None
+    # The last definition wins, as in the imported module.
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function:
+            found = node
+    if found is None:
+        return None
+    start = min([d.lineno for d in found.decorator_list] + [found.lineno])
+    return _sha256_text("".join(inspect.getblock(lines[start - 1 :])))
 
 
 def fingerprint_module(module_path: str) -> Dict[str, Any]:

@@ -153,7 +153,7 @@ class MLOpsExecutorIntegration:
             )
 
             self.active_experiment_id = exp.experiment_id
-            logger.info(f"Created MLOps experiment {pipeline_name} (ID: {exp.experiment_id})")
+            logger.debug(f"Created MLOps experiment {pipeline_name} (ID: {exp.experiment_id})")
             return cast(Optional[str], exp.experiment_id)
 
         except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
@@ -241,7 +241,7 @@ class MLOpsExecutorIntegration:
 
             self._stash_previous_fingerprints(experiment_id, pipeline_name, run.run_id)
 
-            logger.info(f"Started MLOps run {pipeline_name} (ID: {run.run_id})")
+            logger.debug(f"Started MLOps run {pipeline_name} (ID: {run.run_id})")
             return cast(Optional[str], run.run_id)
 
         except Exception as e:  # noqa: BLE001 — logged: ML bookkeeping must never fail the run
@@ -427,7 +427,7 @@ class MLOpsExecutorIntegration:
             # End the run
             tracker.end_run(run_id, status)
 
-            logger.info(f"Ended MLOps run {run_id} with status {status.value}")
+            logger.debug(f"Ended MLOps run {run_id} with status {status.value}")
 
             # Clean up
             self.active_run_id = None

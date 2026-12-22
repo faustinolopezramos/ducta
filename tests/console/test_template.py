@@ -134,7 +134,7 @@ class TestAFailedGenerationLeavesNothingBehind:
 
 
 class TestListTemplatesIsPlainStdout:
-    """`--list-templates` went through the logger: every line carried the
+    """The template list went through the logger: every line carried the
     `Ducta: [hh:mm] INFO` prefix and long descriptions were wrapped."""
 
     def test_list_is_printed_without_log_prefix(self, capsys):

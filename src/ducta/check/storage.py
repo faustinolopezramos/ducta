@@ -362,16 +362,23 @@ class FileStorageBackend(StorageBackend):
         # never ran a check. `_dataset_path`/`_reports_dir` still create it
         # (with `parents=True`) the first time something is actually written.
 
-    def _dataset_path(self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME) -> Path:
+    def _dataset_path(
+        self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME, create: bool = True
+    ) -> Path:
+        # create=False for reads: looking for a report must not leave empty folders.
         safe_pipeline = _sanitize_dataset_name(pipeline_name)
         safe_name = _sanitize_dataset_name(dataset_name)
         p = self.base_dir / safe_pipeline / safe_name
-        p.mkdir(parents=True, exist_ok=True)
+        if create:
+            p.mkdir(parents=True, exist_ok=True)
         return p
 
-    def _reports_dir(self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME) -> Path:
-        p = self._dataset_path(dataset_name, pipeline_name) / "reports"
-        p.mkdir(parents=True, exist_ok=True)
+    def _reports_dir(
+        self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME, create: bool = True
+    ) -> Path:
+        p = self._dataset_path(dataset_name, pipeline_name, create) / "reports"
+        if create:
+            p.mkdir(parents=True, exist_ok=True)
         return p
 
     def save_report(self, report, run_id, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
@@ -382,7 +389,8 @@ class FileStorageBackend(StorageBackend):
 
     def load_report(self, run_id, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
         return _read_json_safe(
-            self._reports_dir(dataset_name, pipeline_name) / f"{_sanitize_run_id(run_id)}.json"
+            self._reports_dir(dataset_name, pipeline_name, create=False)
+            / f"{_sanitize_run_id(run_id)}.json"
         )
 
     def save_baseline(self, baseline, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
@@ -392,7 +400,7 @@ class FileStorageBackend(StorageBackend):
 
     def load_baseline(self, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
         return _read_json_tolerant(
-            self._dataset_path(dataset_name, pipeline_name) / "baseline.json"
+            self._dataset_path(dataset_name, pipeline_name, create=False) / "baseline.json"
         )
 
     def save_history(self, history, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
@@ -401,7 +409,9 @@ class FileStorageBackend(StorageBackend):
         )
 
     def load_history(self, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
-        return _read_json_tolerant(self._dataset_path(dataset_name, pipeline_name) / "history.json")
+        return _read_json_tolerant(
+            self._dataset_path(dataset_name, pipeline_name, create=False) / "history.json"
+        )
 
     def append_history(self, dataset_name, metric_entry, pipeline_name=DEFAULT_PIPELINE_NAME):
         _append_json_history(
@@ -417,7 +427,7 @@ class FileStorageBackend(StorageBackend):
 
     def load_gate_result(self, run_id, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
         p = (
-            self._dataset_path(dataset_name, pipeline_name)
+            self._dataset_path(dataset_name, pipeline_name, create=False)
             / "gate_results"
             / f"{_sanitize_run_id(run_id)}.json"
         )
@@ -427,7 +437,10 @@ class FileStorageBackend(StorageBackend):
         self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME
     ) -> List[str]:
         try:
-            return [f.stem for f in self._reports_dir(dataset_name, pipeline_name).glob("*.json")]
+            return [
+                f.stem
+                for f in self._reports_dir(dataset_name, pipeline_name, create=False).glob("*.json")
+            ]
         except Exception:  # noqa: BLE001 — falls back: quality history is best-effort
             return []
 
@@ -436,7 +449,7 @@ class FileStorageBackend(StorageBackend):
     ) -> List[str]:
         try:
             files = sorted(
-                self._reports_dir(dataset_name, pipeline_name).glob("*.json"),
+                self._reports_dir(dataset_name, pipeline_name, create=False).glob("*.json"),
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )
@@ -448,7 +461,10 @@ class FileStorageBackend(StorageBackend):
         self, run_id: str, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME
     ) -> bool:
         """Delete a stored report. Returns False if it didn't exist."""
-        path = self._reports_dir(dataset_name, pipeline_name) / f"{_sanitize_run_id(run_id)}.json"
+        path = (
+            self._reports_dir(dataset_name, pipeline_name, create=False)
+            / f"{_sanitize_run_id(run_id)}.json"
+        )
         if not path.exists():
             return False
         path.unlink()
@@ -541,17 +557,22 @@ class ContextAwareStorageBackend(StorageBackend):
             self._root = Path(base_path)
             self._base_io._prepare_local_directory(str(self._root))
 
-    def _dataset_dir(self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME) -> Path:
+    def _dataset_dir(
+        self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME, create: bool = True
+    ) -> Path:
+        # create=False for reads: looking for a report must not leave empty folders.
         safe_pipeline = _sanitize_dataset_name(pipeline_name)
         safe = _sanitize_dataset_name(dataset_name)
         p = self._root / safe_pipeline / safe
-        if not self._is_cloud_path(str(self._root)):
+        if create and not self._is_cloud_path(str(self._root)):
             self._base_io._prepare_local_directory(str(p))
         return cast(Path, p)  # a _CloudPath on cloud storage: it answers like a Path
 
-    def _reports_dir(self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME) -> Path:
-        p = self._dataset_dir(dataset_name, pipeline_name) / "reports"
-        if not self._is_cloud_path(str(self._root)):
+    def _reports_dir(
+        self, dataset_name: str, pipeline_name: str = DEFAULT_PIPELINE_NAME, create: bool = True
+    ) -> Path:
+        p = self._dataset_dir(dataset_name, pipeline_name, create) / "reports"
+        if create and not self._is_cloud_path(str(self._root)):
             self._base_io._prepare_local_directory(str(p))
         return p
 
@@ -661,11 +682,12 @@ class ContextAwareStorageBackend(StorageBackend):
     def load_report(self, run_id, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
         if self.format == "json":
             return _read_json_safe(
-                self._reports_dir(dataset_name, pipeline_name) / f"{_sanitize_run_id(run_id)}.json"
+                self._reports_dir(dataset_name, pipeline_name, create=False)
+                / f"{_sanitize_run_id(run_id)}.json"
             )
         else:
             records = self._read_with_io(
-                self._reports_dir(dataset_name, pipeline_name)
+                self._reports_dir(dataset_name, pipeline_name, create=False)
                 / f"{_sanitize_run_id(run_id)}.{self.format}"
             )
             if records and len(records) > 0:
@@ -698,11 +720,12 @@ class ContextAwareStorageBackend(StorageBackend):
     def load_baseline(self, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
         if self.format == "json":
             return _read_json_tolerant(
-                self._dataset_dir(dataset_name, pipeline_name) / "baseline.json"
+                self._dataset_dir(dataset_name, pipeline_name, create=False) / "baseline.json"
             )
         else:
             records = self._read_with_io(
-                self._dataset_dir(dataset_name, pipeline_name) / f"baseline.{self.format}",
+                self._dataset_dir(dataset_name, pipeline_name, create=False)
+                / f"baseline.{self.format}",
                 strict=True,
             )
             if records is not None:
@@ -723,11 +746,12 @@ class ContextAwareStorageBackend(StorageBackend):
     def load_history(self, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
         if self.format == "json":
             return _read_json_tolerant(
-                self._dataset_dir(dataset_name, pipeline_name) / "history.json"
+                self._dataset_dir(dataset_name, pipeline_name, create=False) / "history.json"
             )
         else:
             records = self._read_with_io(
-                self._dataset_dir(dataset_name, pipeline_name) / f"history.{self.format}",
+                self._dataset_dir(dataset_name, pipeline_name, create=False)
+                / f"history.{self.format}",
                 strict=True,
             )
             return None if records is None else [_decode_history_entry(r) for r in records]
@@ -789,12 +813,12 @@ class ContextAwareStorageBackend(StorageBackend):
     def load_gate_result(self, run_id, dataset_name, pipeline_name=DEFAULT_PIPELINE_NAME):
         if self.format == "json":
             return _read_json_safe(
-                self._dataset_dir(dataset_name, pipeline_name)
+                self._dataset_dir(dataset_name, pipeline_name, create=False)
                 / "gate_results"
                 / f"{_sanitize_run_id(run_id)}.json"
             )
         else:
-            d = self._dataset_dir(dataset_name, pipeline_name) / "gate_results"
+            d = self._dataset_dir(dataset_name, pipeline_name, create=False) / "gate_results"
             records = self._read_with_io(d / f"{_sanitize_run_id(run_id)}.{self.format}")
             if records and len(records) > 0:
                 result = records[0]
@@ -815,7 +839,7 @@ class ContextAwareStorageBackend(StorageBackend):
             )
             return []
         try:
-            reports_dir = self._reports_dir(dataset_name, pipeline_name)
+            reports_dir = self._reports_dir(dataset_name, pipeline_name, create=False)
             return sorted(f.stem for f in reports_dir.glob(f"*.{self.format}"))
         except Exception as e:  # noqa: BLE001 — logged: quality history is best-effort
             logger.debug(f"Failed to list reports for '{dataset_name}': {e}")
@@ -833,7 +857,7 @@ class ContextAwareStorageBackend(StorageBackend):
         if self._is_cloud_path(str(self._root)):
             return self.list_reports(dataset_name, pipeline_name)
         try:
-            reports_dir = self._reports_dir(dataset_name, pipeline_name)
+            reports_dir = self._reports_dir(dataset_name, pipeline_name, create=False)
             files = sorted(
                 reports_dir.glob(f"*.{self.format}"),
                 key=lambda p: p.stat().st_mtime,
@@ -854,7 +878,7 @@ class ContextAwareStorageBackend(StorageBackend):
             )
             return False
         path = (
-            self._reports_dir(dataset_name, pipeline_name)
+            self._reports_dir(dataset_name, pipeline_name, create=False)
             / f"{_sanitize_run_id(run_id)}.{self.format}"
         )
         if not path.exists():

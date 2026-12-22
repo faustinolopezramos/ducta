@@ -29,7 +29,7 @@ Always start with `ducta config validate --env ENV --output-format json`.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| "No Ducta project" / no `ducta.yaml` found | running outside the project | `cd` into it, or `--base-path` (`--config` for `ducta stream`) |
+| "No Ducta project" / no `ducta.yaml` found | running outside the project | `cd` into it, or `--base-path` |
 | `unknown key 'X' — did you mean 'Y'?` | typo or key in the wrong place | apply `fix.replace`; check `ducta config schema` for where the key belongs |
 | "reads 'X', which is not in the catalog" | dataset not declared, or misspelled | declare it once in the catalog, or use the suggested name |
 | "Environment 'prdo' is not declared in ducta.yaml. Did you mean 'prod'?", exit 3 | `--env` mistyped: a name close to a declared environment is refused | use the suggested name; a name like no declared one (`ci`, `sandbox_<you>`) runs the base project with a warning |
@@ -79,7 +79,7 @@ Always start with `ducta config validate --env ENV --output-format json`.
 | unknown profile | define it in `settings.quality.profiles` or `quality/profiles.yaml` |
 | custom check not found | add its module to `settings.quality.extensions`; the web server never imports them |
 | gate too strict in dev | relax it in `environments.dev`, keep prod strict |
-| reports not found | `ducta quality report --dataset D --env ENV --pipeline P` (reports are per pipeline) |
+| reports not found | `ducta quality report --dataset D --env ENV`: D is the dataset a node writes or the node's name; every pipeline is searched (`-p` narrows) |
 
 ## Ingestion
 

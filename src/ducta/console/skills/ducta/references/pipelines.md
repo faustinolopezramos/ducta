@@ -7,7 +7,7 @@ One file per pipeline under `pipelines/`; **the file name is the pipeline name**
 # pipelines/etl.yaml
 description: Orders to daily totals
 requires_dates: true                 # default true: runs need --start-date/--end-date
-depends_on: [bronze.sales]           # pipelines that must run first
+# depends_on: only for an order no dataset shows (a pipeline writing what this one reads runs first)
 nodes:
   clean:
     run: pipelines.etl:clean         # module:function, imported from the project root
@@ -43,7 +43,7 @@ def daily(orders: DataFrame) -> DataFrame:
 | `nodes` | the nodes, by name |
 | `type` | optional — deduced from the nodes: only streams `streaming`, streams + others `hybrid`, a node with `ml_stage`/`model` `ml`, else `batch`. Declared, it must run the nodes (`batch` with a stream node is an error) |
 | `requires_dates` | `true` (default) — set `false` for pipelines that process everything |
-| `depends_on` | pipelines to run before this one (a chain); with `reuse_if_materialized: true` an upstream whose outputs are still valid is skipped |
+| `depends_on` | pipelines to run before this one (a chain) when no dataset shows it — one that reads a dataset another pipeline writes runs it first without it (not a stream's: a stream never completes); with `reuse_if_materialized: true` an upstream whose outputs are still valid is skipped |
 | `spark_config` | Spark settings for this pipeline only |
 | `split`, `hyperparams`, `hyperparams_config`, `model_version` | ML — see [mlops](mlops.md) |
 | `extends`, `params` | build on a template — see [project-format](project-format.md) |
@@ -79,7 +79,12 @@ Rules the validator enforces:
   that declares them or takes `**kwargs`.
 - A dataset is written by one node only.
 - No cycles — through data, `after`, or `depends_on`.
-- Order comes from the data: nodes with no path between them run in parallel.
+- Order comes from the data: nodes with no path between them run in parallel. A
+  stream's named `input` and its `lookups` count: it starts after the node writing them,
+  and a pipeline whose stream looks up another pipeline's tables runs that one first.
+  `after`/`depends_on` are only for an order no dataset shows; `ducta check` notes one
+  the data already implies (`Dependencies:`), and `ducta config graph` shows every edge
+  and why.
 - Connect nodes by **dataset name, never by path** — streams too (below). `ducta check`
   warns (`Wiring:`) about a dataset no node writes and that has no path of its own,
   naming the closest one that is written.

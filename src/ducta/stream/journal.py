@@ -239,6 +239,8 @@ def find_run(
     run_id: Optional[str] = None,
     api_execution_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
+    """The journaled run of *pipeline* under *base* with this *run_id* or
+    *api_execution_id* (newest first), or None."""
     for run in iter_runs(base, pipeline):
         if run_id and run.get("run_id") == run_id:
             return run

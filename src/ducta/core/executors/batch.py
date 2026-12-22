@@ -148,7 +148,7 @@ class BatchExecutor(BaseExecutor):
             try:
                 self._execute_atomic_node(node_name, start_date, end_date, ml_info)
             except MissingDependencyError as e:
-                logger.warning("Node '{}' skipped (missing dependencies): {}", node_name, e)
+                logger.warning("Node '{}' skipped (missing inputs): {}", node_name, e)
                 self._skipped_atomic_node = {"node": node_name, "reason": str(e)}
         else:
             pipeline_nodes = extract_pipeline_nodes(pipeline)

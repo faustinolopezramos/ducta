@@ -1,6 +1,7 @@
 # Ducta's public API (`import ducta`): one name per line. Within a minor release a
 # name may be added, never removed or renamed (tests/test_public_api.py).
 __version__
+absolute_paths
 apply_environment
 atomic_write_bytes
 atomic_write_json
@@ -8,6 +9,7 @@ atomic_write_text
 build_certificate
 candidate_runs_dirs
 canonical
+canonical_hash
 CATALOG_DIR
 catalog_dir_files
 CATALOG_FILE
@@ -20,7 +22,6 @@ CheckResult
 ChecksBlock
 ColumnProfile
 COMMON_CHECK_PARAMS
-compare_environments
 compile_checks
 compile_project
 compile_stages
@@ -33,6 +34,7 @@ Context
 CoreSettings
 DatabaseSpec
 DataError
+dataset_location
 dataset_producers
 DatasetProfile
 decompile
@@ -40,16 +42,14 @@ decompile_node
 DEFAULT_ENVIRONMENTS
 DEFAULT_REGISTRY_PATH
 DEFAULT_TRACKING_PATH
+dependency_notes
 DependencyCycleError
 derive_node_state
 detect_stack
-detect_workspace
 DFAdapter
 diff_certificates
 DuctaError
 ED25519_PREFIX
-ed25519_sign
-ed25519_verify
 effective_node_config
 engine_errors
 ENGINES
@@ -68,6 +68,7 @@ find_run
 find_secrets
 finite_number
 first_difference
+function_source_hash
 generate_ed25519_pair
 get_base_environment
 get_context_value
@@ -81,7 +82,6 @@ InputLoader
 INTENTS_DIR
 IOManagerError
 is_metadata_host
-is_pem
 iter_certificate_dirs
 journal_base
 json_schema
@@ -108,14 +108,15 @@ ModelValidationError
 new_sweep_id
 node_id_var
 node_names
+node_reads
 NODE_STATUS_RE
 NODE_TEMPLATES_DIR
+node_writes
 NodeCommand
 NodeExecutionError
 NodeNotFoundError
 NodeTimeoutError
 normalize_environment
-normalize_workspace_path
 other_format
 override_diff
 PandasExcelReader
@@ -140,6 +141,7 @@ Project
 PROJECT_FILE
 project_file
 project_files
+project_graph
 ProjectConfigError
 PromotionPolicy
 QUALITY_CHECKS_REGISTRY
@@ -168,7 +170,9 @@ register_writer
 reproduction_window
 reserve_env
 resolve_model
+resolve_node_dependencies
 resolve_signing_key_from_dir
+resolved_tree
 RETRAIN_ATTR
 RichLoggerManager
 RUN_ID_ATTR
@@ -186,6 +190,7 @@ SecurityValidator
 ServingError
 set_reporter
 sign_certificate_file
+sign_digest
 SIGNER_ENV
 SourceUnreachable
 stack_problems
@@ -214,6 +219,7 @@ validate_stages
 ValidationPhaseRunner
 verify_certificate
 verify_certificate_data
+verify_digest
 visible_in
 wiring_problems
 WriterFactory

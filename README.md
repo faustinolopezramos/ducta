@@ -377,8 +377,8 @@ evidence later.** Details, and the mistakes to avoid:
 | `required` | written | the run fails | optional |
 | `signed` | written and signed | the run fails | required — preflight fails without it |
 
-`ducta template --evidence-level signed …` writes the choice into a new
-project. The level is recorded inside the certificate, so a `signed`
+`settings.evidence_level` in `ducta.yaml` holds the choice (a new project
+starts at `record`). The level is recorded inside the certificate, so a `signed`
 certificate is held to it later: verifying one without the key reports
 integrity only and exits non-zero until the signature is checked.
 

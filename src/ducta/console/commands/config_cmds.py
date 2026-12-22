@@ -81,7 +81,7 @@ def _handle_list_pipelines(parsed_args, config_manager: ConfigManager) -> int:
         output_format = getattr(parsed_args, "output_format", "table")
 
         context_init = execution.ContextInitializer(config_manager)
-        context = context_init.initialize(env)
+        context = context_init.initialize(env, quiet=True)
         from ducta.core import PipelineExecutor
 
         exec_obj = PipelineExecutor(context)
@@ -158,24 +158,50 @@ def _log_preflight_report(name: str, report, prefix: str = "") -> None:
         counts.append(f"{len(report.warnings)} warning(s)")
     marker = "✗" if report.errors else ("!" if report.warnings else "✓")
     detail = f" — {', '.join(counts)}" if counts else ""
-    logger.info("{} {}{}{}", marker, prefix, name, detail)
+    # At their own level: an error read as INFO, the same colour as "✓ etl".
+    log = logger.error if report.errors else (logger.warning if report.warnings else logger.info)
+    log("{} {}{}{}", marker, prefix, name, detail)
     for err in report.errors:
-        logger.info("    error    {}", err)
+        logger.error("    {}", err)
     for warn in report.warnings:
-        logger.info("    warning  {}", warn)
+        logger.warning("    {}", warn)
 
 
 def _environment_warnings(context: Any = None) -> List[str]:
     """Version combinations known to fail and, for a local project, the Spark defaults
     it leaves unset that change results. ``context`` is None when the project did not load.
     """
-    from ducta.runtime_check import config_warnings, stack_warnings
+    from ducta.runtime_check import _version, config_warnings, stack_warnings
 
     found = list(stack_warnings())
     if context is not None and str(getattr(context, "execution_mode", "")).lower() == "local":
         global_config = getattr(context, "global_config", None) or {}
+        if _uses_spark(context, global_config) and not _version("pyspark"):
+            # `check` reads no data, so it passed; `start` then failed on the first read.
+            found.append(
+                "PySpark is not installed, and this project runs on Spark: `ducta start` "
+                "will fail. Install it: pip install 'ducta[spark]'."
+            )
         found.extend(config_warnings(global_config.get("spark_config") or {}))
     return found
+
+
+def _uses_spark(context: Any, global_config: Dict[str, Any]) -> bool:
+    """Whether any dataset runs on Spark (the default engine), or any node is a stream."""
+    default = str(global_config.get("engine") or "spark")
+    for config in (
+        getattr(context, "input_config", None) or {},
+        getattr(context, "output_config", None) or {},
+    ):
+        for entry in config.values():
+            if isinstance(entry, dict) and str(entry.get("engine") or default) == "spark":
+                return True
+    from ducta.setting.dependency_inference import is_streaming_node
+
+    nodes = getattr(context, "nodes_config", None) or {}
+    return any(is_streaming_node(cfg or {}) for cfg in nodes.values()) or (
+        default == "spark" and not (getattr(context, "input_config", None) or {})
+    )
 
 
 def _governance_problems() -> list:
@@ -193,16 +219,16 @@ def _governance_problems() -> list:
 
 def _wiring_problems() -> list:
     """Connections and checks that load but probably do not do what was meant (a dataset
-    read that nothing writes, a check naming a column the dataset does not declare...):
-    warnings, never a reason to fail. Empty when the project in the working directory
+    read that nothing writes, a check naming a column the dataset does not declare, an
+    `after` the data already implies...): warnings and notes, never a reason to fail. Empty when the project in the working directory
     does not load as a v2 project."""
     try:
         from ducta.setting.project.loader import validate_project
         from ducta.setting.project.quality_advice import quality_problems
-        from ducta.setting.project.wiring import wiring_problems
+        from ducta.setting.project.wiring import dependency_notes, wiring_problems
 
         project = validate_project(Path.cwd())
-        return wiring_problems(project) + quality_problems(project)
+        return wiring_problems(project) + quality_problems(project) + dependency_notes(project)
     except Exception:  # noqa: BLE001 — config problems are reported on their own
         return []
 
@@ -269,7 +295,8 @@ def _validation_document(
         "environment": _environment_warnings(context),
         # Owners, contracts and personal data the project leaves undeclared: advice.
         "governance": [p.to_dict() for p in _governance_problems()] if error is None else [],
-        # Connections that load but read nothing, or a type its nodes do not need.
+        # Connections that load but read nothing, or a type its nodes do not need; and
+        # `after`/`depends_on` the data already implies, or does not back (source graph).
         "wiring": [p.to_dict() for p in _wiring_problems()] if error is None else [],
     }
 
@@ -318,8 +345,9 @@ def _handle_validate(parsed_args, config_manager: ConfigManager) -> int:
             (logger.warning if level == "warning" else logger.info)("Governance: {}", line)
         for problem in _wiring_problems():
             where = f"{problem.file}:{problem.line}" if problem.line else problem.file
-            label = "Quality" if problem.source == "quality" else "Wiring"
-            logger.warning("{}: {} {}", label, where or "?", problem.message)
+            label = {"quality": "Quality", "graph": "Dependencies"}.get(problem.source, "Wiring")
+            log = logger.info if problem.severity == "info" else logger.warning
+            log("{}: {} {}", label, where or "?", problem.message)
 
         total_errors = 0
         for name in sorted(reports):
@@ -401,11 +429,12 @@ def _handle_schema(parsed_args) -> int:
     return ExitCode.SUCCESS.value
 
 
-_INSPECT_COMMANDS = ("show", "explain", "diff", "convert")
+_INSPECT_COMMANDS = ("show", "explain", "diff", "graph", "convert")
 
 
 def _handle_inspect(cmd: str, parsed_args, config_manager: ConfigManager) -> int:
-    """``show`` / ``explain`` / ``diff`` / ``convert``: what the project resolves to."""
+    """``show`` / ``explain`` / ``diff`` / ``graph`` / ``convert``: what the project
+    resolves to."""
     from ducta.setting.project.loader import ProjectConfigError
 
     assert config_manager.project_root is not None  # ConfigManager requires a project
@@ -417,6 +446,8 @@ def _handle_inspect(cmd: str, parsed_args, config_manager: ConfigManager) -> int
             return _explain(root, parsed_args)
         if cmd == "diff":
             return _diff(root, parsed_args)
+        if cmd == "graph":
+            return _graph(root, parsed_args)
         return _convert(root, parsed_args)
     except ProjectConfigError as e:
         for problem in e.problems:
@@ -426,6 +457,51 @@ def _handle_inspect(cmd: str, parsed_args, config_manager: ConfigManager) -> int
 
 def _env(value: Optional[str]) -> Optional[str]:
     return None if value in (None, "base") else value
+
+
+def _graph(root: Path, parsed_args) -> int:
+    """``config graph``: what waits for what, declared or deduced, and the chain."""
+    import difflib
+
+    from ducta.setting.project.graph import project_graph
+    from ducta.setting.project.loader import validate_project
+
+    project = validate_project(root, _env(getattr(parsed_args, "env", None)))
+    target = getattr(parsed_args, "pipeline", None)
+    if target and target not in project.pipelines:
+        close = difflib.get_close_matches(target, list(project.pipelines), n=1)
+        hint = f" — did you mean '{close[0]}'?" if close else ""
+        logger.error("No pipeline '{}'{}", target, hint)
+        return ExitCode.VALIDATION_ERROR.value
+    data = project_graph(project, target)
+    if getattr(parsed_args, "output_format", "rich") == "json":
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return ExitCode.SUCCESS.value
+    for name, pipeline in data["pipelines"].items():
+        print(name)
+        for edge in pipeline["depends_on"]:
+            verb = "reads live" if edge["live"] and not edge["declared"] else "runs after"
+            print(f"  {verb}  {edge['source']}  ({_why(edge)})")
+        for node, edges in pipeline["nodes"].items():
+            print(f"  · {node}")
+            for edge in edges:
+                print(f"      after {edge['source']}  ({_why(edge)})")
+        if target:
+            print(f"\n`ducta start --pipeline {name}` runs: {' → '.join(pipeline['chain'])}")
+    return ExitCode.SUCCESS.value
+
+
+def _why(edge: Dict[str, Any]) -> str:
+    """Why an edge exists, in a few words: declared, deduced from datasets, live."""
+    datasets = ", ".join(edge["datasets"])
+    if edge["live"]:
+        said = f"a stream writes {datasets}: not run first"
+        return f"declared; {said}" if edge["declared"] else said
+    if edge["declared"] and edge["inferred"]:
+        return f"declared, and deduced from {datasets}"
+    if edge["inferred"]:
+        return f"deduced from {datasets}"
+    return "declared"
 
 
 def _show(root: Path, parsed_args) -> int:

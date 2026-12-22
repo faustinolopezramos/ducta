@@ -30,6 +30,13 @@ from ducta.console.config import ConfigManager
 from ducta.console.core import CLIConfig, ExitCode
 
 
+def _sweep_runs_command(sweep_id: str, pipeline: Optional[str], env: Optional[str]) -> str:
+    """The command that lists the runs of one sweep or search."""
+    return f"ducta experiment runs {pipeline or '<experiment>'} --sweep {sweep_id}" + (
+        f" -e {env}" if env else ""
+    )
+
+
 def _trial_outcome(future, payload: Dict[str, Any]) -> Dict[str, Any]:
     """A worker's answer, or a failed trial when the worker process died."""
     try:
@@ -90,14 +97,26 @@ class ExecutionCommands:
         self._config_manager = value
 
     def handle_start(self, parsed_args) -> int:
-        if getattr(parsed_args, "reuse_upstream", False) and getattr(
-            parsed_args, "rerun_all", False
-        ):
-            logger.error("--reuse-upstream and --rerun-all are mutually exclusive")
+        chain_flags = [
+            flag
+            for flag, attr in (
+                ("--only", "only"),
+                ("--reuse-upstream", "reuse_upstream"),
+                ("--rerun-all", "rerun_all"),
+            )
+            if getattr(parsed_args, attr, False)
+        ]
+        if len(chain_flags) > 1:
+            logger.error("{} are mutually exclusive", " and ".join(chain_flags))
             return ExitCode.VALIDATION_ERROR.value
+        if getattr(parsed_args, "node", None) and chain_flags:
+            logger.warning(
+                "{} has no effect with --node: it runs that node only, "
+                "the pipelines before it are not run",
+                chain_flags[0],
+            )
 
         self.config = self._parse_config(parsed_args)
-        logger.info("Starting Ducta pipeline execution")
 
         self.config_manager = ConfigManager(
             base_path=getattr(parsed_args, "base_path", self.config.base_path),
@@ -173,6 +192,7 @@ class ExecutionCommands:
             ),
             reuse_upstream=getattr(parsed_args, "reuse_upstream", False),
             rerun_all=getattr(parsed_args, "rerun_all", False),
+            only=getattr(parsed_args, "only", False),
         )
 
     def _try_print_header(self) -> None:
@@ -239,6 +259,38 @@ class ExecutionCommands:
         if self.config.end_date:
             logger.info("  End date: {}", self.config.end_date)
         logger.success("DRY-RUN completed successfully — no actual execution performed")
+
+    def _report_dry_run_chain(self, exec_obj) -> None:
+        """What ``ducta start`` would run with these options: the chain, what it reuses."""
+        try:
+            plan = exec_obj.plan_pipeline_chain(
+                self.config.pipeline,
+                self.config.node,
+                self.config.start_date,
+                self.config.end_date,
+                reuse_upstream=self.config.reuse_upstream,
+                rerun_all=self.config.rerun_all,
+                only=self.config.only,
+            )
+        except Exception as e:  # noqa: BLE001 — logged: the dry run still reports the rest
+            logger.warning("Could not work out the pipeline chain: {}", e)
+            return
+        if self.config.node:
+            logger.info(
+                "  Would run: node '{}' only (--node); the pipelines before it are not run",
+                self.config.node,
+            )
+            return
+        if self.config.only:
+            logger.info(
+                "  Would run: '{}' only (--only); the pipelines before it are not run",
+                self.config.pipeline,
+            )
+            return
+        logger.info("  Would run: {}", " → ".join(name for name, action in plan if action == "run"))
+        reused = [name for name, action in plan if action == "reuse"]
+        if reused:
+            logger.info("  Reused (up to date): {}", ", ".join(reused))
 
     def _handle_validate_only(self, context_init) -> int:
         """``--validate-only``: check the configuration without executing it.
@@ -318,6 +370,70 @@ class ExecutionCommands:
                 logger.exception("Full traceback:")
             return ExitCode.GENERAL_ERROR.value
 
+    @staticmethod
+    def _spark_missing(context: Any) -> bool:
+        """Say once, before anything runs, that this project needs PySpark and it is not here.
+
+        The run used to start, fail on the first read, write a "failed" certificate and
+        print the same "PySpark is not installed" four times."""
+        from ducta.console.commands.config_cmds import _uses_spark
+        from ducta.runtime_check import _version
+
+        if str(getattr(context, "execution_mode", "")).lower() != "local" or _version("pyspark"):
+            return False
+        if not _uses_spark(context, getattr(context, "global_config", None) or {}):
+            return False
+        logger.error(
+            "PySpark is not installed, and this project runs on Spark: "
+            "pip install 'ducta[spark]'. Nothing was run."
+        )
+        return True
+
+    def _serving_model_missing(self, exec_obj) -> bool:
+        """Say before Spark starts that a model this run scores with is not in the registry.
+
+        ``check`` already warned, but ``start`` started Spark, read and checked the
+        input, then failed and printed the error three times. Not when an earlier
+        pipeline of the chain runs first: it may be the one that registers the model.
+        """
+        pipeline = self.config.pipeline
+        try:
+            from ducta.core.preflight import missing_serving_models
+
+            steps = exec_obj.plan_pipeline_chain(
+                pipeline,
+                node_name=self.config.node,
+                start_date=self.config.start_date,
+                end_date=self.config.end_date,
+                only=bool(getattr(self.config, "only", False)),
+            )
+            if any(name != pipeline and action == "run" for name, action in steps):
+                return False
+            nodes = (
+                [self.config.node]
+                if self.config.node
+                else list(exec_obj.get_pipeline_info(pipeline).get("nodes") or [])
+            )
+            missing = missing_serving_models(exec_obj.context, nodes)
+        except Exception as e:  # noqa: BLE001 — the run itself reports a missing model
+            logger.debug("Could not check the serving models before the run: {}", e)
+            return False
+        if not missing:
+            return False
+        for problem in missing:
+            logger.error(problem)
+        retrain = (
+            (getattr(exec_obj.context, "pipelines_config", None) or {}).get(pipeline) or {}
+        ).get("retrain") or {}
+        trainer = retrain.get("run") if isinstance(retrain, dict) else None
+        env = getattr(self.config, "env", None)
+        if trainer:
+            logger.info(
+                "  train it first: ducta start{} -p {}", f" -e {env}" if env else "", trainer
+            )
+        logger.error("Nothing was run.")
+        return True
+
     def _node_is_known(self, exec_obj) -> bool:
         """``--node`` names a node the project defines; say so and which, when not.
 
@@ -363,6 +479,7 @@ class ExecutionCommands:
             self._report_dry_run(
                 pipeline_info, f"DRY-RUN: Pipeline '{self.config.pipeline}' configuration"
             )
+            self._report_dry_run_chain(exec_obj)
             return ExitCode.SUCCESS.value
         except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Dry-run error: {}", e)
@@ -387,6 +504,12 @@ class ExecutionCommands:
 
         if self.config.node and not self._node_is_known(exec_obj):
             return ExitCode.VALIDATION_ERROR.value
+
+        if self._spark_missing(context):
+            return ExitCode.CONFIGURATION_ERROR.value
+
+        if self._serving_model_missing(exec_obj):
+            return ExitCode.CONFIGURATION_ERROR.value
 
         base_hyperparams: Optional[Dict[str, Any]] = None
         if self.config.hyperparams:
@@ -420,6 +543,7 @@ class ExecutionCommands:
                 execution_mode=self.config.execution_mode,
                 reuse_upstream=self.config.reuse_upstream,
                 rerun_all=self.config.rerun_all,
+                only=self.config.only,
             )
         except Exception as e:
             if not view.is_compact():
@@ -463,7 +587,41 @@ class ExecutionCommands:
         outcome = report_run_outcome(
             result, pipeline=self.config.pipeline, elapsed=time.monotonic() - started
         )
+        if result.skipped and (self.config.node or self.config.only):
+            self._hint_missing_writers(exec_obj.context, result.skipped)
         return streams_code or outcome
+
+    def _hint_missing_writers(self, context: Any, skipped: Dict[str, str]) -> None:
+        """Say who writes what a ``--node``/``--only`` run found missing.
+
+        Those runs do not run what comes before, so an input nobody wrote yet
+        skips the node; the skip reason names the input, not how to get it."""
+        from ducta.setting.dependency_inference import dataset_writers, extract_input_keys
+
+        nodes_config = getattr(context, "nodes_config", None) or {}
+        writers = dataset_writers(getattr(context, "pipelines_config", None) or {}, nodes_config)
+        flag = f"--node {self.config.node}" if self.config.node else "--only"
+        for node, reason in skipped.items():
+            inputs = extract_input_keys(nodes_config.get(node) or {}, node=node)
+            missing = [key for key in inputs if key in str(reason)] or inputs
+            for key in missing:
+                for pipeline, writer in writers.get(key, []):
+                    if writer == node:
+                        continue
+                    if pipeline == self.config.pipeline:
+                        run = f"ducta start -p {pipeline} -n {writer}"
+                    else:
+                        run = f"ducta start -p {pipeline}"
+                    logger.info(
+                        "'{}' reads '{}', written by node '{}' of pipeline '{}': "
+                        "run `{}` first, or drop {}.",
+                        node,
+                        key,
+                        writer,
+                        pipeline,
+                        run,
+                        flag,
+                    )
 
     @staticmethod
     def _output_names(exec_obj, nodes: List[str]) -> List[str]:
@@ -561,7 +719,13 @@ class ExecutionCommands:
                             len(combos),
                             outcome["metrics"] or "no metrics logged",
                         )
-                return self._report_sweep_result(sweep_id, len(combos), failures)
+                return self._report_sweep_result(
+                    sweep_id,
+                    len(combos),
+                    failures,
+                    self.config.pipeline,
+                    getattr(self.config, "env", None),
+                )
 
         failures = 0
         scored: List[Tuple[int, Dict[str, Any], Dict[str, float]]] = []
@@ -585,7 +749,13 @@ class ExecutionCommands:
                 logger.error("Sweep run {}/{} failed: {}", index, len(combos), e)
 
         self._report_best_trial(scored, *ranking)
-        return self._report_sweep_result(sweep_id, len(combos), failures)
+        return self._report_sweep_result(
+            sweep_id,
+            len(combos),
+            failures,
+            self.config.pipeline,
+            getattr(self.config, "env", None),
+        )
 
     def _sweep_ranking(self, exec_obj) -> Any:
         """``(metric, direction)`` to rank the sweep's runs by — ``(None, None)`` when no
@@ -657,15 +827,21 @@ class ExecutionCommands:
         )
 
     @staticmethod
-    def _report_sweep_result(sweep_id: str, total: int, failures: int) -> int:
+    def _report_sweep_result(
+        sweep_id: str,
+        total: int,
+        failures: int,
+        pipeline: Optional[str] = None,
+        env: Optional[str] = None,
+    ) -> int:
         """Final sweep summary and exit code, shared by the sequential and
         parallel paths so both report identically."""
         logger.info(
-            "Sweep {} finished: {}/{} run(s) succeeded. Compare runs in the experiment tracker filtering by tag sweep_id={}",
+            "Sweep {} finished: {}/{} run(s) succeeded. Compare them: {}",
             sweep_id,
             total - failures,
             total,
-            sweep_id,
+            _sweep_runs_command(sweep_id, pipeline, env),
         )
         if failures:
             logger.error("Sweep completed with {} failed run(s)", failures)
@@ -810,6 +986,18 @@ class ExecutionCommands:
                 hyperparams=hyperparams,
             )
 
+        # Trial 1 has nothing to reuse yet and must build the prefix. From trial 2 on
+        # only the training nodes (and what reads them) run again: the nodes before
+        # them get the same input and no hyperparameter, so their outputs stand.
+        node_names = (
+            self._trial_nodes(exec_obj) if trial_index > 1 and not self.config.node else None
+        )
+        if node_names and trial_index == 2:
+            logger.info(
+                "Trials 2 and later run {} and reuse the outputs of the nodes before it "
+                "(--no-sweep-reuse recomputes every node)",
+                ", ".join(node_names),
+            )
         return exec_obj.run_pipeline_chain(
             pipeline_name=self.config.pipeline,
             node_name=self.config.node,
@@ -817,10 +1005,43 @@ class ExecutionCommands:
             end_date=self.config.end_date,
             model_version=self.config.model_version,
             hyperparams=hyperparams,
-            # Trial 1 has nothing to reuse yet and must build the prefix.
             reuse_upstream=trial_index > 1,
             rerun_all=False,
+            node_names=node_names,
+            only=self.config.only,
         )
+
+    def _trial_nodes(self, exec_obj) -> Optional[List[str]]:
+        """The training nodes of the pipeline and everything downstream of them.
+
+        None (run every node) when no node is ``ml_stage: training``: then there is
+        no telling which nodes the hyperparameters reach.
+        """
+        try:
+            from ducta.core.dependency_resolver import DependencyResolver
+
+            nodes = list(exec_obj.get_pipeline_info(self.config.pipeline).get("nodes") or [])
+            configs = getattr(exec_obj.context, "nodes_config", {}) or {}
+            node_configs = {n: (configs.get(n) or {}) for n in nodes}
+            selected = {
+                n for n, cfg in node_configs.items() if str(cfg.get("ml_stage") or "") == "training"
+            }
+            if not selected or selected == set(nodes):
+                return None
+            # node -> the nodes that depend on it
+            dependents = DependencyResolver.build_dependency_graph(nodes, node_configs)
+            pending = list(selected)
+            while pending:
+                for child in dependents.get(pending.pop(), ()):
+                    if child not in selected:
+                        selected.add(child)
+                        pending.append(child)
+            if selected == set(nodes):
+                return None
+            return [n for n in nodes if n in selected]
+        except Exception as e:  # noqa: BLE001 — falls back to running every node
+            logger.debug("Could not narrow the trial to its training nodes: {}", e)
+            return None
 
     def _make_trial_runner(self, exec_obj, base_hyperparams, run_id: str, n_trials: int):
         """Build a ``(params, index) -> RunResult`` callable for a search
@@ -914,12 +1135,11 @@ class ExecutionCommands:
                 logger.error("Trial {} failed: {}", trial.index, trial.reason)
 
         logger.info(
-            "Search {} finished: {}/{} trial(s) scored. Compare runs in the experiment "
-            "tracker filtering by tag sweep_id={}",
+            "Search {} finished: {}/{} trial(s) scored. Compare them: {}",
             search_id,
             outcome.succeeded,
             len(outcome.trials),
-            search_id,
+            _sweep_runs_command(search_id, self.config.pipeline, getattr(self.config, "env", None)),
         )
         if outcome.best_params is not None:
             logger.success(
@@ -949,14 +1169,34 @@ class ExecutionCommands:
         return ExitCode.SUCCESS.value
 
     def _announce_search_winner(self, search_id: str, metric: str, direction: str) -> None:
-        """Which registered version won the search, and the command that promotes it."""
-        from ducta.console.mlops_commands import search_winner
+        """Which registered version won the search, and the command that promotes it.
+
+        Not when it does not beat the version in Production: the hint used to point
+        at a promotion the gate then refused (exit 4).
+        """
+        from ducta.console.mlops_commands import production_score, search_winner
 
         env = getattr(self.config, "env", None)
         winner = search_winner(search_id, metric, direction, env, self.config.pipeline)
         if winner is None:
             return
         name, version, score = winner
+        current = production_score(name, metric, env, self.config.pipeline)
+        if current is not None and current[0] != version:
+            prod_version, prod_score = current
+            better = score > prod_score if direction == "maximize" else score < prod_score
+            if not better:
+                logger.info(
+                    "Best trial: {} v{} ({}={:.4f}) does not beat Production v{} ({:.4f}): "
+                    "nothing to promote",
+                    name,
+                    version,
+                    metric,
+                    score,
+                    prod_version,
+                    prod_score,
+                )
+                return
         logger.success(
             "Best model: {} v{} ({}={:.4f}) · promote it with: ducta model promote {} {} "
             "production{}",

@@ -9,7 +9,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ducta.setting.dependency_inference import extract_output_keys
+from ducta.setting.dependency_inference import (
+    extract_output_keys,
+    infer_pipeline_depends_on,
+    infer_pipeline_edges,
+)
 from ducta.setting.project.decompile import canonical, decompile, first_difference
 from ducta.setting.project.loader import (
     ProjectConfigError,
@@ -145,7 +149,14 @@ class TestStreamsNameCatalogDatasets:
         docs = compile_project(
             validate_project(_project(tmp_path, {"live": _stream(), "batch": READER}))
         )
-        assert extract_output_keys(docs["nodes_config"]["land"], node="land") == []
+        assert extract_output_keys(docs["nodes_config"]["land"], node="land") == [
+            "bronze.shop.events"
+        ]
+        pipelines, nodes = docs["pipelines_config"], docs["nodes_config"]
+        assert infer_pipeline_edges(pipelines, nodes)["batch"] == [
+            ("live", "bronze.shop.events", True)
+        ]
+        assert infer_pipeline_depends_on(pipelines, nodes)["batch"] == []
 
     def test_decompile_keeps_the_dataset_names(self, tmp_path):
         (tmp_path / "a").mkdir()

@@ -83,11 +83,14 @@ class TestShapesTheEngineActuallyReads:
                 assert trigger.get("interval"), "these trigger types require an interval"
 
     def test_transform_is_referenced_by_key(self, docs):
-        """StreamingQueryManager._get_transform_function reads `key`."""
+        """StreamingQueryManager._get_transform_function reads `key`: the node's
+        `run: module:function`, imported with nothing registered."""
         clean = docs["nodes_config"]["clean_events"]
 
-        assert clean["function"]["key"] == "clean_events"
-        assert "name" not in clean["function"]
+        assert clean["function"] == {
+            "key": "pipelines.transforms:clean_events",
+            "params": {"min_amount": 0.0},
+        }
 
     def test_file_stream_puts_schema_and_format_where_the_reader_looks(self, docs):
         """FileStreamReader reads `schema`/`file_format` at the top level and
@@ -98,42 +101,46 @@ class TestShapesTheEngineActuallyReads:
                 continue
             assert input_config.get("schema"), "a stream cannot infer its schema"
             assert input_config.get("file_format")
-            assert input_config["options"].get("path")
-            assert "schema" not in input_config["options"]
-            assert "format" not in input_config["options"]
+            options = input_config.get("options") or {}
+            # Inline: under options; a catalog dataset: at the top level.
+            assert input_config.get("path") or options.get("path")
+            assert "schema" not in options
+            assert "format" not in options
 
-    def test_the_nodes_share_one_checkpoint_base_under_the_environment(self, docs):
-        """``checkpoint_location`` is a base: each node checkpoints in
-        ``<base>/<pipeline>/<node>`` (proven live), so one base serves every node."""
-        locations = [
-            node["streaming"]["checkpoint_location"] for node in docs["nodes_config"].values()
-        ]
+    def test_no_node_sets_a_checkpoint(self, docs):
+        """The default base (``<output>/<env>/streaming_checkpoints``, one folder per
+        node) is right for a new project: the template used to repeat it on every node."""
+        for node in docs["nodes_config"].values():
+            assert not (node.get("streaming") or {}).get("checkpoint_location")
 
-        assert all(locations), "every streaming node needs a checkpoint_location"
-        assert len(set(locations)) == 1
-        assert "${environment}" in locations[0]  # never shared between environments
+    def test_the_nodes_hand_each_other_catalog_tables(self, docs):
+        """Named, so the order is deduced and nobody writes `after`."""
+        ingest, clean = docs["nodes_config"]["ingest_events"], docs["nodes_config"]["clean_events"]
+        assert ingest["output"]["dataset"] == "bronze.events.raw"
+        assert clean["input"]["dataset"] == "bronze.events.raw"
+        assert clean["output"]["dataset"] == "silver.events.clean"
 
-    def test_ordering_uses_dependencies_like_batch_nodes(self, docs):
+    def test_ordering_is_deduced_like_batch_nodes(self, docs):
         clean = docs["nodes_config"]["clean_events"]
 
         assert clean["dependencies"] == ["ingest_events"]
         assert "depends_on" not in clean
 
-    def test_transforms_module_is_auto_registered(self, template, docs):
-        """Without this the user must pass --transforms-modules on every run."""
-        assert template.SAMPLE_MODULE in docs["global_config"]["streaming_transform_modules"]
+    def test_nothing_needs_registering(self, docs):
+        """`run:` names the function: no streaming_transform_modules, no --transforms-modules."""
+        assert "streaming_transform_modules" not in docs["global_config"]
 
 
 class TestGeneratedArtefacts:
     def test_the_pipeline_is_not_date_ranged(self, docs):
         assert docs["pipelines_config"]["events_stream"]["requires_dates"] is False
 
-    def test_it_ships_a_transforms_module_defining_register_transforms(self, template):
+    def test_it_ships_the_transform_the_node_runs(self, template):
         code = template.generate_sample_code()
 
         assert code is not None
-        assert "def register_transforms(" in code
         assert "def clean_events(" in code
+        assert "def register_transforms(" not in code
 
     def test_it_seeds_events_including_ones_the_transform_drops(self, template):
         """Bronze and silver must visibly differ, or the demo proves nothing."""

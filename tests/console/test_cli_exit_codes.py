@@ -167,16 +167,20 @@ class TestOptionNames:
         return UnifiedArgumentParser.create().parse_args(list(argv))
 
     def test_short_e_is_env_on_stream_commands(self):
-        status = self._parse("stream", "status", "-e", "dev")
-        stop = self._parse("stream", "stop", "-e", "dev", "-i", "abc")
+        status = self._parse("stream", "status", "-e", "dev", "-p", "events")
 
         assert status.env == "dev" and status.execution_id is None
-        assert stop.env == "dev" and stop.execution_id == "abc"
+        assert status.pipeline == "events" and status.limit == 5
 
     def test_execution_id_keeps_its_long_name(self):
-        args = self._parse("stream", "stop", "--execution-id", "abc")
+        args = self._parse("stream", "status", "--execution-id", "abc")
 
         assert args.execution_id == "abc"
+
+    def test_stream_stop_is_gone(self):
+        # A stream runs in the process that started it: Ctrl+C there stops it.
+        with pytest.raises(SystemExit):
+            self._parse("stream", "stop", "-i", "abc")
 
     @pytest.mark.parametrize(
         "argv,attr",

@@ -19,12 +19,13 @@ ducta start --env dev --pipeline etl --start-date 2026-01-01 --end-date 2026-01-
 | Option | Does |
 |---|---|
 | `--validate-only` | configuration + preflight (modules import, functions exist, inputs match parameters, paths resolve) — runs nothing |
-| `--dry-run` | logs what would run |
+| `--dry-run` | logs what would run: the chain of pipelines and what it reuses |
 | `--sanity-only` | runs the input checks of every node, not the nodes |
-| `--node NAME` | one node only (its inputs must already exist) |
+| `--node NAME` | one node only, no upstream pipelines (its inputs must already exist) |
+| `--only` | this pipeline only, no upstream pipelines (their outputs must already exist) |
 | `-v` / `--log-level DEBUG` | debug log lines too |
 | `-q` | errors only |
-| `--reuse-upstream` / `--rerun-all` | in a `depends_on` chain: skip still-valid upstreams / force all |
+| `--reuse-upstream` / `--rerun-all` | in a chain: skip still-valid upstreams / force all |
 | `--mode sync` | streaming/hybrid: wait for the queries instead of returning |
 
 ML options (`--model-version`, `--hyperparams`, `--sweep`, `--search`…) are in
@@ -39,11 +40,11 @@ ML options (`--model-version`, `--hyperparams`, `--sweep`, `--search`…) are in
 | 2 | the project cannot run as configured (no project, invalid configuration, failed preflight) | `ducta config validate --env ENV --output-format json` |
 | 3 | invalid arguments (unknown pipeline or node, malformed date) | check `ducta config list-pipelines`, the date format |
 | 4 | the pipeline ran and failed: a node raised (in a whole run or with `--node`), or a quality gate blocked one (with `--sweep`/`--search`: a trial failed) | find the failed node or gate in the log; re-run it with `--node` |
-| 5 | nodes were skipped: a dataset they read is missing (an upstream that has not run) | run the upstream first, or `--reuse-upstream`; `ducta config list-pipelines` |
+| 5 | nodes were skipped: a dataset they read is missing (an upstream that has not run) | the log names who writes the missing input: run that first, or drop `--only`/`--node` |
 | 6 | a security check refused a path or module | keep `run:` inside the project's own modules |
 | 7 | **locked**: another run is writing one of its outputs; nothing ran | wait and retry; see `settings.run_lock` |
 | 130 | interrupted by Ctrl+C (a batch run; stopping a stream with Ctrl+C exits 0, or 4 if a node had failed) | re-run; the certificate says which node was cut off |
-| 143 | ended by SIGTERM (`docker stop`, Kubernetes); a stream stopped this way is certified `stopped`, unless a node had failed | |
+| 143 | ended by SIGTERM (`docker stop`, Kubernetes); a stream stopped this way is certified `success` (journal: `stopped`), unless a node had failed (`failed`, exit 4) | |
 
 `ducta config validate` exits 0 (valid), 2 (does not load) or 3 (preflight problems).
 
@@ -94,7 +95,7 @@ on non-zero exit codes, and retry on 7.
 
 ## Protected environments
 
-`governance.protected_environments` in `ducta.yaml` (default `[prod, production]`)
-marks environments that, through the web server, only users with
-`pipeline.execute.protected` may run. From the CLI, treat them as off-limits unless the
+`server.protected_environments` in `ducta.yaml` (ducta-server's setting; the server
+protects `prod` and `production` whatever it says) marks environments that, through the
+web server, only users with `pipeline.execute.protected` may run. From the CLI, treat them as off-limits unless the
 user explicitly asks.

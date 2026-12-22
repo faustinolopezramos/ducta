@@ -1,6 +1,6 @@
 """The scaffold has to demonstrate the product, not just describe it.
 
-`ducta template` is the first thing anyone runs, so what it generates is the
+`ducta init project` is the first thing anyone runs, so what it generates is the
 product's first impression. It used to make a poor one, in ways nothing caught:
 
   * `extract`/`transform`/`load` were all `return <input>`, so a *medallion*

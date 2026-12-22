@@ -73,6 +73,33 @@ _TRANSIENT_DELTA_ERROR_TOKENS = frozenset(
 )
 
 
+#: How bad each status an execution can end with is (see ``_set_status_locked``).
+_STATUS_SEVERITY = {"completed": 1, "stopped": 2, "partial_failure": 3, "failed": 4, "error": 4}
+
+
+def _set_status_locked(info: Dict[str, Any], status: str, error: Optional[str] = None) -> bool:
+    """The one place an execution's ``status`` changes; the caller holds the manager's lock.
+
+    A failure is never undone: ``error``/``failed`` stay. While the execution runs,
+    anything else may change (a restarted node takes ``partial_failure`` back to
+    ``running``). Once it has ended (``end_time``), its status only gets worse: a stop
+    or the queries ending cannot turn a failed node into a clean stop. The status used
+    to be assigned in twelve places with no such rule, and a stop after a node had
+    failed for good was journaled as a clean ``stopped``.
+    """
+    current = str(info.get("status") or "")
+    rank = _STATUS_SEVERITY.get(status, 0)
+    if _STATUS_SEVERITY.get(current) == 4 and rank < 4:
+        return False
+    if info.get("end_time") is not None and current in _STATUS_SEVERITY:
+        if rank <= _STATUS_SEVERITY[current]:
+            return False
+    info["status"] = status
+    if error is not None:
+        info["error"] = error
+    return True
+
+
 class StreamingPipelineManager(_CheckpointCleanupMixin):
     """Manages streaming pipelines with lifecycle control and monitoring."""
 
@@ -452,6 +479,15 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
         with self._lock:
             return execution_id in self._running_pipelines
 
+    def is_run_live(self, run_id: str) -> bool:
+        """Whether an execution of run *run_id* is still open: its ``finished`` event,
+        which carries its nodes, is yet to come."""
+        with self._lock:
+            return any(
+                info.get("run_id") == run_id and eid not in self._finished
+                for eid, info in self._running_pipelines.items()
+            )
+
     def is_query_active(self, execution_id: str) -> bool:
         """Return True if the pipeline has active (non-terminal) status."""
         with self._lock:
@@ -487,6 +523,14 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
         for node_name, query in queries_snapshot.items():
             qname = getattr(query, "name", None) or getattr(query, "queryName", None)
             if qname:
+                # The listener's events arrive asynchronously and a short query can
+                # end before its last ones do: the driver's recentProgress fills in.
+                try:
+                    self.progress_sink.reconcile(
+                        qname, getattr(query, "recentProgress", None) or []
+                    )
+                except Exception as e:  # noqa: BLE001 — a summary must never break closing
+                    logger.debug(f"Could not reconcile progress of '{qname}': {e}")
                 # Kept on the execution before the sink forgets the query: what a
                 # finished run processed is what its closing summary reports.
                 totals = self.progress_sink.totals(qname)
@@ -535,16 +579,15 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
                 with self._lock:
                     info = self._running_pipelines.get(execution_id)
                     if info is not None:
-                        info["end_time"] = time.time()
                         if errors:
-                            info["status"] = "error"
-                            info["error"] = "; ".join(errors)
+                            _set_status_locked(info, "error", "; ".join(errors))
                         elif info.get("failed_nodes") or info.get("skipped_nodes"):
                             # What did run has ended, but a node never started (or
                             # its upstream failed): that is not a clean completion.
-                            info["status"] = "partial_failure"
-                        elif info.get("status") not in ("stopped", "error"):
-                            info["status"] = "completed"
+                            _set_status_locked(info, "partial_failure")
+                        elif not info.get("stopped"):
+                            _set_status_locked(info, "completed")
+                        info["end_time"] = info.get("end_time") or time.time()
                 self._signal_pipeline_done(execution_id)
                 return
 
@@ -752,13 +795,17 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
             with self._lock:
                 pipeline_info = self._running_pipelines.get(execution_id)
                 # A stop or an error recorded meanwhile is the final word.
-                if pipeline_info and pipeline_info.get("status") not in ("stopped", "error"):
+                if (
+                    pipeline_info
+                    and not pipeline_info.get("stopped")
+                    and pipeline_info.get("status") != "error"
+                ):
                     if not processed_nodes:
                         # No query exists, whether every node failed or was skipped.
-                        pipeline_info["status"] = "failed"
+                        _set_status_locked(pipeline_info, "failed")
                         pipeline_info["end_time"] = time.time()
                     elif pipeline_info.get("status") != "partial_failure":
-                        pipeline_info["status"] = "running"
+                        _set_status_locked(pipeline_info, "running")
             self._journal_status(execution_id)
             self._signal_pipeline_started(execution_id)
             if not processed_nodes:
@@ -769,8 +816,7 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
             logger.error(f"Error executing streaming pipeline '{execution_id}': {str(e)}")
             with self._lock:
                 if execution_id in self._running_pipelines:
-                    self._running_pipelines[execution_id]["status"] = "error"
-                    self._running_pipelines[execution_id]["error"] = str(e)
+                    _set_status_locked(self._running_pipelines[execution_id], "error", str(e))
 
             self._signal_pipeline_started(execution_id)
             self._signal_pipeline_done(execution_id)
@@ -1026,7 +1072,7 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
         with self._lock:
             pipeline_info = self._running_pipelines.get(execution_id)
             if pipeline_info is not None:
-                pipeline_info["status"] = "partial_failure"
+                _set_status_locked(pipeline_info, "partial_failure")
                 pipeline_info.setdefault("skipped_nodes", {})[node_name] = reason
 
     def _get_node_config(self, node_config: Any, idx: int) -> Dict[str, Any]:
@@ -1349,7 +1395,7 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
         if stop_event is not None and stop_event.is_set():
             return True
         info = self._running_pipelines.get(execution_id)
-        return info is not None and info.get("status") == "stopped"
+        return info is not None and bool(info.get("stopped") or info.get("status") == "stopped")
 
     def _stop_unregistered_query(self, query: Any, node_name: str) -> None:
         """Stop a query that started after its pipeline was stopped (best effort)."""
@@ -1373,8 +1419,9 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
         logger.error(f"Error starting node '{node_name}' in pipeline '{execution_id}': {error}")
         with self._lock:
             if execution_id in self._running_pipelines:
-                self._running_pipelines[execution_id]["status"] = "partial_failure"
-                self._running_pipelines[execution_id]["error"] = error
+                info = self._running_pipelines[execution_id]
+                _set_status_locked(info, "partial_failure")
+                info["error"] = error
                 self._running_pipelines[execution_id].setdefault("failed_nodes", {})[node_name] = (
                     error
                 )
@@ -1412,7 +1459,13 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
     ) -> None:
         with self._lock:
             if execution_id in self._running_pipelines:
-                self._running_pipelines[execution_id]["status"] = "stopped"
+                info = self._running_pipelines[execution_id]
+                # The stop is recorded apart from the status: a pipeline stopped after a
+                # node had failed for good (``fail_on_error``) ended in failure, and its
+                # journal, ``stream status`` and certificate say so.
+                info["stopped"] = True
+                failed = info.get("failed_nodes") or info.get("skipped_nodes")
+                _set_status_locked(info, "partial_failure" if failed else "stopped")
                 self._running_pipelines[execution_id]["end_time"] = time.time()
                 self._running_pipelines[execution_id]["stopped_queries"] = stopped_queries
                 self._running_pipelines[execution_id]["failed_queries"] = len(failed_queries)
@@ -1485,8 +1538,7 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
             logger.error(f"Error stopping pipeline '{execution_id}': {str(e)}")
             with self._lock:
                 if execution_id in self._running_pipelines:
-                    self._running_pipelines[execution_id]["status"] = "error"
-                    self._running_pipelines[execution_id]["error"] = str(e)
+                    _set_status_locked(self._running_pipelines[execution_id], "error", str(e))
             self._signal_pipeline_done(execution_id)
             raise StreamingPipelineError(
                 f"Failed to stop pipeline '{execution_id}': {str(e)}",
@@ -1673,11 +1725,11 @@ class StreamingPipelineManager(_CheckpointCleanupMixin):
 
             if pipeline_info.get("status") in ("running", "partial_failure"):
                 if unhealthy:
-                    pipeline_info["status"] = "partial_failure"
+                    _set_status_locked(pipeline_info, "partial_failure")
                 elif not pipeline_info.get("failed_nodes") and not pipeline_info.get(
                     "skipped_nodes"
                 ):
-                    pipeline_info["status"] = "running"
+                    _set_status_locked(pipeline_info, "running")
 
     def restart_node(self, execution_id: str, node_name: str) -> bool:
         """Restart a specific node in a running pipeline."""

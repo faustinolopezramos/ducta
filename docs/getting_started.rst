@@ -19,9 +19,8 @@ Create your first project:
    cd my_pipeline
 
 .. note::
-   ``--type ml``, ``streaming`` or ``hybrid`` start other kinds of project;
-   ``ducta template --list-templates`` lists the same starters, written with
-   every dataset in one ``catalog.yaml``.
+   ``--type ml``, ``ml-scoring``, ``streaming`` or ``hybrid`` start other kinds
+   of project; ``--layout single`` writes every dataset in one ``catalog.yaml``.
 
 Step 2: Explore the Project Structure
 -------------------------------------
@@ -288,12 +287,11 @@ When a value is not what you expected, follow it instead of searching the files:
    ducta config diff dev prod                  # every value that differs between two environments
 
 .. tip::
-   Five starter templates exist — ``ducta template --list-templates`` shows them:
-   ``medallion_basic`` (batch ETL, bronze → silver → gold), ``streaming_basic``
-   (Structured Streaming), ``ml_basic`` (a churn model with a declarative split
-   and a baseline gate), ``ml_scoring`` (train and promote a model, then score
-   new data with it) and ``hybrid_basic`` (a batch node feeding a stream, in
-   one pipeline). Each one runs as generated.
+   Five kinds of project exist — ``ducta init project --type``: ``batch``
+   (ETL, bronze → silver → gold), ``streaming`` (Structured Streaming), ``ml``
+   (a churn model with a declarative split and a baseline gate), ``ml-scoring``
+   (train and promote a model, then score new data with it) and ``hybrid`` (a
+   batch node feeding a stream, in one pipeline). Each one runs as generated.
 
 Step 5: Pure Python Logic
 -------------------------

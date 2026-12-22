@@ -36,6 +36,9 @@ def _short(node: str) -> str:
 
 
 class ConsoleReporter(RunReporter):
+    """The CLI's reporter: shows node and run progress in the terminal, falling back to
+    the base reporter whenever printing fails (presentation never breaks a run)."""
+
     def is_compact(self) -> bool:
         try:
             from ducta.console.ux import view

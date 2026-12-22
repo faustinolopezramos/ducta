@@ -55,7 +55,7 @@ from `ducta start`, with the `pip install` to run.
 ```bash
 python3 scripts/check_env.py           # versions, extras, Java, warnings — JSON
 ducta --version
-ducta template --list-templates
+ducta init project --name my_project --type batch   # or ml, ml-scoring, streaming, hybrid
 ```
 
 `check_env.py` asks the Python behind the `ducta` command, not the one running the

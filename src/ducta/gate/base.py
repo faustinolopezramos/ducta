@@ -106,9 +106,8 @@ class BaseIO:
 
         if dir_path and not dir_path.exists():
             try:
-                logger.debug("Creating directory: {}", dir_path)
                 dir_path.mkdir(parents=True, exist_ok=True)
-                logger.info("Directory created: {}", dir_path)
+                logger.debug("Directory created: {}", dir_path)
             except OSError as error:
                 logger.exception("Error creating local directory for path: {}", path)
                 raise IOManagerError(

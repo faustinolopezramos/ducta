@@ -53,6 +53,9 @@ from ducta.core.settings import (
     clamp_timeout,
 )
 
+#: ``[node_status]`` lines are for the log file and ducta-server, not the terminal.
+_status_log = logger.bind(console=False)
+
 #: Check parameters that name another catalog dataset to compare with.
 _REFERENCE_KEYS = ("reference_dataset", "reference")
 
@@ -158,7 +161,7 @@ class NodeExecutor:
 
         node_id_var.set(node_name)
 
-        logger.info(NODE_STATUS_FORMAT, node_name, "running")
+        _status_log.info(NODE_STATUS_FORMAT, node_name, "running")
 
         self._set_scheduler_pool(node_name)
         # Tag this node's Spark jobs so a timeout can cancel them on the cluster.
@@ -175,7 +178,7 @@ class NodeExecutor:
                     self._run_node_in_subprocess(
                         node_name, node_config, start_date, end_date, ml_info, child_evidence
                     )
-                    logger.info(NODE_STATUS_FORMAT, node_name, "success")
+                    _status_log.info(NODE_STATUS_FORMAT, node_name, "success")
                     return
 
                 node_type = node_config.get("type", "batch")
@@ -188,7 +191,7 @@ class NodeExecutor:
                         ml_info,
                         pipeline_name=self.pipeline_name,
                     )
-                    logger.info(NODE_STATUS_FORMAT, node_name, "success")
+                    _status_log.info(NODE_STATUS_FORMAT, node_name, "success")
                     return
 
                 function = self._function_loader.load(node_config)
@@ -317,7 +320,7 @@ class NodeExecutor:
                     ml_info,
                 )
 
-                logger.info(NODE_STATUS_FORMAT, node_name, "success")
+                _status_log.info(NODE_STATUS_FORMAT, node_name, "success")
 
             except Exception as e:
                 from ducta.check.core import QualityGateBlocked
@@ -338,7 +341,7 @@ class NodeExecutor:
                 else:
                     node_status = "failed"
                 node_error = str(e)
-                logger.info(NODE_STATUS_FORMAT, node_name, node_status)
+                _status_log.info(NODE_STATUS_FORMAT, node_name, node_status)
                 if node_status == "skipped":
                     # A skip is an expected outcome; the caller logs it. Running
                     # it through the developer error formatter would print a

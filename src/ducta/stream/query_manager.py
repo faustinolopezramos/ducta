@@ -49,7 +49,7 @@ except ImportError:
 
 from ducta.stream.checkpoints import CheckpointManager
 from ducta.stream.constants import DEFAULT_STREAMING_CONFIG, StreamingOutputMode
-from ducta.stream.context_utils import get_active_env
+from ducta.stream.context_utils import configured_transform_modules, get_active_env
 from ducta.stream.exceptions import (
     StreamingConfigurationError,
     StreamingError,
@@ -168,6 +168,32 @@ _TIMESTAMP_CASTABLE_TYPES = frozenset(
         "decimal",
     }
 )
+
+
+def register_entry_point(registry: Any, key: str) -> Optional[str]:
+    """A node's ``run: module:function``: import it and register it under that key.
+
+    Nothing to do for a key without ``:`` (a name some module registered). Returns
+    the problem when the function cannot be imported, for the "not registered" error.
+    """
+    import importlib
+    import os
+    import sys
+
+    module_path, sep, name = key.partition(":")
+    if not sep or not module_path or not name:
+        return None
+    cwd = os.getcwd()
+    if cwd not in sys.path:
+        sys.path.insert(0, cwd)
+    try:
+        function = getattr(importlib.import_module(module_path), name)
+    except Exception as exc:  # noqa: BLE001 — reported as the reason the lookup missed
+        return f"run '{key}' could not be imported: {exc}"
+    if not callable(function):
+        return f"run '{key}' is not a function"
+    registry.register(key, function)
+    return None
 
 
 class _KeyedTransformationStore:
@@ -739,8 +765,19 @@ class StreamingQueryManager:
                 config_section="function.key",
             )
 
+        # settings.streaming_transform_modules first, then the node's own module: what
+        # `ducta stream plan` registers, whoever starts the stream (CLI or a platform).
+        module_errors = [
+            error
+            for error in map(
+                self._auto_import_transform_module, configured_transform_modules(self.context)
+            )
+            if error
+        ]
         module_path = function_config.get("module")
-        module_error = self._auto_import_transform_module(str(module_path)) if module_path else None
+        if module_path:
+            module_errors.append(self._auto_import_transform_module(str(module_path)) or "")
+        module_error = "; ".join(e for e in module_errors if e) or None
 
         return self._get_registered_transformation(transformation_key, module_error)
 
@@ -792,6 +829,11 @@ class StreamingQueryManager:
         self, transformation_key: str, module_error: Optional[str] = None
     ) -> Callable:
         """Get a transformation from this manager's registry."""
+        if transformation_key not in self.transformation_registry.list_transformations():
+            module_error = (
+                register_entry_point(self.transformation_registry, transformation_key)
+                or module_error
+            )
         try:
             transform_func = self.transformation_registry.get(transformation_key)
         except ValueError as e:

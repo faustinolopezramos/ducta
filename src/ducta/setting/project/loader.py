@@ -209,7 +209,7 @@ def load_project(
     raise ConfigurationError(
         other_format(start)
         or f"No Ducta project found at or above {start} (looked for {PROJECT_FILE}, "
-        "ducta.toml or ducta.json with `version: 2`). Create one with `ducta template`."
+        "ducta.toml or ducta.json with `version: 2`). Create one with `ducta init project --name NAME`."
     )
 
 

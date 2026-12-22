@@ -18,7 +18,7 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 """
 
-from typing import Any, Optional, cast
+from typing import Any, List, Optional, cast
 
 
 def get_context_value(context: Any, key: str, default: Any = None) -> Any:
@@ -36,3 +36,11 @@ def get_context_value(context: Any, key: str, default: Any = None) -> Any:
 def get_active_env(context: Any) -> Optional[str]:
     """The context's active environment name (its ``env``)."""
     return cast(Optional[str], get_context_value(context, "env", None))
+
+
+def configured_transform_modules(context: Any) -> List[str]:
+    """``settings.streaming_transform_modules``: the modules whose ``register_transforms``
+    runs before any stream starts (a single module path or a list)."""
+    global_config = get_context_value(context, "global_config", {}) or {}
+    configured = global_config.get("streaming_transform_modules") or []
+    return [configured] if isinstance(configured, str) else [str(m) for m in configured]

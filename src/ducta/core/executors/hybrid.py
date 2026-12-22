@@ -231,9 +231,16 @@ class HybridExecutor(BaseExecutor):
         }
 
         try:
-            batch_results = self._execute_batch_phase(
-                batch_nodes, node_configs, start_date, end_date, ml_info
-            )
+            # The summary printed after the batch phase said "4 nodes" of a five-node
+            # pipeline, as if the stream were not part of it.
+            total = len(batch_nodes) + len(streaming_nodes)
+            self._summary_scope(f"batch phase · {len(batch_nodes)} of {total} nodes")
+            try:
+                batch_results = self._execute_batch_phase(
+                    batch_nodes, node_configs, start_date, end_date, ml_info
+                )
+            finally:
+                self._summary_scope(None)
             execution_result["batch_execution"] = batch_results
 
             # Neither a skip nor a blocking quality gate is a failure: in both
@@ -298,6 +305,13 @@ class HybridExecutor(BaseExecutor):
             logger.error("Hybrid pipeline execution failed: {}", e)
 
         return execution_result
+
+    def _summary_scope(self, scope: Optional[str]) -> None:
+        """What the batch engine's EXECUTION SUMMARY banner says instead of "N nodes"."""
+        try:
+            setattr(self.context, "_ducta_summary_scope", scope)
+        except (AttributeError, TypeError):  # a context that takes no attributes
+            pass
 
     def _execute_batch_phase(
         self,

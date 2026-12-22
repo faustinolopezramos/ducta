@@ -34,12 +34,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
+import json
 import os
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 PRIVATE_KEY_ENV = "DUCTA_CERTIFICATE_PRIVATE_KEY"
 ED25519_PREFIX = "ed25519:"
+HMAC_PREFIX = "hmac-sha256:"
+HASH_PREFIX = "sha256:"
 
 
 def is_pem(key: Optional[bytes]) -> bool:
@@ -116,3 +120,30 @@ def generate_ed25519_pair() -> Tuple[bytes, bytes]:
     public = key.public_key().public_bytes(serialization.Encoding.PEM,
                                            serialization.PublicFormat.SubjectPublicKeyInfo)  # fmt: skip
     return private, public
+
+
+def canonical_hash(content: Any) -> str:
+    """``sha256:<hex>`` of *content* as deterministic JSON (sorted keys, compact): the
+    hash a certificate, or any record signed like one, carries."""
+    text = json.dumps(content, sort_keys=True, separators=(",", ":"), default=str)
+    return HASH_PREFIX + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def sign_digest(key: bytes, digest: str) -> Tuple[str, str]:
+    """``(signature, key_id)`` of *digest*: Ed25519 when *key* is a private key PEM,
+    HMAC-SHA256 with *key* as the shared secret otherwise."""
+    if is_pem(key):
+        return ed25519_sign(key, digest)
+    signature = hmac.new(key, digest.encode("utf-8"), hashlib.sha256).hexdigest()
+    return HMAC_PREFIX + signature, hashlib.sha256(key).hexdigest()[:8]
+
+
+def verify_digest(key: bytes, digest: str, signature: str) -> Optional[bool]:
+    """Whether *signature* signs *digest* under *key*; None when the two are of different
+    kinds (an Ed25519 signature needs a public key PEM, an HMAC one the shared secret)."""
+    if str(signature).startswith(ED25519_PREFIX) or is_pem(key):
+        if not (str(signature).startswith(ED25519_PREFIX) and is_pem(key)):
+            return None
+        return ed25519_verify(key, digest, str(signature))
+    expected = HMAC_PREFIX + hmac.new(key, digest.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, str(signature))

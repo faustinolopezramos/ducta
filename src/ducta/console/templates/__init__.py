@@ -17,7 +17,7 @@ under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
-The project templates ``ducta template`` and the web app generate.
+The project templates ``ducta init project`` and the web app generate.
 
 One module per template; :mod:`.base` holds what they share, :mod:`.factory` which
 class builds which template, :mod:`.generator` the writing of a project folder.

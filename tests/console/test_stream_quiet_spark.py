@@ -39,7 +39,7 @@ class TestWhenItApplies:
 
 
 class TestTheLog4jFile:
-    def test_known_mode_writes_a_file_that_lowers_exactly_the_four_noisy_loggers(self, monkeypatch):
+    def test_known_mode_writes_a_file_that_lowers_exactly_the_noisy_loggers(self, monkeypatch):
         monkeypatch.setenv("DUCTA_SPARK_QUIET", "known")
         path = _quiet_log4j_file()
         text = path.read_text(encoding="utf-8")
@@ -49,10 +49,20 @@ class TestTheLog4jFile:
             "org.apache.hadoop.util.NativeCodeLoader",
             "org.apache.spark.metrics.GarbageCollectionMetrics",
             "org.apache.spark.sql.execution.streaming.ResolveWriteToStream",
+            # Spark 4.2 moved it: the old name alone filtered nothing.
+            "org.apache.spark.sql.execution.streaming.runtime.ResolveWriteToStream",
+            "org.apache.spark.util.SparkStringUtils",
             "org.apache.spark.scheduler.FairSchedulableBuilder",
         ):
             assert f"= {logger_name}\n" in text
-        assert text.count(".level = error") == 5
+        assert text.count(".level = error") == 7
+
+    def test_only_the_cancel_notice_of_the_scheduler_is_dropped(self):
+        # Stopping a stream between micro-batches: "Failed to cancel job group".
+        # The scheduler stays at warn; a filter drops that one message.
+        assert "logger.dagcancel.level = warn" in _KNOWN_NOISE_LOG4J2
+        assert ".regex = .*Failed to cancel job group.*" in _KNOWN_NOISE_LOG4J2
+        assert ".onMatch = DENY" in _KNOWN_NOISE_LOG4J2
 
     def test_everything_else_stays_at_warn(self):
         # Equal root and Spark levels, so Spark does not print "Setting default log level".

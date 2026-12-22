@@ -13,14 +13,14 @@ Step 1: Generate the project
 
 .. code-block:: bash
 
-   ducta template --template streaming_basic --project-name events
+   ducta init project --name events --type streaming
    cd events
 
 .. code-block:: text
 
    events/
    ├── ducta.yaml
-   ├── catalog.yaml                  # empty: stream nodes declare their own I/O
+   ├── catalog/                      # bronze.events.raw and silver.events.clean
    ├── pipelines/
    │   ├── events_stream.yaml        # two stream nodes: bronze, then silver
    │   └── transforms.py             # the transform silver applies
@@ -44,9 +44,15 @@ Step 2: Read the pipeline
          type = "streaming"
          requires_dates = false
 
+         [metadata]
+         owner = "data-team"
+
          [nodes.ingest_events]
          description = "Bronze: land the raw event stream exactly as it arrives"
          kind = "stream"
+
+         [nodes.ingest_events.stream]
+         output = "bronze.events.raw"
 
          [nodes.ingest_events.stream.input]
          format = "file_stream"
@@ -57,41 +63,17 @@ Step 2: Read the pipeline
          path = "${paths.input}/events"
          maxFilesPerTrigger = 1
 
-         [nodes.ingest_events.stream.output]
-         format = "parquet"
-         path = "${paths.output}/${env}/bronze/events"
-
-         [nodes.ingest_events.stream.streaming]
-         checkpoint_location = "${paths.output}/${env}/_ckpt"
-
          [nodes.clean_events]
          description = "Silver: drop incomplete events and stamp an ingest time"
          kind = "stream"
-         after = [
-             "ingest_events",
-         ]
+         run = "pipelines.transforms:clean_events"
 
-         [nodes.clean_events.stream.transform]
-         key = "clean_events"
-         module = "pipelines.transforms"
+         [nodes.clean_events.stream]
+         input = "bronze.events.raw"
+         output = "silver.events.clean"
 
-         [nodes.clean_events.stream.transform.params]
+         [nodes.clean_events.stream.params]
          min_amount = 0.0
-
-         [nodes.clean_events.stream.input]
-         format = "file_stream"
-         file_format = "parquet"
-         schema = "event_id STRING, category STRING, amount DOUBLE, ts TIMESTAMP"
-
-         [nodes.clean_events.stream.input.options]
-         path = "${paths.output}/${env}/bronze/events"
-
-         [nodes.clean_events.stream.output]
-         format = "parquet"
-         path = "${paths.output}/${env}/silver/events"
-
-         [nodes.clean_events.stream.streaming]
-         checkpoint_location = "${paths.output}/${env}/_ckpt"
 
    .. tab-item:: YAML
       :sync: yaml
@@ -102,7 +84,7 @@ Step 2: Read the pipeline
          description: Ingest a file stream, clean it, and land it as Delta-ready Parquet
          type: streaming
          requires_dates: false
-
+         metadata: {owner: data-team}
          nodes:
            ingest_events:
              description: "Bronze: land the raw event stream exactly as it arrives"
@@ -115,31 +97,15 @@ Step 2: Read the pipeline
                  options:
                    path: ${paths.input}/events
                    maxFilesPerTrigger: 1
-               output:
-                 format: parquet
-                 path: ${paths.output}/${env}/bronze/events
-               streaming:
-                 checkpoint_location: ${paths.output}/${env}/_ckpt
-
+               output: bronze.events.raw
            clean_events:
              description: "Silver: drop incomplete events and stamp an ingest time"
              kind: stream
-             after: [ingest_events]
+             run: pipelines.transforms:clean_events
              stream:
-               transform:
-                 key: clean_events
-                 module: pipelines.transforms
-                 params: {min_amount: 0.0}
-               input:
-                 format: file_stream
-                 file_format: parquet
-                 schema: event_id STRING, category STRING, amount DOUBLE, ts TIMESTAMP
-                 options: {path: "${paths.output}/${env}/bronze/events"}
-               output:
-                 format: parquet
-                 path: ${paths.output}/${env}/silver/events
-               streaming:
-                 checkpoint_location: ${paths.output}/${env}/_ckpt
+               params: {min_amount: 0.0}
+               input: bronze.events.raw
+               output: silver.events.clean
 
    .. tab-item:: JSON
       :sync: json
@@ -147,10 +113,12 @@ Step 2: Read the pipeline
       .. code-block:: json
 
          {
-           "$schema": "../.ducta/schema/pipeline.json",
            "description": "Ingest a file stream, clean it, and land it as Delta-ready Parquet",
            "type": "streaming",
            "requires_dates": false,
+           "metadata": {
+             "owner": "data-team"
+           },
            "nodes": {
              "ingest_events": {
                "description": "Bronze: land the raw event stream exactly as it arrives",
@@ -165,60 +133,39 @@ Step 2: Read the pipeline
                      "maxFilesPerTrigger": 1
                    }
                  },
-                 "output": {
-                   "format": "parquet",
-                   "path": "${paths.output}/${env}/bronze/events"
-                 },
-                 "streaming": {
-                   "checkpoint_location": "${paths.output}/${env}/_ckpt"
-                 }
+                 "output": "bronze.events.raw"
                }
              },
              "clean_events": {
                "description": "Silver: drop incomplete events and stamp an ingest time",
                "kind": "stream",
-               "after": [
-                 "ingest_events"
-               ],
+               "run": "pipelines.transforms:clean_events",
                "stream": {
-                 "transform": {
-                   "key": "clean_events",
-                   "module": "pipelines.transforms",
-                   "params": {
-                     "min_amount": 0.0
-                   }
+                 "params": {
+                   "min_amount": 0.0
                  },
-                 "input": {
-                   "format": "file_stream",
-                   "file_format": "parquet",
-                   "schema": "event_id STRING, category STRING, amount DOUBLE, ts TIMESTAMP",
-                   "options": {
-                     "path": "${paths.output}/${env}/bronze/events"
-                   }
-                 },
-                 "output": {
-                   "format": "parquet",
-                   "path": "${paths.output}/${env}/silver/events"
-                 },
-                 "streaming": {
-                   "checkpoint_location": "${paths.output}/${env}/_ckpt"
-                 }
+                 "input": "bronze.events.raw",
+                 "output": "silver.events.clean"
                }
              }
            }
          }
 
 - Each node reads a stream, optionally transforms it, and writes a stream.
-- ``after`` orders the nodes: stream inputs and outputs are paths, not catalog
-  datasets, so Ducta cannot infer the order from the data.
-- Every node has its own checkpoint, ``_ckpt/<pipeline>/<node>`` under the
-  environment's directory (``checkpoint_location`` is the base they share) — the
-  checkpoint is what lets a restarted query continue where it stopped.
+- ``bronze.events.raw`` and ``silver.events.clean`` are catalog datasets
+  (``catalog/``), so ``clean_events`` starts after ``ingest_events`` with no
+  ``after``: ``ducta config graph`` shows the order. The watched source folder
+  stays inline: no other node reads it.
+- Every node has its own checkpoint,
+  ``streaming_checkpoints/<pipeline>/<node>`` under the environment's directory,
+  with nothing to set (``ducta stream plan`` shows where) — the checkpoint is
+  what lets a restarted query continue where it stopped.
 - ``trigger`` and ``output_mode`` are not in this file: ``defaults.stream`` in
   ``ducta.yaml`` gives every stream node ``{trigger: 5s, output_mode: append}``,
   and a node that sets its own keeps it.
 
-The transform is a function registered under a key:
+The node's ``run`` names the function, as a batch node's does; it is called with
+the micro-batch DataFrame and ``stream.params``, never with dates:
 
 .. code-block:: python
 
@@ -233,10 +180,6 @@ The transform is a function registered under a key:
            .filter(F.col("amount") >= F.lit(min_amount))
            .withColumn("ingested_at", F.current_timestamp())
        )
-
-
-   def register_transforms(registry):
-       registry.register("clean_events", clean_events)
 
 Step 3: Run it continuously
 ---------------------------
@@ -388,6 +331,7 @@ Production streams usually come from Kafka and land in Delta. Only the node's
          nodes:
            orders_to_bronze:
              kind: stream
+             run: pipelines.transforms:parse_orders
              stream:
                input:
                  format: kafka
@@ -395,7 +339,6 @@ Production streams usually come from Kafka and land in Delta. Only the node's
                    kafka.bootstrap.servers: broker:9092
                    subscribe: orders
                    startingOffsets: latest
-               transform: {key: parse_orders, module: pipelines.transforms}
                output:
                  format: delta
                  path: ${paths.output}/${env}/bronze/orders
@@ -464,11 +407,6 @@ Kafka delivers ``key`` and ``value`` as bytes, so the transform parses them:
            .select("o.*")
        )
 
-
-   def register_transforms(registry):
-       registry.register("clean_events", clean_events)
-       registry.register("parse_orders", parse_orders)
-
 Operating streams
 -----------------
 
@@ -481,7 +419,7 @@ Operating streams
 - ``stream run`` prints the rows per second of each query every 30 seconds and
   whenever one changes state, and the web app's Stream tab draws the same
   figures; a query that stops making progress shows up there first.
-  ``stream status`` only sees streams of its own process.
+  ``stream status -p events_stream`` reads the run's journal, from any terminal.
 
 Next steps
 ----------

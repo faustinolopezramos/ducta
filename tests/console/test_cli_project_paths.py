@@ -7,8 +7,6 @@ scaffolded project:
 * ``config convert --out`` wrote relative to the project root, not the cwd;
 * ``config pipeline-info`` exited 0 for a pipeline that does not exist;
 * ``start --node`` with an unknown node warned, ran, and failed inside the run;
-* ``ducta ai`` did not find the project from one of its subfolders;
-* ``ducta ui`` did not detect TOML or JSON projects;
 * ``certify`` had no ``--base-path`` and never searched declared environments.
 """
 
@@ -40,15 +38,7 @@ def _cwd(path: Path):
 def project(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("ws") / "demo"
     rc = UnifiedCLI().run(
-        [
-            "template",
-            "--template",
-            "medallion_basic",
-            "--project-name",
-            "demo",
-            "--output-path",
-            str(root),
-        ]
+        ["init", "project", "--name", "demo", "--path", str(root), "--layout", "single"]
     )
     assert rc == 0
     (root / "pipelines").mkdir(exist_ok=True)
@@ -110,27 +100,6 @@ class TestUnknownNode:
         assert rc == ExitCode.SUCCESS.value
 
 
-class TestUiDetection:
-    @pytest.mark.parametrize("fmt", ["toml", "json"])
-    def test_detects_every_project_format(self, tmp_path, fmt):
-        from ducta.setting.workspace import detect_workspace
-
-        root = tmp_path / f"p_{fmt}"
-        rc = UnifiedCLI().run(
-            ["init", "project", "--name", root.name, "--format", fmt, "--path", str(root)]
-        )
-        assert rc == 0
-        with _cwd(root / "pipelines"):
-            assert Path(detect_workspace()).resolve() == root.resolve()
-
-    def test_a_project_file_that_does_not_parse_is_still_opened(self, tmp_path):
-        from ducta.setting.workspace import detect_workspace
-
-        (tmp_path / "ducta.yaml").write_text("version: 2\n  broken: [", encoding="utf-8")
-        with _cwd(tmp_path):
-            assert Path(detect_workspace()).resolve() == tmp_path.resolve()
-
-
 class TestCertify:
     def test_every_subcommand_takes_base_path(self):
         assert _parse(["certify", "list", "--base-path", "p"]).base_path == "p"
@@ -155,24 +124,63 @@ class TestCertify:
         assert rc == ExitCode.SUCCESS.value
 
 
-class TestStreamStopTimeout:
-    def test_the_timeout_reaches_the_engine(self, monkeypatch):
+class TestStreamStatusFromJournal:
+    """`stream status` reads the runs on disk: no engine, so it sees other terminals."""
+
+    def _journal(self, tmp_path, status="running", pid=None):
+        import json
+        import os
+        import socket
+
+        run_dir = tmp_path / "events" / "run1"
+        run_dir.mkdir(parents=True)
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "pipeline": "events",
+                    "run_id": "run1abcdef",
+                    "execution_id": "exec1",
+                    "nodes": ["ingest"],
+                    "status": status,
+                    "started_at": "2026-12-18T00:00:00+00:00",
+                    "pid": pid or os.getpid(),
+                    "host": socket.gethostname(),
+                }
+            )
+        )
+        (run_dir / "batches.jsonl").write_text(
+            json.dumps({"kind": "progress", "node": "ingest", "batch_id": 0, "rows": 4}) + "\n"
+        )
+
+    def test_a_running_stream_of_another_process_is_listed(self, monkeypatch, tmp_path, capsys):
         from ducta.console import execution
+        from ducta.stream import journal
 
-        seen = {}
-
-        class _Executor:
-            def __init__(self, context):
-                pass
-
-            def stop_streaming_pipeline(self, execution_id, graceful=True, timeout_seconds=30.0):
-                seen.update(graceful=graceful, timeout=timeout_seconds)
-                return True
-
+        self._journal(tmp_path)
         monkeypatch.setattr(execution, "_load_streaming_context", lambda config, env: None)
-        monkeypatch.setattr(execution, "PipelineExecutor", _Executor)
-        assert execution.stop_streaming_pipeline_cli(None, "eid", timeout=120) == 0
-        assert seen == {"graceful": True, "timeout": 120.0}
+        monkeypatch.setattr(journal, "journal_base", lambda context: str(tmp_path))
+
+        assert execution.get_streaming_pipeline_status_cli(None, pipeline="events") == 0
+        out = capsys.readouterr().out
+        assert "events" in out and "running" in out and "run1abcd" in out
+        assert "ingest" in out and "Ctrl+C" in out
+
+    def test_json_carries_the_node_totals(self, monkeypatch, tmp_path, capsys):
+        import json
+
+        from ducta.console import execution
+        from ducta.stream import journal
+
+        self._journal(tmp_path, status="stopped")
+        monkeypatch.setattr(execution, "_load_streaming_context", lambda config, env: None)
+        monkeypatch.setattr(journal, "journal_base", lambda context: str(tmp_path))
+
+        code = execution.get_streaming_pipeline_status_cli(
+            None, pipeline="events", format_type="json"
+        )
+        runs = json.loads(capsys.readouterr().out)
+        assert code == 0 and runs[0]["status"] == "stopped"
+        assert runs[0]["node_totals"]["ingest"]["rows_in"] == 4
 
 
 class TestSweepExitCode:
@@ -206,3 +214,70 @@ class TestWrapperExtras:
         assert _identify_feature_for_module("fastapi") is None
         assert _identify_feature_for_module("httpx") is None
         assert 'pip install "ducta[spark]"' in _get_missing_dependency_message("pyspark", "spark")
+
+
+class TestSearchTrialsReuseWhatComesBeforeTraining:
+    """UX/DX review 2026-12-17: every trial re-ran the feature node (6 reads of the
+    source for 6 trials). Trials 2+ now run the training nodes and what reads them."""
+
+    def _cmd(self, nodes_config):
+        from types import SimpleNamespace
+
+        from ducta.console.commands.execution_cmds import ExecutionCommands
+
+        exec_obj = SimpleNamespace(
+            get_pipeline_info=lambda name: {"nodes": list(nodes_config)},
+            context=SimpleNamespace(nodes_config=nodes_config),
+        )
+        cmd = SimpleNamespace(config=SimpleNamespace(pipeline="p"))
+        return ExecutionCommands._trial_nodes(cmd, exec_obj)
+
+    def test_the_training_node_and_its_descendants(self):
+        nodes = {
+            "features": {"output": ["silver.f"]},
+            "train": {"input": ["silver.f"], "output": ["gold.m"], "ml_stage": "training"},
+            "report": {"input": ["gold.m"], "output": ["gold.r"]},
+        }
+        assert self._cmd(nodes) == ["train", "report"]
+
+    def test_no_training_node_runs_everything(self):
+        nodes = {"a": {"output": ["x"]}, "b": {"input": ["x"], "output": ["y"]}}
+        assert self._cmd(nodes) is None
+
+
+class TestAMissingServingModelStopsBeforeSpark:
+    """UX/DX review 2026-12-17: `start -p score` with no model in production started
+    Spark, read and checked the input, then failed. It now stops first, and names
+    the pipeline that trains the model when `retrain.run` says which."""
+
+    def _cmd(self, steps, missing, monkeypatch):
+        from types import SimpleNamespace
+
+        from ducta.console.commands.execution_cmds import ExecutionCommands
+        from ducta.core import preflight
+
+        monkeypatch.setattr(preflight, "missing_serving_models", lambda context, nodes: missing)
+        exec_obj = SimpleNamespace(
+            plan_pipeline_chain=lambda *a, **k: steps,
+            get_pipeline_info=lambda name: {"nodes": ["score"]},
+            context=SimpleNamespace(pipelines_config={"score": {"retrain": {"run": "train"}}}),
+        )
+        config = SimpleNamespace(
+            pipeline="score", node=None, start_date=None, end_date=None, only=False, env="dev"
+        )
+        return ExecutionCommands._serving_model_missing(SimpleNamespace(config=config), exec_obj)
+
+    def test_a_missing_model_stops_the_run_and_names_the_trainer(self, monkeypatch):
+        from ducta.console.commands import execution_cmds
+
+        lines = []
+        monkeypatch.setattr(execution_cmds.logger, "info", lambda m, *a: lines.append(a))
+        assert self._cmd([("score", "run")], ["Node 'score': no production"], monkeypatch)
+        assert (" -e dev", "train") in lines
+
+    def test_nothing_missing_runs(self, monkeypatch):
+        assert not self._cmd([("score", "run")], [], monkeypatch)
+
+    def test_an_upstream_pipeline_that_runs_first_may_register_it(self, monkeypatch):
+        steps = [("train", "run"), ("score", "run")]
+        assert not self._cmd(steps, ["Node 'score': no production"], monkeypatch)

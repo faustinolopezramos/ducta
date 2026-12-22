@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from ducta.gate.base import BaseIO
 from ducta.gate.constants import is_cloud_path, join_cloud_path  # noqa: F401 — re-exported
@@ -146,3 +146,29 @@ class _PathManager(BaseIO):
         if is_cloud_path(base_path):
             return join_cloud_path(base_path, *parts)
         return Path(base_path).joinpath(*parts).as_posix()
+
+
+def dataset_location(
+    context: Any, name: str, env: Optional[str] = None
+) -> Tuple[Optional[str], Optional[str]]:
+    """``(path, format)`` of the catalog dataset *name* as a run in *env* reads or writes it.
+
+    A declared ``filepath`` (or an input's ``path``) as the loader resolved it; otherwise
+    the conventional output path the writer derives from the key
+    (``<output_path>/<env>/<schema>/<sub_folder>/<table>``). The path is None when neither
+    applies (a table, an output_path not set). Raises KeyError for a name not in the catalog.
+    """
+    entry = (getattr(context, "output_config", {}) or {}).get(name) or (
+        getattr(context, "input_config", {}) or {}
+    ).get(name)
+    if entry is None:
+        raise KeyError(name)
+    fmt = entry.get("format")
+    declared = entry.get("filepath") or entry.get("path")
+    if declared and str(declared).strip():
+        return str(declared).strip(), fmt
+    try:
+        manager = _PathManager(context, ConfigValidator())
+        return manager.conventional_output_path(entry, name, env), fmt
+    except Exception:  # noqa: BLE001 — a key with no conventional path, no output_path
+        return None, fmt

@@ -72,7 +72,7 @@ partitioning from the catalog (`write.options`, `write.partition`), never from
 *   **`stream.output.format`**: `kafka` | `delta` | `parquet` | `json` | `csv` | `console` | `memory`, with `path` and `options`.
 *   **Connectors**: a local session gets the Kafka and Delta jars built for the installed PySpark when a node uses `kafka` / `delta` (`setting.contexts.Context._get_spark_ml_config`); `spark_config`'s `spark.jars.packages` is merged with them.
 *   **`stream.streaming`**: `checkpoint_location`, `trigger` (`processing_time`, `once`, `available_now`, `continuous`, `adaptive`), `output_mode` (`append`/`update`/`complete`), `watermark`, `shuffle_partitions`.
-*   **`stream.transform`**: `{key, module, params}` — a transform from the registry; `module` is imported so its `register_transforms(registry)` runs first. A transform with an `ml_context` parameter receives the node's model.
+*   **`run`** (on the node) + **`stream.params`**: `module:function`, compiled to `function: {key: "module:function", params}`; the key is imported and registered on first use (`query_manager.register_entry_point`, also used by `stream.plan`). **`stream.transform`**: `{key, module, params}` — a transform from the registry; `module` is imported so its `register_transforms(registry)` runs first. Not both. A transform with an `ml_context` parameter receives the node's model.
 *   **`stream.model`**: a registered model (`{name, stage | version}` or `{source: mlflow, uri}`), resolved by `ducta.mlrun.serving` when the query starts and pinned for its lifetime. Without a transform the built-in scorer applies it; `StreamingPipelineManager` reports it per node under `served_models`.
 *   **`after`**: intra-pipeline ordering; independent nodes in the same wave start concurrently. When an upstream has a terminating trigger (`once`/`available_now`), its dependants start after it finishes — and are skipped if it ended with an error.
 *   **`stream.output.mode` / `merge`**: `merge` upserts each batch into a Delta sink by `merge.keys` (the catalog's merge block; `dedupe_order_by` keeps the latest row per key, applied by `ducta.gate.writers.DeltaMerge`, the first batch's create included). **`stream.quarantine`**: `{reject_when: <SQL predicate>, path}`. The node's **`quality:`** is checked on every batch. See "Micro-batch path" above.
@@ -80,7 +80,7 @@ partitioning from the catalog (`write.options`, `write.partition`), never from
 
 Checkpoint base resolution order: node `streaming.checkpoint_location` → `checkpoints_base` → `context.output_path/streaming_checkpoints` (a system temp fallback is deliberately **not** allowed). The latter two are resolved by `CheckpointManager.determine_checkpoint_base`, which applies the Ducta storage convention (see `ducta.core.README`): scoped by `${output_path}/${environment}`, and still env-scoped even when `checkpoints_base` doesn't reference the environment itself — otherwise every environment's checkpoints would collide in one directory. A node's own `streaming.checkpoint_location` is used as given (not env-scoped for you — build it from `${paths.output}/${env}` as below). Whichever base wins, it is only a **base**: the checkpoint of a node is `<base>/<pipeline>/<node>`, so the example below checkpoints at `…/_ckpt/events/enrich_events`.
 
-Node state (`node_state.py`): `active` (plus `idle`/`stalled` health), `restarting`, `failed`, `skipped`, `stopped`. Pipeline `status`: `running`, `partial_failure` (a node failed to start, was skipped, is restarting, or is stalled), `failed` (no node started), `completed` (every query ended cleanly), `stopped`, `error`. The trigger `adaptive` derives its start interval from the batch durations earlier runs of the same node measured (`StreamingProgressSink`, keyed by `pipeline::node`, seeded from the previous run's journal), falling back to `streaming_adaptive_base_interval`.
+Node state (`node_state.py`): `active` (plus `idle`/`stalled` health), `restarting`, `failed`, `skipped`, `stopped`. Pipeline `status`: `running`, `partial_failure` (a node failed to start, was skipped, is restarting, or is stalled), `failed` (no node started), `completed` (every query ended cleanly), `stopped`, `error`. The status changes in one place (`_set_status_locked` in `pipeline_manager.py`): `failed`/`error` are never undone, and once a run has ended its status can only get worse, so a stop after a node failed for good ends `partial_failure`, not `stopped`. The trigger `adaptive` derives its start interval from the batch durations earlier runs of the same node measured (`StreamingProgressSink`, keyed by `pipeline::node`, seeded from the previous run's journal), falling back to `streaming_adaptive_base_interval`.
 
 **Joins** are written in the transform. A stream-static join names its static side in `stream.lookups: {param: catalog dataset}`: the loader puts each in the transform's `params[param]` as `{dataset, format, path, options}` (and, in a hybrid pipeline, makes the node wait for the batch node writing it), and `lookups.read_lookup` reads it on each call. A stream-stream join reads the other side through `df.sparkSession` with a watermark on both sides; the node declares one `input`, and its `sources` in the status show what Spark really reads. See "Joins" in `docs/streaming.rst`.
 
@@ -95,8 +95,8 @@ requires_dates: false
 nodes:
   enrich_events:
     kind: stream
+    run: pipelines.transforms:enrich
     stream:
-      transform: {key: enrich, module: pipelines.transforms}
       input:
         format: kafka
         options:

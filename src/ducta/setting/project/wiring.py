@@ -134,6 +134,110 @@ def _hybrid_without_streams(project: Any) -> List[Problem]:
     return out
 
 
+def dependency_notes(project: Any) -> List[Problem]:
+    """What ``after`` and ``depends_on`` say that the data already says, or does not
+    back; a pipeline reading what a stream writes; a stream reading a path another
+    stream writes, which no edge comes of (see :mod:`ducta.setting.project.graph`)."""
+    from ducta.setting.project.graph import build_graph, same_path_reads
+
+    out: List[Problem] = []
+    for pname, graph in build_graph(project.pipelines).items():
+        for edge in graph.depends_on:
+            if edge.source not in project.pipelines:
+                continue  # an error of its own (validation)
+            at = _at(project, ("pipelines", pname, "depends_on"), f"pipelines/{pname}")
+            shown = ", ".join(edge.datasets)
+            if edge.declared and edge.inferred:
+                out.append(
+                    _note(
+                        at,
+                        "info",
+                        "graph.redundant_depends_on",
+                        f"pipeline '{pname}': depends_on '{edge.source}'\n"
+                        f"  ← it reads {shown}, which '{edge.source}' writes: the dependency "
+                        "is deduced, you can remove it",
+                        pipeline=pname,
+                    )
+                )
+            elif edge.declared:
+                why = (
+                    f"it reads only what a stream of '{edge.source}' writes ({shown}), and "
+                    "a stream never completes"
+                    if edge.datasets
+                    else f"it reads no dataset '{edge.source}' writes"
+                )
+                out.append(
+                    _note(
+                        at,
+                        "warning",
+                        "graph.unbacked_depends_on",
+                        f"pipeline '{pname}': depends_on '{edge.source}'\n  ← {why}\n"
+                        "  ← keep it if the order is meant; otherwise remove it",
+                        pipeline=pname,
+                    )
+                )
+            elif edge.live:
+                out.append(
+                    _note(
+                        _at(project, ("pipelines", pname), f"pipelines/{pname}"),
+                        "info",
+                        "graph.reads_live_data",
+                        f"pipeline '{pname}' reads {shown}\n"
+                        f"  ← a stream of '{edge.source}' writes it: running '{pname}' does "
+                        "not run it first (a stream never completes), it reads what has landed",
+                        pipeline=pname,
+                    )
+                )
+        for nname, edges in graph.nodes.items():
+            for edge in edges:
+                if edge.declared and edge.inferred:
+                    at = _at(
+                        project, ("pipelines", pname, "nodes", nname, "after"), f"pipelines/{pname}"
+                    )
+                    out.append(
+                        _note(
+                            at,
+                            "info",
+                            "graph.redundant_after",
+                            f"node '{nname}': after '{edge.source}'\n"
+                            f"  ← it reads {', '.join(edge.datasets)}, which '{edge.source}' "
+                            "writes: the order is deduced, you can remove it",
+                            pipeline=pname,
+                            node=nname,
+                        )
+                    )
+    linked = {
+        (pname, edge.target, edge.source)
+        for pname, graph in build_graph(project.pipelines).items()
+        for edges in graph.nodes.values()
+        for edge in edges
+    }
+    for pname, reader, writer, path in same_path_reads(project.pipelines):
+        if (pname, reader, writer) in linked:
+            continue
+        at = _at(project, ("pipelines", pname, "nodes", reader), f"pipelines/{pname}")
+        out.append(
+            _note(
+                at,
+                "warning",
+                "graph.same_path",
+                f"node '{reader}' reads {path}\n"
+                f"  ← node '{writer}' writes there, but nothing connects them\n"
+                "  ← name the dataset in the catalog (write and read it by that name) and "
+                f"the order is deduced; or add after: [{writer}]",
+                pipeline=pname,
+                node=reader,
+            )
+        )
+    return out
+
+
+def _note(at: str, severity: Any, code: str, message: str, **where: Any) -> Problem:
+    return _located(
+        at, Problem(severity=severity, code=code, message=message, source="graph", **where)
+    )
+
+
 def _closest(name: str, options: Dict[str, str]) -> Optional[str]:
     close = difflib.get_close_matches(name, list(options), n=1, cutoff=0.6)
     return close[0] if close else None

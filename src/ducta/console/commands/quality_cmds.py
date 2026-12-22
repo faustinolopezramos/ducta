@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 """
 
 import json
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 from loguru import logger
 
@@ -49,9 +49,39 @@ def _render_check_results_table(console, table, results: List[dict], header_text
 
 def _resolve_storage_from_env(parsed_args) -> Optional[Any]:
     """Resolve a real project's quality-output storage backend from ``--env``."""
+    return _project_storage(parsed_args)[0]
+
+
+def _report_candidates(
+    context: Any, dataset: str, pipeline: Optional[str]
+) -> List[Tuple[str, str]]:
+    """``(name, pipeline)`` pairs a pipeline run may have stored *dataset*'s report under.
+
+    Reports are stored under the node that checked the data, inside its pipeline's
+    folder. ``--dataset`` named the node and ``--pipeline`` was required: asking for
+    ``silver.etl.clean_data`` (what the node writes), or leaving ``-p`` out, found
+    nothing.
+    """
+    from ducta.check.storage import DEFAULT_PIPELINE_NAME
+    from ducta.setting.dependency_inference import dataset_writers
+
+    pipelines_config = getattr(context, "pipelines_config", None) or {}
+    nodes_config = getattr(context, "nodes_config", None) or {}
+    pipelines = [pipeline] if pipeline else [*sorted(pipelines_config), DEFAULT_PIPELINE_NAME]
+    pairs = [(dataset, p) for p in pipelines]
+    try:
+        writers = dataset_writers(pipelines_config, nodes_config).get(dataset, [])
+    except Exception:  # noqa: BLE001 — the name as given is still tried
+        writers = []
+    pairs += [(node, p) for p, node in writers if not pipeline or p == pipeline]
+    return list(dict.fromkeys(pairs))
+
+
+def _project_storage(parsed_args) -> Tuple[Optional[Any], Optional[Any]]:
+    """``(storage, context)`` of the project's quality output for ``--env``."""
     env = getattr(parsed_args, "env", None)
     if not env:
-        return None
+        return None, None
 
     from ducta.check.engine import ValidationPhaseRunner
     from ducta.console.config import ConfigManager
@@ -68,7 +98,7 @@ def _resolve_storage_from_env(parsed_args) -> Optional[Any]:
         "(a Spark session may be required for non-JSON formats)...",
         env,
     )
-    return ValidationPhaseRunner(context=context).storage
+    return ValidationPhaseRunner(context=context).storage, context
 
 
 class QualityCommands:
@@ -184,7 +214,14 @@ class QualityCommands:
         pipeline_name = getattr(parsed_args, "pipeline", None)
 
         try:
-            storage = _resolve_storage_from_env(parsed_args)
+            storage, context = _project_storage(parsed_args)
+            if storage is not None and context is not None:
+                for name, pipe in _report_candidates(context, dataset, pipeline_name):
+                    if storage.list_reports(name, pipe):
+                        if (name, pipe) != (dataset, pipeline_name):
+                            logger.info("Reports of '{}' in pipeline '{}'", name, pipe)
+                        dataset, pipeline_name = name, pipe
+                        break
             result = QualityService.get_report(
                 dataset=dataset,
                 workspace=workspace,
@@ -201,7 +238,16 @@ class QualityCommands:
             return ExitCode.GENERAL_ERROR.value
 
         if result.get("status") == "no_reports":
-            logger.warning("{}", result.get("message", "No reports found"))
+            if storage is not None:
+                logger.warning(
+                    "No quality reports found for '{}' in env '{}'{}: name the dataset a node "
+                    "writes, or the node that checked it",
+                    dataset,
+                    getattr(parsed_args, "env", None),
+                    f" (pipeline '{pipeline_name}')" if pipeline_name else "",
+                )
+            else:
+                logger.warning("{}", result.get("message", "No reports found"))
             return ExitCode.SUCCESS.value
         if result.get("status") == "list":
             print(f"Reports for '{dataset}':")

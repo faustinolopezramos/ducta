@@ -92,7 +92,7 @@ def _probe(code: str) -> str:
 
 class TestImportCost:
     def test_importing_ducta_pulls_in_no_heavy_dependency(self):
-        # A bare `pip install ducta` has none of these, and `ducta template`,
+        # A bare `pip install ducta` has none of these, and `ducta init`,
         # `ducta config` and `ducta certify` are documented to work anyway. An
         # eager re-export in __init__ would break that silently on the machines
         # that lack them — never on a dev box with `[all]` installed.

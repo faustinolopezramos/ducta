@@ -83,7 +83,9 @@ class InputLoader(BaseIO):
         if fail_fast:
             available, missing = self._inputs_available(node)
             if not available:
-                detail = f"Node '{resolved_name}' has missing input(s): {', '.join(missing)}"
+                detail = f"Node '{resolved_name}' has missing input(s): " + ", ".join(
+                    self._where(key) for key in missing
+                )
                 on_missing = str(node.get("on_missing_input", "skip")).strip().lower()
                 if on_missing not in _ON_MISSING_INPUT:
                     logger.warning(
@@ -136,6 +138,14 @@ class InputLoader(BaseIO):
             except ConfigurationError:
                 missing.append(input_key)
         return (not missing, missing)
+
+    def _where(self, input_key: str) -> str:
+        """``key (path not found)``: the file to look for, not only the dataset name."""
+        try:
+            path = (self._get_dataset_config(input_key) or {}).get("filepath")
+        except ConfigurationError:
+            path = None
+        return f"{input_key} ({path} not found)" if path else input_key
 
     def max_input_mtime(self, node: Dict[str, Any]) -> Optional[float]:
         """Newest modification time (epoch seconds) across a node's file inputs."""

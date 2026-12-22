@@ -51,6 +51,7 @@ def _report(tmp_path, monkeypatch, node_yaml, pipeline_extra="", code=WITH_CTX, 
         "version: 2\nproject: p\npaths: {input: d, output: o}\n" + settings
     )
     (root / "catalog.yaml").write_text("d: {format: csv, path: d.csv}\nml.x.o: {format: parquet}\n")
+    (root / "d.csv").write_text("a\n1\n")  # a missing source is a warning of its own
     node = textwrap.dedent(node_yaml).replace("MODULE", module)
     (root / "pipelines" / "p.yaml").write_text(
         "type: ml\nrequires_dates: false\n"

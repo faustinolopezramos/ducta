@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Iterable, Optional, Tuple, Union
 
 from ducta.setting.exceptions import ConfigurationError
 from ducta.setting.project.loader import PROJECT_FILE, find_project_root, load_project_v2
@@ -75,3 +75,68 @@ def load_project_context(
     if chdir:
         os.chdir(root)
     return root, load_project_v2(root, env, allow_python_config)
+
+
+# ── relative paths ───────────────────────────────────────────────────────────
+
+_URI_PREFIXES = (
+    "s3://", "s3a://", "s3n://", "gs://", "gcs://", "abfs://", "abfss://", "wasb://",
+    "wasbs://", "adl://", "hdfs://", "dbfs:/", "file:/", "http://", "https://",
+)  # fmt: skip
+
+
+def _absolute(value: Any, root: Path) -> Any:
+    """*value* resolved against *root* when it is a relative local path; else as it is
+    (a URI, a ``${...}`` resolved later, an absolute path, not a string)."""
+    if not isinstance(value, str):
+        return value
+    raw = value.strip()
+    if not raw or raw.lower().startswith(_URI_PREFIXES) or "${" in raw:
+        return value
+    candidate = Path(raw)
+    return str(candidate if candidate.is_absolute() else (root / candidate).resolve())
+
+
+def _absolute_keys(value: Any, keys: Iterable[str], root: Path) -> None:
+    keys = set(keys)
+    if isinstance(value, dict):
+        for key, nested in list(value.items()):
+            if key in keys and isinstance(nested, str):
+                value[key] = _absolute(nested, root)
+            else:
+                _absolute_keys(nested, keys, root)
+    elif isinstance(value, list):
+        for item in value:
+            _absolute_keys(item, keys, root)
+
+
+def absolute_paths(context: Any, project_root: Union[str, Path]) -> None:
+    """Make every relative local path in *context* absolute, from *project_root*.
+
+    A relative path in a project means "from the project root": the CLI runs there
+    (``ducta`` changes to the root first). A process that runs a project from somewhere
+    else (a platform serving several) calls this, since Spark resolves a relative path
+    against the JVM's working directory, fixed when its first session started.
+    Changes *context* in place: the project paths, the catalog's ``path``/``filepath``,
+    and a stream node's inline input, output and checkpoint paths.
+    """
+    root = Path(project_root).resolve()
+    for attr in ("input_path", "output_path"):
+        value = getattr(context, attr, None)
+        if isinstance(value, str):
+            setattr(context, attr, _absolute(value, root))
+    global_config = getattr(context, "global_config", None)
+    if isinstance(global_config, dict):
+        for key in ("input_path", "output_path", "model_registry_path", "mlops_path"):
+            if isinstance(global_config.get(key), str):
+                global_config[key] = _absolute(global_config[key], root)
+    for config in (getattr(context, "input_config", None) or {}).values():
+        _absolute_keys(config, ("filepath", "path"), root)
+    output_keys = ("filepath", "path", "checkpointLocation", "schemaLocation")
+    for config in (getattr(context, "output_config", None) or {}).values():
+        _absolute_keys(config, output_keys, root)
+    stream_keys = ("path", "checkpoint_location", "checkpointLocation", "schemaLocation")
+    for node in (getattr(context, "nodes_config", None) or {}).values():
+        # A batch node's keys name modules and datasets, not files.
+        if isinstance(node, dict) and node.get("type") == "streaming":
+            _absolute_keys(node, stream_keys, root)

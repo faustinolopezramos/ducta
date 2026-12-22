@@ -77,7 +77,12 @@ def input_dataset_keys(node_config: Dict[str, Any]) -> List[str]:
     return [str(v) for v in raw]
 
 
-def _raise_or_warn_gate(gate_result: Any, dataset_name: str, run_id: Optional[str] = None) -> None:
+def _raise_or_warn_gate(
+    gate_result: Any,
+    dataset_name: str,
+    run_id: Optional[str] = None,
+    report: Optional[QualityReport] = None,
+) -> None:
     """Apply a failed gate's ``behavior``.
 
     ``warn_only`` logs and lets the node proceed; ``skip_downstream`` and
@@ -98,7 +103,9 @@ def _raise_or_warn_gate(gate_result: Any, dataset_name: str, run_id: Optional[st
             getattr(gate_result, "triggered_rules", []),
         )
         return
-    raise QualityGateBlocked(gate_result=gate_result, dataset_name=dataset_name, run_id=run_id)
+    raise QualityGateBlocked(
+        gate_result=gate_result, dataset_name=dataset_name, run_id=run_id, report=report
+    )
 
 
 def _replace_result(
@@ -391,7 +398,7 @@ class SanityPhaseRunner:
             logger.exception(f"Sanity gate evaluation failed for node '{node_name}': {e}")
             raise
         if gate_result is not None and not gate_result.passed:
-            _raise_or_warn_gate(gate_result, node_name)
+            _raise_or_warn_gate(gate_result, node_name, report=report)
         # A gate that evaluated has had its say (`warn_only`: carry on). A disabled
         # gate decides nothing: the node is judged as if none were declared.
         if report.gate_decided:
@@ -400,7 +407,7 @@ class SanityPhaseRunner:
         if errors and fail_fast:
             raise _check_error(errors[0], node_name)
         if errors:
-            raise QualityChecksFailed(report.results, node_name)
+            raise QualityChecksFailed(report.results, node_name, report=report)
 
     def _preflight_node(
         self,
@@ -425,6 +432,9 @@ class SanityPhaseRunner:
 
         keys = input_dataset_keys(node_config)
         merged = QualityReport(dataset_name=node_name, passed=True, results=[])
+        # Each dataset's own verdict: the run reuses it instead of checking the
+        # same source again when the node starts (see contract_reports below).
+        contract_reports: Dict[str, QualityReport] = {}
         for dataset, block in contracts.items():
             if not isinstance(block, dict) or block.get("enabled", True) is False:
                 continue
@@ -445,11 +455,15 @@ class SanityPhaseRunner:
                 node_name,
                 pipeline_name=pipeline_name,
             )
+            contract_reports[dataset] = report
             merged.results.extend(report.results)
             merged.passed = merged.passed and report.passed
             merged.elapsed_seconds += report.elapsed_seconds
             merged.score = min(merged.score, report.score)
             merged.gate_decided = merged.gate_decided or report.gate_decided
+        if contract_reports:
+            merged.contract_reports = contract_reports  # type: ignore[attr-defined]
+            merged.dataset_name = ", ".join(contract_reports)
         return merged
 
     def _preflight_outcome(
@@ -633,7 +647,7 @@ class ValidationPhaseRunner:
         run_id = run_id or str(uuid.uuid4())[:8]
         start_time = time.perf_counter()
 
-        logger.info(
+        logger.debug(
             f"Starting validation run {run_id} for dataset '{dataset_name}' "
             f"(pipeline '{pipeline_name}')"
         )
@@ -737,7 +751,7 @@ class ValidationPhaseRunner:
 
             # Raise if gate decision is BLOCK (after history is safely written)
             if dq_gate_result is not None and not dq_gate_result.passed:
-                _raise_or_warn_gate(dq_gate_result, dataset_name, run_id=run_id)
+                _raise_or_warn_gate(dq_gate_result, dataset_name, run_id=run_id, report=report)
 
             # No gate decided: the errors fail the node (AFTER the gate so its result
             # is persisted). Not when a gate decided: as at the sanity site, its
@@ -746,9 +760,11 @@ class ValidationPhaseRunner:
             if dq_gate_result is None:
                 errors = [r for r in results if r.is_error]
                 if errors:
-                    raise QualityChecksFailed(results, dataset_name, run_id)
+                    raise QualityChecksFailed(results, dataset_name, run_id, report=report)
 
-            logger.info(f"Validation run {run_id} completed for '{dataset_name}' - {report.passed}")
+            logger.debug(
+                f"Validation run {run_id} completed for '{dataset_name}' - {report.passed}"
+            )
             return report
 
         except (QualityChecksFailed, QualityGateBlocked):

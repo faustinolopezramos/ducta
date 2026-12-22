@@ -378,6 +378,10 @@ UUID.
     ────────────────────────────────────────────────────────────────────────────────────
     f9fb815596a7  bronze.ing  ✓ success   base   3h ago    2.9s      2/2 passed  🔏
 
+*Quality* counts the run's checks. A stream run checks each micro-batch instead, so
+it shows how many checked batches passed (``4/4 batches passed``, or ``3/4 batches
+passed (1 blocked)``), summed over its nodes.
+
 ``show`` — inspect one run
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

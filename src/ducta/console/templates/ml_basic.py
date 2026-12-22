@@ -154,9 +154,11 @@ silver.churn.features:
 
 gold.churn.metrics:
   description: What the trained model scored, against the baseline
+  metadata: {owner: data-team}      # who answers for this table
 
 gold.churn.runs:
   description: One row per training run, best first - its hyperparameters, metrics, model and certificate
+  metadata: {owner: data-team}      # who answers for this table
   # The format is yours to choose: parquet | delta | csv | json (delta needs the
   # `delta` extra). Each run of churn_runs rebuilds the table from the tracked runs.
   format: parquet
@@ -173,6 +175,7 @@ gold.churn.runs:
 description: "Churn: prepare features, train, register the model"
 type: ml
 requires_dates: false
+metadata: {owner: data-team}  # who answers for this pipeline
 model_version: "1.0.0"
 
 hyperparams: {n_estimators: 100, max_depth: 6}
@@ -218,6 +221,7 @@ nodes:
 description: "Churn: a table of every training run, best first"
 type: ml
 requires_dates: false
+metadata: {owner: data-team}  # who answers for this pipeline
 
 nodes:
   runs:
@@ -295,15 +299,13 @@ Four habits this module keeps, and your own nodes should too:
 3. a baseline: a model is only worth registering if it beats the trivial one;
 4. the test set is scored once, after the model is chosen on validation data.
 """
-from typing import Any, Optional
+from typing import Any
 
 from loguru import logger
 
 
 def prepare_features(
     customers: Any,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
 ) -> Any:
     """Drop duplicates and incomplete rows, and keep only what the model may see.
 

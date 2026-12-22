@@ -151,6 +151,8 @@ _HANDLED = {
 
 
 def dataset_producers(nodes: Dict[str, Any]) -> Dict[str, str]:
+    """Which node writes each dataset of the engine *nodes*: ``{dataset: node}``, the
+    first writer when several do (a stream's sink counts when it names a dataset)."""
     out: Dict[str, str] = {}
     for name, node in nodes.items():
         raw = (node or {}).get("output")
@@ -195,12 +197,18 @@ def _stream_end(spec: Any) -> Any:
 def decompile_node(
     name: str, node: Dict[str, Any], producers: Dict[str, str], problems: List[str]
 ) -> Dict[str, Any]:
+    """The engine node *name* back as a format-2 node spec. Dependencies the data already
+    implies (through *producers*) are left out of ``after``; every key with no format-2
+    equivalent is appended to *problems* instead of being dropped silently."""
     where = f"node '{name}'"
     ntype = str(node.get("type") or "batch").lower()
-    reads = _as_list(node.get("input")) if ntype not in ("streaming",) else []
+    reads = _as_list(node.get("input"))
     if ntype == "streaming":
-        # A lookup's batch writer is a dependency the loader infers: not an `after`.
-        reads = list(_split_lookups(node.get("function"))[1].values())
+        # What a stream reads by name (its input, its lookups): the loader infers the
+        # dependency on the node writing it, so it is not an `after`.
+        from ducta.setting.dependency_inference import extract_input_keys
+
+        reads = extract_input_keys(node, node=name)
     inferred = {producers[ds] for ds in reads if ds in producers}
     declared = _as_list(node.get("dependencies")) + _as_list(node.get("depends_on"))
     after = [d for d in dict.fromkeys(declared) if d not in inferred]
@@ -214,7 +222,14 @@ def decompile_node(
         out["kind"] = "stream"
         stream = {k: v for k, v in node.items() if k not in _HANDLED and k not in _TRANSFORM_KEYS}
         if "function" in node:
-            stream["transform"], lookups = _split_lookups(node["function"])
+            function, lookups = _split_lookups(node["function"])
+            key = function.get("key") if isinstance(function, dict) else None
+            if isinstance(key, str) and ":" in key and not function.get("module"):
+                out["run"] = key  # `run: module:function`, compiled to its own key
+                if function.get("params"):
+                    stream["params"] = function["params"]
+            else:
+                stream["transform"] = function
             if lookups:
                 stream["lookups"] = lookups
         stream.update({k: _stream_end(node[k]) for k in ("input", "output") if k in node})
@@ -587,6 +602,10 @@ def canonical(docs: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         streaming = str(node.get("type") or "").lower() == "streaming"
         reads = [] if streaming else _as_list(node.get("input"))
         used_in.update(reads)
+        if streaming:
+            from ducta.setting.dependency_inference import extract_input_keys
+
+            reads = extract_input_keys(node, node=name)
         if not streaming:
             used_out.update(_as_list(node.get("output")))
         inferred = {producers[d] for d in reads if d in producers}
@@ -680,6 +699,8 @@ def _strip_defaults(value: Any) -> Any:
 
 
 def first_difference(a: Any, b: Any, path: str = "") -> Optional[str]:
+    """The first place, as a dotted path, where *a* and *b* differ (keys sorted), or None
+    when they are equal: how a migration proves it compiles back to the same project."""
     if isinstance(a, dict) and isinstance(b, dict):
         for key in sorted(set(a) | set(b), key=str):
             if key not in a:

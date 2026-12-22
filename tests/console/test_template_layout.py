@@ -62,9 +62,10 @@ def test_the_comments_of_a_dataset_travel_with_it(tmp_path):
     assert "A contract" in sources
 
 
-def test_an_empty_catalog_still_gets_a_file(tmp_path):
+def test_the_stream_tables_are_split_by_layer(tmp_path):
     root = _generate(tmp_path, "streaming_basic", ConfigFormat.YAML, "split")
-    assert (root / "catalog" / "sources.yaml").is_file()
+    assert "bronze.events.raw" in (root / "catalog" / "bronze.yaml").read_text()
+    assert "silver.events.clean" in (root / "catalog" / "silver.yaml").read_text()
     validate_project(root)
 
 

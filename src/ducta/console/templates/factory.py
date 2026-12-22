@@ -35,7 +35,7 @@ class TemplateFactory:
     """Factory for creating template instances."""
 
     #: One place naming every template. The registry and the listing are derived
-    #: from it, so adding a template cannot leave `--list-templates` behind.
+    #: from it, so adding a template cannot leave the list of templates behind.
     @staticmethod
     def _registry() -> Dict[TemplateType, Any]:
         return {

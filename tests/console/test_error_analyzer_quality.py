@@ -109,3 +109,29 @@ class TestOtherVerdictsAboutTheData:
         analysis = classify_error(str(error), error)
         assert analysis["error_type"] == "Invalid Node Result"
         assert analysis["severity"] != "high"
+
+
+class TestTheFailedChecksAreNamed:
+    """UX/DX review 2026-12-17: the suggestion repeated the rule ("1 ERROR failure(s)
+    exceed max_errors 0"); it now says which check failed and its message."""
+
+    def test_each_failed_check_and_its_message(self):
+        from ducta.check.core import CheckResult, CheckSeverity, QualityReport
+
+        failed = CheckResult(
+            check_name="range",
+            passed=False,
+            severity=CheckSeverity.ERROR,
+            message="Column(s) not found in dataset: amout",
+        )
+        passed = CheckResult(
+            check_name="row_count", passed=True, severity=CheckSeverity.ERROR, message="ok"
+        )
+        error = _blocked()
+        error.report = QualityReport(
+            dataset_name="transform", passed=False, results=[failed, passed]
+        )
+
+        analysis = classify_error(str(error), error)
+
+        assert analysis["suggestions"] == ["range: Column(s) not found in dataset: amout"]

@@ -40,7 +40,7 @@ class TestStreamPlanCommand:
         out = capsys.readouterr().out
         assert code == ExitCode.SUCCESS.value
         assert "Plan" in out and "ingest_events" in out and "clean_events" in out
-        assert "data/dev/_ckpt/events_stream/ingest_events" in out
+        assert "data/dev/streaming_checkpoints/events_stream/ingest_events" in out
         assert out.rstrip().endswith("Ready: 2 nodes, no problems found.")
         assert not (project / "data" / "dev" / "_ckpt").exists()  # a plan creates nothing
 
@@ -57,13 +57,14 @@ class TestStreamPlanCommand:
         )
 
     def test_a_problem_fails_the_command(self, project, capsys):
-        (project / "pipelines" / "transforms.py").write_text(
-            "def register_transforms(registry):\n    pass\n"  # clean_events is no longer registered
+        pipeline = project / "pipelines" / "events_stream.yaml"
+        pipeline.write_text(
+            pipeline.read_text().replace("transforms:clean_events", "transforms:clean_evnts")
         )
         code = execution.plan_streaming_pipeline_cli(None, "events_stream", env="dev")
         out = capsys.readouterr().out
         assert code == ExitCode.VALIDATION_ERROR.value
-        assert "transform 'clean_events' is not registered" in out
+        assert "run 'pipelines.transforms:clean_evnts' could not be imported" in out
         assert "fix the errors before starting" in out
 
     def test_an_unknown_pipeline_lists_the_known_ones(self, project, capsys):
@@ -145,7 +146,9 @@ class TestStreamResetCommand:
     """`ducta stream reset`: shows what it removes, asks, and keeps the data."""
 
     def _checkpoint(self, project) -> Path:
-        ckpt = project / "data" / "dev" / "_ckpt" / "events_stream" / "ingest_events"
+        ckpt = (
+            project / "data" / "dev" / "streaming_checkpoints" / "events_stream" / "ingest_events"
+        )
         (ckpt / "offsets").mkdir(parents=True)
         (ckpt / "metadata").write_text('{"id": "q"}')
         return ckpt
@@ -167,7 +170,7 @@ class TestStreamResetCommand:
         out = capsys.readouterr().out
         assert code == ExitCode.SUCCESS.value
         assert "ingest_events" in out and "clean_events" in out
-        assert "checkpoint  data/dev/_ckpt/events_stream/ingest_events" in out
+        assert "checkpoint  data/dev/streaming_checkpoints/events_stream/ingest_events" in out
         assert ckpt.exists()
 
     def test_yes_removes_only_the_named_node(self, project, capsys):
@@ -177,7 +180,7 @@ class TestStreamResetCommand:
         )
         out = capsys.readouterr().out
         assert code == ExitCode.SUCCESS.value
-        assert "removed  data/dev/_ckpt/events_stream/ingest_events" in out
+        assert "removed  data/dev/streaming_checkpoints/events_stream/ingest_events" in out
         assert not ckpt.exists() and "clean_events" not in out
 
     def test_without_a_terminal_it_asks_for_yes(self, project, monkeypatch):

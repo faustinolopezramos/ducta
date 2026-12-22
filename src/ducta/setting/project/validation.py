@@ -82,6 +82,15 @@ def _locate(where: Dict[Tuple[str, ...], str], prefix: Tuple[str, ...], loc: Ite
     return best or "?"
 
 
+#: Project keys the platform reads, now under ``server:`` (ducta 0.4.0).
+_MOVED_TO_SERVER = {
+    ("alerts",): "server.alerts",
+    ("sentinel",): "server.sentinel",
+    ("ai",): "server.ai",
+    ("governance", "protected_environments"): "server.protected_environments",
+}
+
+
 def _errors(
     e: ValidationError, where: Dict[Tuple[str, ...], str], prefix: Tuple[str, ...], label: str
 ) -> List[str]:
@@ -90,7 +99,10 @@ def _errors(
         loc, node_kind = _without_union_tag(err["loc"])
         dotted = ".".join(str(p) for p in loc)
         msg = err["msg"].removeprefix("Value error, ")
-        if err["type"] == "extra_forbidden" and loc:
+        moved = _MOVED_TO_SERVER.get(tuple(str(p) for p in loc)) if prefix == ("project",) else None
+        if err["type"] == "extra_forbidden" and moved:
+            msg = f"moved under `server:` — write it as `{moved}` (ducta-server reads it)"
+        elif err["type"] == "extra_forbidden" and loc:
             key = str(loc[-1])
             # A key written directly on a node is compared with that node
             # kind's keys: from every key in the schema, 'inputz' matched
@@ -717,15 +729,18 @@ def _cycle_checks(
             f"{at} nodes wait for each other: {' → '.join(e.cycle)} (through `after` or the "
             "datasets they read and write)"
         )
-    pipeline_graph = {
-        p: [d for d in pl.depends_on if d in pipelines] for p, pl in pipelines.items()
-    }
+    # Declared `depends_on` and the datasets that cross pipelines: what a chain runs.
+    from ducta.setting.project.graph import build_graph, pipeline_waits
+
     try:
-        detect_cycles_dfs(pipeline_graph)
+        detect_cycles_dfs(pipeline_waits(build_graph(pipelines)))
     except GraphCycleError as e:
         first = e.cycle[0] if e.cycle else "?"
         at = where.get(("pipelines", first), f"pipelines/{first}")
-        problems.append(f"{at} pipelines depend on each other: {' → '.join(e.cycle)}")
+        problems.append(
+            f"{at} pipelines depend on each other: {' → '.join(e.cycle)} (through "
+            "`depends_on` or the datasets they read and write)"
+        )
     return problems
 
 

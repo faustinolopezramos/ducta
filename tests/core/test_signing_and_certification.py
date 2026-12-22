@@ -74,3 +74,57 @@ def test_a_tampered_certificate_fails_and_a_wrong_key_kind_is_said(signed_run, t
     assert "different kinds" in verify_certificate_data(data, signing_key=b"hmac-secret").reason
     forged = {**data, "status": "success", "signature": data["signature"][:-4] + "AAAA"}
     assert not verify_certificate_data(forged, signing_key=public.read_bytes()).ok
+
+
+def _unsigned_certificate(tmp_path):
+    from ducta.core.certificate import RunCertificate, write_certificate
+
+    run_dir = tmp_path / "runs" / "r-1"
+    cert = RunCertificate(
+        run_id="r-1",
+        pipeline="etl",
+        environment_name="dev",
+        status="success",
+        started_at="2026-12-15T00:00:00Z",
+        ended_at="2026-12-15T00:00:01Z",
+        ducta_version="0.0-test",
+        duration_seconds=1.0,
+        config_fingerprint="cfg",
+        nodes=[{"name": "clean", "status": "success"}],
+    )
+    return write_certificate(cert, run_dir)
+
+
+def test_a_platform_signing_with_an_ed25519_key_signs_with_ed25519(tmp_path):
+    # sign_certificate_file is what a platform signs a run's certificate with: given the
+    # private key PEM it made an HMAC over the PEM's bytes, which --public-key refused.
+    pytest.importorskip("cryptography")
+    from ducta.core.certificate import sign_certificate_file, verify_certificate
+
+    private, public = ducta.generate_ed25519_pair()
+    path = sign_certificate_file(_unsigned_certificate(tmp_path), private, "r-1")
+    assert json.loads(path.read_text())["signature"].startswith(ducta.ED25519_PREFIX)
+    result = verify_certificate(path, public)
+    assert result.ok and result.signature == "valid (ed25519)"
+
+
+def test_a_platform_signing_with_a_secret_still_signs_with_hmac(tmp_path):
+    from ducta.core.certificate import sign_certificate_file, verify_certificate
+
+    path = sign_certificate_file(_unsigned_certificate(tmp_path), b"secret", "r-1")
+    assert json.loads(path.read_text())["signature"].startswith("hmac-sha256:")
+    assert verify_certificate(path, b"secret").signature == "valid"
+    assert not verify_certificate(path, b"other").ok
+
+
+def test_sign_and_verify_digest_say_a_key_of_the_other_kind():
+    pytest.importorskip("cryptography")
+    private, public = ducta.generate_ed25519_pair()
+    signature, _ = ducta.sign_digest(private, "sha256:abc")
+    assert ducta.verify_digest(public, "sha256:abc", signature) is True
+    assert ducta.verify_digest(public, "sha256:abd", signature) is False
+    assert ducta.verify_digest(b"secret", "sha256:abc", signature) is None
+    hmac_sig, key_id = ducta.sign_digest(b"secret", "sha256:abc")
+    assert ducta.verify_digest(b"secret", "sha256:abc", hmac_sig) is True
+    assert ducta.verify_digest(public, "sha256:abc", hmac_sig) is None
+    assert len(key_id) == 8

@@ -376,7 +376,7 @@ def persist_model(
                 # summary says which trial's version won.
                 tags={"sweep_id": str(trial)} if trial else None,
             )
-            logger.info(
+            logger.debug(
                 "Registered model '{}' v{} in registry (uri={})",
                 name,
                 version.version,

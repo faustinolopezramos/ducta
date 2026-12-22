@@ -36,18 +36,12 @@ def _run_cli(ducta_cli, *args, cwd, timeout=600):
 
 @pytest.fixture(scope="module")
 def scaffolded(tmp_path_factory, ducta_cli):
-    """A `medallion_basic` project created by `ducta template`, built once."""
+    """A batch (`medallion_basic`) project created by `ducta init project`, built once."""
     root = tmp_path_factory.mktemp("e2e")
     result = _run_cli(
-        ducta_cli,
-        "template",
-        "--template",
-        "medallion_basic",
-        "--project-name",
-        "demo",
-        cwd=root,
+        ducta_cli, "init", "project", "--name", "demo", "--layout", "single", cwd=root
     )
-    assert result.returncode == 0, f"template failed:\n{result.stdout}\n{result.stderr}"
+    assert result.returncode == 0, f"init failed:\n{result.stdout}\n{result.stderr}"
     project = root / "demo"
     assert project.is_dir()
     return project

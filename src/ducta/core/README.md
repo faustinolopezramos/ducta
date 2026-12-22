@@ -41,10 +41,10 @@ Once your pipeline is configured, something has to actually *run* it — in the 
 Ducta Core is the orchestration layer, implementing:
 *   **Specialized executors**: `BatchExecutor`, `StreamingExecutor`, `HybridExecutor`, and the `PipelineExecutor` orchestrator that delegates by pipeline `type` and manages chain-reuse, preflight, and certificates (`executors/`).
 *   **Parallel node execution**: `NodeExecutor` + `ParallelCoordinator` drive a DAG-aware thread pool with a thread-safe execution state, per-node timeouts, quality-gate skip cascades, and structured per-node tracing (`execution/`).
-*   **Dependency resolution**: explicit `dependencies` merged with dataset-inferred edges, cycle detection, and topological sorting (`dependency_resolver.py`; the dataset-inferred edges come from `setting/dependency_inference.py`).
-*   **Validation & preflight**: DAG/schema validation and a configuration preflight that fails fast with clear errors before any node runs (`pipeline_validator.py`, `split_validator.py`, `preflight.py`). `validate_pipeline(..., static=True)` checks only what the files say — no node function imported, no model registry asked — for code nobody has reviewed yet (AI drafts); `root=` names the folder relative files are read from.
+*   **Dependency resolution**: explicit `dependencies` merged with dataset-inferred edges, cycle detection, and topological sorting (`dependency_resolver.py`; the dataset-inferred edges come from `setting/dependency_inference.py`, streams' named inputs and lookups included; a pipeline reading what a stream writes is not chained to it).
+*   **Validation & preflight**: DAG/schema validation and a configuration preflight that fails fast with clear errors before any node runs (`pipeline_validator.py`, `split_validator.py`, `preflight.py`). `validate_pipeline(..., static=True)` checks only what the files say — no node function imported, no model registry asked — for code nobody has reviewed yet (AI drafts): each node function is read from its file's syntax tree and held to the same parameter rules; `root=` names the folder relative files are read from. Two checks see the data and the stream plan: a local source file that no node writes and that is not there yet is a warning (the run would skip the node and everything after it), and a streaming pipeline gets the same checks as `ducta stream plan` (a transform that cannot be found, a stateful node without shuffle partitions). `missing_serving_models` names the nodes whose `model:` the registry cannot resolve, so `ducta start` stops before starting Spark.
 *   **MLOps integration**: auto-detection of ML workloads, MLflow tracking, and experiment/run lifecycle wiring (`mlops_integration.py`, `mlops_auto_config.py`, `mlflow_node_executor.py`, `ml_context.py`).
-*   **Security & integrity**: `SecureModuleImporter` (whitelist prefixes, path-traversal guards, bounded cache) and hash-verified `RunCertificate`s, signed with HMAC or Ed25519 (`signing.py`) (`import_security.py`, `certificate.py`).
+*   **Security & integrity**: `SecureModuleImporter` (whitelist prefixes, path-traversal guards, bounded cache) and hash-verified `RunCertificate`s, signed with HMAC or Ed25519 (`signing.py`: `canonical_hash`, `sign_digest`, `verify_digest`, the one API for both kinds of key) (`import_security.py`, `certificate.py`). `code_fingerprint.function_source_hash` computes, from a file's text and without importing it, the `source_hash` a run records for a node function, so a platform can tell which node's code changed since its last run.
 *   **Resources & resilience**: managed resource lifecycle, retry policy, and hyperparameter sweep expansion (`resource_manager.py`, `resilience.py`, `sweep.py`).
 
 ---
@@ -213,6 +213,8 @@ executor.run_pipeline_chain(
     rerun_all=False,
 )
 ```
+
+`only=True`, `node_name` or `node_names` run the target alone, without the pipelines before it. `plan_pipeline_chain` (same arguments) returns what a run would do, `[(pipeline, "run" | "reuse")]`, without running anything.
 
 ### Step 4: Verify a Run Certificate
 ```python

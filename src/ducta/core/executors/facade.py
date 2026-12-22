@@ -226,6 +226,8 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
             # leave these outputs locked for every later run of this process.
             run_lock.release()
             raise
+        # A synchronous stream stopped by Ctrl+C or SIGTERM: sealed when it ends.
+        stream_deferred = False
         try:
             if pipeline_type in (PipelineType.BATCH.value, PipelineType.ML.value):
                 self.batch_executor.node_subset = list(node_names) if node_names else None
@@ -274,7 +276,16 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
             # Ctrl+C, SystemExit (a SIGTERM handler): not an `Exception`, but the run did
             # not finish. Left alone the result keeps its initial SUCCESS, and the
             # certificate and the chain state below would say the pipeline completed.
-            result.add_error(f"run interrupted ({type(interrupt).__name__})")
+            # A synchronous stream is the exception: stopping it is how it ends. Its
+            # queries are still running here (the CLI stops them next), so its
+            # certificate waits for the end, with its nodes, as an asynchronous one's
+            # does; it was sealed here "failed", with no node.
+            stream_deferred = (
+                pipeline_type == PipelineType.STREAMING.value
+                and self._defer_interrupted_stream(run_id, pipeline_name, started_at, run_lock)
+            )
+            if not stream_deferred:
+                result.add_error(f"run interrupted ({type(interrupt).__name__})")
             raise
         finally:
             try:
@@ -290,7 +301,7 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
             # A deferred run keeps its lock (the stream still writes its sinks): the
             # handover stores it with the run, released when the certificate is sealed.
             deferred, stream_event = self._hybrid_handover(run_id, result, run_lock)
-            if deferred:
+            if deferred or stream_deferred:
                 # The stream phase is still running: the certificate is sealed when
                 # it ends, with its nodes (see _on_hybrid_stream_finished).
                 result.certificate_error = "sealed when the stream ends"
@@ -474,6 +485,32 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
         if path:
             logger.info("Hybrid run {} ended; certificate: {}", run_id, path)
 
+    def _defer_interrupted_stream(
+        self, run_id: str, pipeline_name: str, started_at: Any, run_lock: RunLock
+    ) -> bool:
+        """Hand an interrupted synchronous stream run over to ``_seal_async_stream``.
+
+        True when its certificate is (or already was) sealed by the stream's
+        ``finished`` event: success for a clean stop, failed with the node that
+        failed. False when no execution of the run is open (interrupted before it
+        started): the caller seals it as an interrupted failure, as before.
+        """
+        executor = getattr(self, "_streaming_executor", None)
+        manager = getattr(executor, "streaming_manager", None)
+        is_live = getattr(manager, "is_run_live", None)
+        if not callable(is_live):
+            return False
+        # Registered before looking: the event may come at any moment.
+        self._async_stream_runs[run_id] = (pipeline_name, started_at)
+        self._hold_stream_lock(run_id, run_lock)
+        if is_live(run_id):
+            return True
+        if self._async_stream_runs.pop(run_id, None) is None:
+            return True  # its finished event came meanwhile: sealed, lock released
+        with self._hybrid_lock:
+            self._stream_locks.pop(run_id, None)  # released by the caller instead
+        return False
+
     def _hold_stream_lock(self, run_id: str, run_lock: RunLock) -> None:
         """Keep *run_lock* until the stream of *run_id* ends (see _release_stream_lock)."""
         with self._hybrid_lock:
@@ -500,7 +537,8 @@ class PipelineExecutor(_RetrainMixin, _StreamingControlMixin, _ChainMixin):
         """Seal the certificate of an asynchronous streaming run that just ended.
 
         The stream's nodes are already in the ledger (StreamingExecutor records them
-        before calling this). A synchronous run is sealed by run_pipeline itself.
+        before calling this). A synchronous run is sealed by run_pipeline itself,
+        unless it was interrupted while running (see _defer_interrupted_stream).
         """
         from datetime import datetime, timezone
 

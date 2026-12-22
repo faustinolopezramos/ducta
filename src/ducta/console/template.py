@@ -17,7 +17,7 @@ under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
-The ``ducta template`` command: generate a project from one of the templates.
+Generate a project from one of the templates (``ducta init project`` and the web app).
 """
 
 from pathlib import Path
@@ -101,12 +101,8 @@ class TemplateCommand:
             lines.append(f"  {'':20} {template['description']}")
             lines.append("")
         lines += [
-            "Usage:",
-            "  ducta template --template <type> --project-name <name> [options]",
-            "",
-            "Examples:",
-            "  ducta template --template medallion_basic --project-name my_pipeline",
-            "  ducta template --template streaming_basic --project-name events --evidence-level signed",
+            "Create one:",
+            "  ducta init project --name <name> --type batch|ml|ml-scoring|streaming|hybrid",
         ]
         print("\n".join(lines))
 
@@ -118,7 +114,7 @@ class TemplateCommand:
         """Validate required command-line inputs."""
         if not template_type or not project_name:
             logger.error("Template type and project name are required")
-            logger.info("Use --list-templates to see available templates")
+            logger.info("Types: ducta init project --help")
             return ExitCode.VALIDATION_ERROR.value
 
         error = self._validate_project_name(project_name)
@@ -251,14 +247,12 @@ class TemplateCommand:
         stream run``)."""
         ext = self.generator.config_format.value if self.generator else "yaml"
         split = bool(self.generator and self.generator.layout == "split")
+        # "✓ Created <name> in <dir>/" below says it: a SUCCESS log line repeated it.
         logger.debug("Project '{}' created at {}", project_name, output_dir.absolute())
 
-        from ducta.console.ux.view import console, display_path, is_compact
-
-        if not is_compact():
-            logger.success("Project '{}' created at {}", project_name, output_dir.absolute())
-
         from rich.text import Text
+
+        from ducta.console.ux.view import console, display_path
 
         out = console()
         head = Text()
@@ -308,20 +302,3 @@ class TemplateCommand:
         agent.append("ducta skill install", style="cyan")
         agent.append(" teaches it this project's format and checks.", style="dim")
         out.print(agent, soft_wrap=True)
-
-
-def handle_template_command(parsed_args) -> int:
-    """Handle template command execution from CLI."""
-    template_cmd = TemplateCommand()
-
-    return template_cmd.handle_template_command(
-        template_type=parsed_args.template,
-        project_name=parsed_args.project_name,
-        output_path=parsed_args.output_path,
-        create_sample_code=not parsed_args.no_sample_code,
-        list_templates=parsed_args.list_templates,
-        sandbox_developers=getattr(parsed_args, "sandbox_developers", None),
-        evidence_level=getattr(parsed_args, "evidence_level", None) or "record",
-        config_format=getattr(parsed_args, "config_format", None) or "yaml",
-        layout=getattr(parsed_args, "layout", None) or "single",
-    )

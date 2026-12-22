@@ -55,7 +55,7 @@ class StreamingHandlerFactory:
         # passed to register_custom() are forwarded at first instantiation.
         self._classes: Dict[str, Tuple[type, tuple, dict]] = {}
         self._register_builtin_classes()
-        logger.info(
+        logger.debug(
             f"Streaming{self._KIND.capitalize()}Factory ready with formats: "
             f"{list(self._classes.keys())}"
         )

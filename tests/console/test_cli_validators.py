@@ -16,7 +16,6 @@ from ducta.console.cli import (
     validate_start_arguments,
     validate_stream_run_arguments,
     validate_stream_status_arguments,
-    validate_template_arguments,
 )
 from ducta.console.core import ExitCode, ValidationError
 
@@ -86,27 +85,21 @@ class TestStream:
             validate_stream_status_arguments(_ns(format="xml"))
 
 
-class TestTemplate:
-    def test_list_templates_needs_nothing_else(self):
-        validate_template_arguments(_ns(list_templates=True))
+class TestCreatingAProject:
+    """`ducta template` is gone: `init project --type` writes every template."""
 
-    @pytest.mark.parametrize(
-        "args, message",
-        [
-            ({}, "--template is required"),
-            ({"template": "medallion_basic"}, "--project-name is required"),
-            ({"template": "medallion_basic", "project_name": "my shop"}, "alphanumeric"),
-        ],
-    )
-    def test_what_is_missing_or_wrong_is_named(self, args, message):
-        with pytest.raises(ValidationError, match=message):
-            validate_template_arguments(_ns(**args))
+    def test_template_is_no_longer_a_command(self):
+        from ducta.console.parser import UnifiedArgumentParser
 
-    def test_a_non_empty_output_folder_is_refused(self, tmp_path):
-        (tmp_path / "keep.txt").write_text("x")
-        args = _ns(template="medallion_basic", project_name="shop", output_path=str(tmp_path))
-        with pytest.raises(ValidationError, match="already exists and is not empty"):
-            validate_template_arguments(args)
+        with pytest.raises(SystemExit):
+            UnifiedArgumentParser.create().parse_args(["template", "--list-templates"])
+
+    def test_init_project_offers_every_template(self):
+        from ducta.console.commands.project_cmds import PROJECT_TYPES
+        from ducta.console.templates import TemplateFactory
+
+        offered = set(PROJECT_TYPES.values())
+        assert offered == {t["type"] for t in TemplateFactory.list_available_templates()}
 
 
 class TestModelDispatch:
@@ -151,7 +144,6 @@ class TestStreamDispatch:
             ("plan", "plan_streaming_pipeline_cli"),
             ("reset", "reset_streaming_pipeline_cli"),
             ("status", "get_streaming_pipeline_status_cli"),
-            ("stop", "stop_streaming_pipeline_cli"),
         ],
     )
     def test_each_subcommand_reaches_its_function(self, monkeypatch, command, called):
@@ -161,7 +153,6 @@ class TestStreamDispatch:
             "plan_streaming_pipeline_cli",
             "reset_streaming_pipeline_cli",
             "get_streaming_pipeline_status_cli",
-            "stop_streaming_pipeline_cli",
         ):
             monkeypatch.setattr(cli.execution, name, lambda _n=name, **k: calls.append(_n) or 0)
         args = _ns(

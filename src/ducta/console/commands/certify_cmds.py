@@ -188,10 +188,38 @@ def _fingerprint_label(fp: Dict[str, Any]) -> str:
     return f"[yellow]{mode}[/]" if _USE_RICH else str(mode)
 
 
-def _quality_summary_label(quality: list) -> str:
-    """'3/3 passed' or '2/3 passed (1 failed)' summarizing a certificate's checks."""
-    if not quality:
+def _stream_gate_label(nodes: list) -> str:
+    """'4/4 batches passed', or '3/6 batches passed (1 blocked, 2 warned)': the verdicts
+    of a stream's checks, which run on every micro-batch and are counted per node in
+    ``stream.gate`` (``pass``/``warn``/``block``/``error``), not in ``quality``."""
+    counts: Dict[str, int] = {}
+    for node in nodes or []:
+        gate = ((node or {}).get("stream") or {}).get("gate") or {}
+        for verdict, count in gate.items():
+            if isinstance(count, int):
+                counts[verdict] = counts.get(verdict, 0) + count
+    total = sum(counts.values())
+    if not total:
         return "—"
+    passed = counts.get("pass", 0)
+    label = f"{passed}/{total} batches passed"
+    others = [
+        f"{counts[verdict]} {word}"
+        for verdict, word in (("block", "blocked"), ("warn", "warned"), ("error", "errored"))
+        if counts.get(verdict)
+    ]
+    if not others:
+        return f"[bold bright_green]{label}[/]" if _USE_RICH else label
+    label += f" ({', '.join(others)})"
+    color = "bright_red" if counts.get("block") or counts.get("error") else "yellow"
+    return f"[bold {color}]{label}[/]" if _USE_RICH else label
+
+
+def _quality_summary_label(quality: list, nodes: Optional[list] = None) -> str:
+    """'3/3 passed' or '2/3 passed (1 failed)' summarizing a certificate's checks; for a
+    stream run, which has none of those, its checked micro-batches (``_stream_gate_label``)."""
+    if not quality:
+        return _stream_gate_label(nodes or [])
     total = len(quality)
     passed = sum(1 for q in quality if q.get("passed"))
     if passed == total:
@@ -269,7 +297,7 @@ def _handle_list(parsed_args) -> int:
                 str(env_label),
                 _relative_time(d.get("started_at")),
                 f"{duration:.1f}s" if isinstance(duration, (int, float)) else "?",
-                _quality_summary_label(d.get("quality", [])),
+                _quality_summary_label(d.get("quality", []), d.get("nodes", [])),
                 "🔏" if d.get("signature") else "–",
             )
         console.print(table)
@@ -347,6 +375,53 @@ def _resolve_run(parsed_args) -> Optional[Path]:
     )
 
 
+def _model_rows(nodes: List[Dict[str, Any]]) -> List[List[str]]:
+    """``[node, role, model, version, stage, sha]`` for each model a node scored with
+    or registered: the certificate names them; ``show`` printed neither."""
+    rows: List[List[str]] = []
+    for n in nodes:
+        raw_ml = n.get("ml")
+        ml: Dict[str, Any] = raw_ml if isinstance(raw_ml, dict) else {}
+        served = ml.get("model") if isinstance(ml.get("model"), dict) else None
+        if served:
+            rows.append(
+                [
+                    str(n.get("name", "?")),
+                    "scored with",
+                    str(served.get("name") or "?"),
+                    f"v{served.get('version')}" if served.get("version") is not None else "?",
+                    str(served.get("stage_at_resolution") or "—"),
+                    str(served.get("artifact_sha256") or "")[7:19] or "—",
+                ]
+            )
+        for reg in ml.get("registered") or []:
+            if not isinstance(reg, dict):
+                continue
+            rows.append(
+                [
+                    str(n.get("name", "?")),
+                    "registered",
+                    str(reg.get("name") or "?"),
+                    f"v{reg.get('version')}" if reg.get("version") is not None else "?",
+                    f"→ {reg['promoted_to']}" if reg.get("promoted_to") else "—",
+                    str(reg.get("sha256") or "")[7:19] or "—",
+                ]
+            )
+    return rows
+
+
+def _print_models(console: Any, nodes: List[Dict[str, Any]]) -> None:
+    rows = _model_rows(nodes)
+    if not rows:
+        return
+    table = require_table(title="Models", box=box.SIMPLE_HEAD)
+    for name in ("Node", "Role", "Model", "Version", "Stage", "Artifact sha256"):
+        table.add_column(name)
+    for row in rows:
+        table.add_row(*row)
+    console.print(table)
+
+
 def _print_certificate_human(data: Dict[str, Any]) -> None:
     console = get_console()
     if console is None or not _USE_RICH:
@@ -396,14 +471,17 @@ def _print_certificate_human(data: Dict[str, Any]) -> None:
         nodes_table.add_column("Duration", justify="right")
         nodes_table.add_column("Outputs")
         for n in nodes:
+            ml = n.get("ml") if isinstance(n.get("ml"), dict) else {}
             nodes_table.add_row(
                 str(n.get("name", "?")),
-                str(n.get("type", "?")),
+                # An ML node says what it does (training, serving), not "batch".
+                str(ml.get("stage") or n.get("type", "?")),
                 _status_label(str(n.get("status", "?"))),
                 f"{n.get('duration_seconds', 0):.2f}s",
                 ", ".join(n.get("outputs") or []) or "—",
             )
         console.print(nodes_table)
+        _print_models(console, nodes)
 
     datasets: Dict[str, Dict[str, Any]] = {}
     for key, fp in (data.get("inputs", {}) or {}).items():

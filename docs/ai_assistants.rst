@@ -104,7 +104,7 @@ What to expect, in order:
 4. If you paste a password or token, it tells you to put it in ``.env`` or an
    environment variable instead, and does not write it anywhere.
 
-**Try it.** Create ``ducta template --template medallion_basic --project-name shop``,
+**Try it.** Create ``ducta init project --name shop``,
 misspell ``outputs`` as ``outptus`` on the ``transform`` node of ``pipelines/etl.yaml``,
 install the skill
 and ask *"my pipeline does not validate, fix it"*.

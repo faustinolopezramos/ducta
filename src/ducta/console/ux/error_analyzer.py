@@ -264,6 +264,20 @@ def extract_error_message(error_msg: str) -> str:
     return error_msg[:200] + "..." if len(error_msg) > 200 else error_msg
 
 
+def _failed_check_lines(exception: BaseException) -> list:
+    """``check: message`` for each failed check the verdict carries."""
+    report = getattr(exception, "report", None)
+    results = getattr(report, "results", None) or getattr(exception, "results", None) or []
+    lines = []
+    for r in results:
+        if getattr(r, "passed", True):
+            continue
+        message = str(getattr(r, "message", "") or "").strip()
+        name = getattr(r, "check_name", "?")
+        lines.append(f"{name}: {message}" if message else str(name))
+    return lines
+
+
 def _classify_quality_outcome(
     exception: Optional[Exception], error_msg: str
 ) -> Optional[Dict[str, Any]]:
@@ -287,25 +301,28 @@ def _classify_quality_outcome(
 
     if isinstance(exception, QualityGateBlocked):
         gate_result = getattr(exception, "gate_result", None)
+        # What failed and why, one line per check: the rule the gate applied
+        # ("1 ERROR failure(s) exceed max_errors 0") repeated the error itself.
+        failed = _failed_check_lines(exception) or [
+            f"Failed check: {name}" for name in getattr(gate_result, "failed_checks", None) or []
+        ]
         rules = list(getattr(gate_result, "triggered_rules", None) or [])
         return {
             "error_type": "Quality Gate Blocked",
             "emoji": "🚦",
             "color": "bright_yellow",
             "severity": "medium",
-            "suggestions": rules or ["Check the node's data_quality.quality_gate thresholds."],
+            "suggestions": failed or rules or ["Check the node's quality.gate thresholds."],
             "context": {"gate": getattr(gate_result, "gate_name", None)},
         }
 
     if isinstance(exception, QualityChecksFailed):
-        results = getattr(exception, "results", None) or []
-        failed = [getattr(r, "check_name", "?") for r in results if not getattr(r, "passed", True)]
         return {
             "error_type": "Quality Checks Failed",
             "emoji": "🚦",
             "color": "bright_yellow",
             "severity": "medium",
-            "suggestions": [f"Failed check(s): {', '.join(failed)}"] if failed else [],
+            "suggestions": _failed_check_lines(exception),
         }
 
     from ducta.check.core import QualityCheckError

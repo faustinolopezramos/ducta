@@ -17,10 +17,9 @@ from ducta.console.commands import certify_cmds
 from ducta.console.core import ExitCode
 from ducta.core.certificate import (
     RunCertificate,
-    _canonical_json,
-    _sha256,
     write_certificate,
 )
+from ducta.core.signing import canonical_hash
 
 KEY = b"test-signing-key"
 
@@ -139,7 +138,7 @@ def _strip_signature_and_edit(runs):
     for name in ("certificate_hash", "signature", "key_id"):
         data.pop(name, None)
     data.update(signed=False, outputs={})
-    data["certificate_hash"] = _sha256(_canonical_json(data))
+    data["certificate_hash"] = canonical_hash(data)
     path.write_text(json.dumps(data))
 
 
@@ -216,3 +215,22 @@ def test_quality_summary_label():
     assert "2/2 passed" in certify_cmds._quality_summary_label([{"passed": True}] * 2)
     mixed = [{"passed": True}, {"passed": False}]
     assert "1/2 passed" in certify_cmds._quality_summary_label(mixed)
+
+
+def _stream_node(gate):
+    return {"name": "gold", "type": "stream", "stream": {"batches": 24, "gate": gate}}
+
+
+def test_quality_summary_label_counts_a_streams_checked_batches():
+    # A stream's checks run on every micro-batch: their verdicts are in each node's
+    # `stream.gate`, not in `quality`, and the list showed "—" for a checked stream.
+    label = certify_cmds._quality_summary_label([], [_stream_node({"pass": 4})])
+    assert "4/4 batches passed" in label
+    mixed = [_stream_node({"pass": 3, "block": 1}), _stream_node({"warn": 2})]
+    label = certify_cmds._quality_summary_label([], mixed)
+    assert "3/6 batches passed" in label and "1 blocked" in label and "2 warned" in label
+
+
+def test_quality_summary_label_without_checks_or_stream_gates_is_a_dash():
+    assert certify_cmds._quality_summary_label([], [_stream_node({})]) == "—"
+    assert certify_cmds._quality_summary_label([], [{"name": "n", "type": "batch"}]) == "—"

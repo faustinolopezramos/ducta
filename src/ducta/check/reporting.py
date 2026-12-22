@@ -79,7 +79,7 @@ class QualityReporter:
 
     def render_summary(self, reports: List[QualityReport], verbose: bool = False) -> None:
         if not reports:
-            logger.warning("No quality reports to render")
+            logger.debug("No quality reports to render")
             return
         if self._reported(lambda reporter: reporter.quality_summary(reports)):
             return

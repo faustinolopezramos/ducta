@@ -58,3 +58,28 @@ def test_reports_default_to_visible_quality_dir(executor, tmp_path):
     _run(executor, {"checks": {"row_count": {"min": 1}}})
     assert (tmp_path / "base" / "quality").is_dir()
     assert not (tmp_path / "base" / ".quality").exists()
+
+
+# ── a blocked node shows its checks (UX/DX review 2026-12-17) ────────────────
+
+
+def test_a_blocking_gate_carries_its_report_and_prints_the_table(executor, capsys):
+    """The table used to print only when every check passed: a blocked node said
+    "1 ERROR failure(s) exceed max_errors 0" and never which check, or why."""
+    with pytest.raises(QualityGateBlocked) as caught:
+        _run(
+            executor,
+            {"checks": FAILING, "quality_gate": {"max_errors": 0, "behavior": "skip_downstream"}},
+        )
+    report = caught.value.report
+    assert report is not None and not report.passed
+    assert [r.check_name for r in report.results if not r.passed] == ["row_count"]
+    out = capsys.readouterr().out
+    assert "row_count" in out and "FAIL" in out
+
+
+def test_checks_that_fail_with_no_gate_carry_their_report(executor, capsys):
+    with pytest.raises(QualityChecksFailed) as caught:
+        _run(executor, {"checks": FAILING})
+    assert caught.value.report is not None
+    assert "row_count" in capsys.readouterr().out

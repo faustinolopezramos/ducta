@@ -102,6 +102,7 @@ _reporter: RunReporter = RunReporter()
 
 
 def get_reporter() -> RunReporter:
+    """The reporter runs report their progress to (the base one until ``set_reporter``)."""
     return _reporter
 
 

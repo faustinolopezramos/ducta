@@ -36,14 +36,21 @@ _SYNOPSIS = str.maketrans({"[": " ", "]": " ", "{": " ", "}": " "})
 
 def documents(root: Path = ROOT) -> List[Path]:
     """Every file that teaches commands: docs, the root and module READMEs, the skill
-    (but not its ``cli.md``, which is generated from the parser)."""
+    (but not its ``cli.md``, which is generated from the parser), and the package's
+    Python: the READMEs the templates write into new projects, error messages and
+    docstrings name commands too (a removed ``ducta stream stop`` lived on there)."""
     skill = root / "src" / "ducta" / "console" / "skills" / "ducta"
     return [
         root / "README.md",
         *sorted((root / "docs").rglob("*.rst")),
         *sorted((root / "src" / "ducta").glob("*/README.md")),
         *sorted(p for p in skill.rglob("*.md") if p.name != "cli.md"),
+        *sorted((root / "src" / "ducta").rglob("*.py")),
     ]
+
+
+#: Commands written wrong on purpose: the parser's "Did you mean" example.
+IGNORED = frozenset({"ducta config valdiate"})
 
 
 #: Where one shell command ends and the next ``ducta`` begins (``a | ducta b``).
@@ -133,6 +140,8 @@ def problems(root: Path = ROOT) -> Tuple[int, List[str]]:
     for path in documents(root):
         text = path.read_text(encoding="utf-8")
         for command in commands(text, rst=path.suffix == ".rst"):
+            if command.strip() in IGNORED:
+                continue
             checked += 1
             found += [f"{path.relative_to(root)}: {p}" for p in check(command, parser)]
     return checked, sorted(set(found))

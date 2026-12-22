@@ -28,12 +28,15 @@ What the terminal shows
 -----------------------
 
 A run logs every step as it happens: each node, its quality checks, the schema
-of what it wrote, and an execution summary. ``-v`` / ``--verbose`` (before or
-after the command) adds debug lines; ``-q`` / ``--quiet`` keeps only errors.
+of what it wrote, and an execution summary. Bookkeeping (folders created, the
+``[node_status]`` lines ducta-server reads, the tracker's own run IDs) goes only to
+the log file. ``-v`` / ``--verbose`` (before or after the command) adds debug
+lines; ``-q`` / ``--quiet`` keeps only errors.
 Everything is always in ``<project>/logs/ducta.log``, at debug level. Colour only
 on a terminal; ``FORCE_COLOR=1`` keeps it in a pipe. Spark's own console lines come
 from its JVM: on a local run Ducta hides the few warnings every run prints (loopback
-hostname, native Hadoop, its own per-node scheduler pools and the like) and keeps
+hostname, native Hadoop, its own per-node scheduler pools, a stream stopped between
+two micro-batches and the like) and keeps
 the rest; ``-v`` shows them again. ``DUCTA_SPARK_QUIET=1`` silences them all (the
 compact view below does that), ``0`` keeps every one; errors still reach you.
 
@@ -77,21 +80,27 @@ error to ``logs/last-error.txt``:
      - The window to process (``YYYY-MM-DD``). Required by pipelines with
        ``requires_dates: true``; incremental datasets read only this window.
    * - ``--node, -n NAME``
-     - Run one node only.
+     - Run one node only. The other nodes and the pipelines it depends on are
+       not run: it reads their outputs as they are.
    * - ``--validate-only``
      - Validate the configuration and run preflight (modules import, functions
        exist, paths resolve) without running anything.
    * - ``--sanity-only``
      - Run the input checks of every node without running the nodes.
    * - ``--dry-run``
-     - Log what would run, without running it.
+     - Log what would run, without running it: the chain of pipelines, in
+       order, and which ones would be reused.
+   * - ``--only``
+     - Run this pipeline only: the pipelines it depends on are not run, their
+       outputs are read as they are.
    * - ``--reuse-upstream``
-     - In a ``depends_on`` chain, skip upstream pipelines whose outputs are
+     - In a chain, skip upstream pipelines whose outputs are
        still valid: same dates, configuration, code and input data as when they
        were written. Otherwise the upstream re-runs and the log says what
        changed.
    * - ``--rerun-all``
-     - Re-run the whole chain, ignoring reuse settings.
+     - Re-run the whole chain, ignoring reuse settings. ``--only``,
+       ``--reuse-upstream`` and ``--rerun-all`` exclude each other.
    * - ``--mode, -m {async,sync}``
      - Streaming and hybrid pipelines. Either way the command runs while the
        queries do — they live in its process. ``async`` (default) reports their
@@ -136,11 +145,11 @@ ML pipelines add ``--model-version`` and ``--hyperparams JSON`` (shown in
      - The trial budget of ``--search`` (random and Bayesian), overriding
        ``n_trials``.
    * - ``--no-sweep-reuse``
-     - Recompute every upstream pipeline on each sweep or search trial. By default
-       the pipelines a trial's pipeline depends on (``depends_on``) are materialized
-       once and reused, since trials differ only in hyperparameters. Reuse is by
-       pipeline: the nodes of the trial's own pipeline run in every trial, so keep
-       feature preparation in a pipeline of its own when it is the slow part.
+     - Recompute everything on each sweep or search trial. By default the pipelines
+       a trial's pipeline depends on (``depends_on``) are materialized once and
+       reused, since trials differ only in hyperparameters; inside the trial's own
+       pipeline, trials 2 and later run only the ``ml_stage: training`` nodes and
+       the nodes after them, reading what the nodes before them wrote in trial 1.
    * - ``--sweep-parallel N``
      - Run N trials concurrently, each in its own process and its own output
        directory. Mutually exclusive with upstream reuse (an isolated trial has
@@ -162,6 +171,32 @@ ML pipelines add ``--model-version`` and ``--hyperparams JSON`` (shown in
 
    # Everything that can be checked without running
    ducta start --env prod --pipeline etl --validate-only
+
+Re-running one pipeline or node
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``ducta start -p X`` runs X and, first, every pipeline it depends on (see
+``ducta config graph -p X``). When those already ran and only X, or one of its
+nodes, has to run again — it failed, or its code changed, or a model needs
+retraining — there is no need to run them again:
+
+.. code-block:: bash
+
+   # See what would run, and what would be reused
+   ducta start -e dev -p ml.churn --dry-run
+
+   # The pipelines before it reused when still valid, re-run when not
+   ducta start -e dev -p ml.churn --reuse-upstream
+
+   # This pipeline only: the pipelines before it are not run
+   ducta start -e dev -p ml.churn --only
+
+   # One node only, e.g. retrain the model on the features already written
+   ducta start -e dev -p ml.churn -n train
+
+``--only`` and ``--node`` read the upstream outputs as they are. When one does
+not exist yet, the node is skipped (exit code 5) and the log names the pipeline
+and node that write it, so you know what to run first.
 
 Exit codes
 ~~~~~~~~~~
@@ -203,8 +238,9 @@ Orchestrators can act on the exit code of ``ducta start``:
        it exits ``0`` (``4`` if one of its nodes had failed).
    * - 143
      - Ended by ``SIGTERM`` (``docker stop``, systemd, Kubernetes). A batch run is
-       never recorded as a success; a stream stopped this way is certified
-       ``stopped`` (a success), unless one of its nodes had failed.
+       never recorded as a success. A stream stopped this way is certified
+       ``success`` (its journal says ``stopped``), unless one of its nodes had
+       failed: then the certificate says ``failed`` and the exit code is ``4``.
 
 ``ducta init project`` — create a project
 -----------------------------------------
@@ -217,50 +253,41 @@ Orchestrators can act on the exit code of ``ducta start``:
 Writes a project in the recommended layout: ``ducta.<ext>``, ``catalog/<layer>.<ext>``,
 ``quality/profiles.<ext>``, ``pipelines/``, the Python the nodes run, and the editor
 schemas in ``.ducta/schema/``. ``--type`` is ``batch`` (default), ``ml``,
-``streaming`` or ``hybrid``; ``--format`` is ``yaml`` (default, keeps the comments),
+``ml-scoring``, ``streaming`` or ``hybrid`` (see below); ``--format`` is ``yaml`` (default, keeps the comments),
 ``toml`` or ``json``; ``--layout single`` keeps every dataset in one ``catalog.<ext>``.
 The directory must be new or empty.
 
-``ducta template`` — create a project
--------------------------------------
-
-.. code-block:: bash
-
-   ducta template --template medallion_basic --project-name sales
-   ducta template --list-templates
-
-.. list-table::
-   :widths: 24 76
+.. list-table:: What each ``--type`` writes
+   :widths: 20 80
    :header-rows: 1
 
-   * - Template
+   * - ``--type``
      - What you get
-   * - ``medallion_basic``
+   * - ``batch``
      - A batch pipeline across bronze/silver/gold with quality gates, sample
        data and code. Runs as generated.
-   * - ``streaming_basic``
-     - Structured Streaming from a file source through registered transforms,
-       with per-node checkpoints.
-   * - ``ml_basic``
+   * - ``streaming``
+     - Structured Streaming from a file source through registered transforms; the
+       tables the nodes hand to each other are catalog datasets, so the order is
+       deduced and each node checkpoints in its own folder.
+   * - ``ml``
      - A churn model: Spark features, scikit-learn training, the split and
        hyperparameters declared in the pipeline file, a seeded run, and a
        baseline gate before the model is registered. Needs ``ducta[spark,mlops]``.
-   * - ``ml_scoring``
+   * - ``ml-scoring``
      - Train and promote a model, then score new data with it: a ``serving`` node
        with no code, prediction checks against the validation scores, and the
        model version in the run certificate. Run ``train``, then ``score``. Needs
        ``ducta[spark,mlops]``.
-   * - ``hybrid_basic``
+   * - ``hybrid``
      - One ``type: hybrid`` pipeline: a batch node builds a dimension table, then
        a streaming query enriches orders against it (stream-static join). Runs
-       to completion with ``ducta start --pipeline orders --mode sync``.
+       to completion with ``ducta start -e dev -p orders``.
 
-Options: ``--project-name`` (required), ``--output-path DIR`` (default: a new
-directory named after the project), ``--no-sample-code``,
-``--sandbox-developers alice bob`` (a ``sandbox_<name>`` environment each),
-``--evidence-level {off,record,required,signed}`` and
-``--format {yaml,toml,json}`` (default ``yaml``, which keeps the explanatory
-comments).
+Every project starts with ``settings.evidence_level: record`` and an owner
+(``metadata.owner: data-team``) on its pipelines and outputs: change them in the
+files. A developer's own environment is a ``sandbox_<name>`` entry under
+``environments:`` in ``ducta.yaml``.
 
 ``ducta config`` — inspect and check a project
 ----------------------------------------------
@@ -276,16 +303,26 @@ comments).
    ducta config show [--env ENV] [--pipeline NAME] [--format yaml|toml|json] [--engine | --ml | --quality]
    ducta config explain PATH [--env ENV]
    ducta config diff ENV_A ENV_B
+   ducta config graph [--pipeline NAME] [--env ENV] [--output-format rich|json]
    ducta config convert --to yaml|toml|json --out DIR
 
 - ``validate`` checks the schema and every reference between files, then
   imports each node's function and checks its signature — without starting
   Spark. Every problem is reported with its file and line. It also prints warnings
   that never fail it: ``Wiring:`` (a dataset no node writes, a stream writing a catalog
-  dataset by path, ``type: hybrid`` with no stream) and ``Quality:`` (a check naming a
-  column the dataset's contract does not declare). ``--output-format json`` prints one
+  dataset by path, ``type: hybrid`` with no stream), ``Quality:`` (a check naming a
+  column the dataset's contract does not declare) and ``Dependencies:`` (an ``after`` or
+  ``depends_on`` the data already implies or does not back, a pipeline reading what a
+  stream writes, two streams sharing a path). A streaming or hybrid pipeline also gets
+  what ``ducta stream plan`` checks (a ``run`` or transform that cannot be found, a
+  ``file_stream`` without a schema, a sink that refuses the output mode), so ``check``
+  fails where ``stream run`` would. ``--output-format json`` prints one
   JSON document instead (every problem with file, line, node and fix; the warnings
   under ``wiring``) for CI and AI assistants; the exit code is the same.
+- ``graph`` prints what waits for what: the pipelines each one runs first and the nodes
+  each node runs after, each edge with why (declared, deduced from datasets, or a stream's
+  that is not waited for). ``--pipeline`` limits it to one pipeline and adds what
+  ``ducta start`` runs, in order; ``--output-format json`` gives the same as data.
 - ``schema`` prints the JSON Schema of ``ducta.yaml``, ``catalog.yaml``, pipeline
   files, the search file (``hyperparams.yaml``) and the quality files
   (``quality/pipelines/``); ``--out .`` refreshes ``.ducta/schema/`` for editor
@@ -311,8 +348,8 @@ comments).
    ducta stream plan --pipeline events [--env ENV] [--output-format table|json]
    ducta stream run --pipeline events [--env ENV] [--mode async|sync]
                     [--model-version V] [--hyperparams JSON]
-   ducta stream status [--env ENV] [--execution-id ID] [--output-format table|json]
-   ducta stream stop --execution-id ID [--env ENV] [--timeout SECONDS]
+   ducta stream status [--pipeline events] [--env ENV] [--execution-id ID] [--limit N]
+                       [--output-format table|json]
    ducta stream reset --pipeline events [--node NODE]... [--env ENV] [--dry-run] [--yes]
 
 ``plan`` says what the stream would do without starting Spark: per node, what it
@@ -339,14 +376,21 @@ node has reported, every 30 seconds and whenever a node changes state, a small t
 with each node's state, rows per second and batch; a quiet source is shown as ``idle``,
 a hung query as ``stalled``. When it ends it prints how long it ran and what each node
 processed. ``DUCTA_STREAM_REPORT_SECONDS`` sets the interval; the checkpoints are in
-``ducta stream plan``. ``status`` and ``stop`` only see streams of their own process: a stream
-started by another command, or by the server, is managed in that terminal (Ctrl+C)
-or through the server (``GET /api/executions/{id}/streaming``,
-``POST /api/executions/{id}/cancel``).
+``ducta stream plan``. A node that fails for good stops the whole stream and exits 4
+while ``settings.fail_on_error`` is true (the default).
 
-Run from inside the project, or point ``--config`` at its ``ducta.yaml``.
-``--transforms-module MODULE`` imports modules that register transforms before
-the pipeline starts (``settings.streaming_transform_modules`` does the same from
+``status`` reads the stream journal, without Spark: the latest ``--limit`` runs (5) of
+each streaming or hybrid pipeline (``--pipeline`` for one), whether each is running
+(with its pid), stopped, failed or interrupted, and each node's batches and rows,
+whichever terminal or process started it; ``--execution-id`` takes a prefix of the
+execution or run id. A stream is stopped where it runs: Ctrl+C (or SIGTERM) in its
+terminal, or through the server (``POST /api/executions/{id}/cancel``). There is no
+``stop`` subcommand any more: it only ever saw streams of its own process.
+
+Run from inside the project, or point ``--base-path`` (or ``--config``) at it.
+A node's ``run: module:function`` is imported when the stream starts.
+``--transforms-module MODULE`` imports modules that register transforms named by
+``stream.transform`` (``settings.streaming_transform_modules`` does the same from
 configuration). See :doc:`streaming`.
 
 ``ducta certify`` — Run Certificates
@@ -367,7 +411,9 @@ and output fingerprints, quality outcomes — to
    ducta certify diff RUN_A RUN_B                    # what changed between two runs
 
 Each takes ``--env`` to find the environment's runs, or ``--dir`` for a runs
-directory of your own.
+directory of your own. ``show`` gives an ML node's stage (``training``, ``serving``)
+as its type, and a Models table: the model each node scored with (name, version,
+stage when resolved, artifact hash) and the versions a training node registered.
 
 See :doc:`tutorials/certificates`.
 
@@ -379,7 +425,7 @@ See :doc:`tutorials/certificates`.
    ducta quality list                                # every registered check
    ducta quality validate-config --node clean --env prod
    ducta quality run --input data.parquet --config checks.yaml [--fail-fast]
-   ducta quality report --dataset silver.sales.orders --env dev [--all | --run-id ID]
+   ducta quality report --dataset silver.sales.orders --env dev [--pipeline P] [--all | --run-id ID]
    ducta quality trend --dataset silver.sales.orders --env dev [--last 20]
    ducta quality score --run-id ID --env dev
    ducta profile --input data.parquet [--strictness strict|balanced|lax] [--output checks.yaml]
@@ -396,6 +442,9 @@ See :doc:`tutorials/certificates`.
   starting point for a contract. ``--sample-rows`` measures the columns on a sample
   (the row count stays exact); ``--fail-fast`` makes ``run`` stop at the first
   failing check.
+- ``report --env`` reads what pipeline runs stored: ``--dataset`` is the dataset a
+  node writes (``silver.sales.orders``) or the node that checked it, looked up in
+  every pipeline (``--pipeline`` narrows it). Reading creates no folder.
 
 See :doc:`quality`.
 
@@ -465,20 +514,18 @@ run that uses it. ``setup`` asks before saving a connection that failed.
 
 ``kind: ingest`` nodes read from these connections — see :doc:`configuration`.
 
-``ducta ai``, ``ducta ui`` and ``ducta server`` — moved to ducta-server
------------------------------------------------------------------------
+The AI features and the web app: ducta-server
+---------------------------------------------
 
-Drafting with a model, the agents (Architect, Sentinel), the web app and its API
-moved in 0.4.0 to a separate package that uses Ducta as its engine:
+Drafting with a model, the agents (Architect, Sentinel), the web app and its API are
+a separate package that uses Ducta as its engine. Before 0.4.0 they were the
+``ai``, ``ui`` and ``server`` commands of ``ducta``:
 
 .. code-block:: bash
 
    pip install ducta-server
-   ducta-server setup --provider ollama     # was: ducta ai setup …
-   ducta-server ui                          # was: ducta ui / ducta server start
-
-``ducta ai``, ``ducta ui`` and ``ducta server`` still exist, only to say the
-command to run instead, and exit with code 5.
+   ducta-server setup --provider ollama     # drafting with a model
+   ducta-server ui                          # the web app and its API
 
 ``ducta skill`` — the skill for AI assistants
 ---------------------------------------------

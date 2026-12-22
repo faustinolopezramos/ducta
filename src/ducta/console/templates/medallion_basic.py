@@ -126,6 +126,7 @@ silver.etl.clean_data:
 
 gold.etl.final_output:
   description: Final output, one row per category (gold)
+  metadata: {owner: data-team}      # who answers for this table
 """
 
     def pipeline_yamls(self) -> Dict[str, str]:
@@ -139,6 +140,7 @@ gold.etl.final_output:
 description: "Complete ETL pipeline: Extract → Transform → Load"
 type: batch
 requires_dates: false        # not incremental: runs without --start-date/--end-date
+metadata: {owner: data-team}  # who answers for this pipeline
 
 nodes:
   extract:

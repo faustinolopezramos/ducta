@@ -66,6 +66,9 @@ class StreamingProgressSink:
         # query_name -> running totals: input rows seen, batches that had any, and the
         # last batch id counted (idle reports repeat a batch id and must not recount it)
         self._totals: Dict[str, Dict[str, Any]] = {}
+        # Queries already forgotten: a report Spark delivers after that (its listener
+        # bus is asynchronous) must not start a second count of the same batches.
+        self._closed: Deque[str] = deque(maxlen=1000)
         #: Called as ``(query_name, summary)`` for each report of a new batch with
         #: input rows (the stream journal); outside the lock, errors ignored.
         self.listener: Optional[Callable[[str, Dict[str, Any]], None]] = None
@@ -164,6 +167,8 @@ class StreamingProgressSink:
             if not query_name:
                 # Unnamed queries can't be correlated to a node; skip quietly.
                 return
+            if query_name in self._closed:
+                return
             query_id = self._attr(progress, "id")
             trigger_ms = self._duration(progress, "triggerExecution")
 
@@ -189,16 +194,19 @@ class StreamingProgressSink:
                 ) or query_name not in self._last_data:
                     self._last_data[query_name] = now
                 totals = self._totals.setdefault(
-                    query_name, {"rows": 0.0, "batches": 0, "last_batch": None}
+                    query_name, {"rows": 0.0, "batches": 0, "last_batch": None, "seen": set()}
                 )
+                # Every batch id counted, not only the last: reconcile() replays the
+                # query's recent reports, most of which were counted already.
                 if (
                     isinstance(rows, (int, float))
                     and rows > 0
-                    and summary["batchId"] != totals["last_batch"]
+                    and summary["batchId"] not in totals["seen"]
                 ):
                     totals["rows"] += rows
                     totals["batches"] += 1
                     totals["last_batch"] = summary["batchId"]
+                    totals["seen"].add(summary["batchId"])
                     new_batch = True
                 self._latest[query_name] = summary
                 if query_id is not None:
@@ -263,8 +271,25 @@ class StreamingProgressSink:
                 return None
             return sum(window) / len(window)
 
+    def reconcile(self, query_name: str, progresses: Iterable[Any]) -> None:
+        """Count the batches of *progresses* (a query's ``recentProgress``) not seen yet.
+
+        Spark delivers progress events to listeners asynchronously: a short query
+        (``available_now``) can end before its last events arrive, and the closing
+        summary reported 1 batch and 3 rows of a run that wrote 5 batches and 15
+        rows. ``recentProgress`` is the driver's own record, complete when the
+        query ends; replaying it through :meth:`record` adds only what is missing
+        (and journals it).
+        """
+        for progress in list(progresses or []):
+            if self._attr(progress, "name") in (None, query_name):
+                if self._attr(progress, "name") is None and isinstance(progress, dict):
+                    progress = {**progress, "name": query_name}
+                self.record(progress)
+
     def forget(self, query_name: str) -> None:
         with self._lock:
+            self._closed.append(query_name)
             self._latest.pop(query_name, None)
             self._last_data.pop(query_name, None)
             self._totals.pop(query_name, None)

@@ -34,12 +34,12 @@ class StreamingBasicTemplate(BaseTemplate):
     differently here and each is wrong in a way that is hard to diagnose from a
     blank file:
 
-    * a streaming node's function is a **dict** naming a registered transform,
-      not a ``module``/``function`` pair, and it is called ``fn(df)`` or
+    * a streaming node's ``run: module:function`` is called ``fn(df)`` or
       ``fn(df, params)`` — not with ``start_date``/``end_date``;
-    * ordering between nodes uses ``dependencies``, as in batch;
-    * every node needs its own ``checkpoint_location``, and two nodes sharing
-      one corrupts both.
+    * the tables the nodes hand to each other are catalog datasets, so the
+      order between them is deduced, as in batch (no ``after``);
+    * each node checkpoints in its own folder under one default base, so no
+      node needs a ``checkpoint_location``.
 
     The source is ``file_stream`` on purpose: it runs with nothing installed but
     Spark, so the scaffold works before anyone stands up Kafka. The
@@ -48,7 +48,7 @@ class StreamingBasicTemplate(BaseTemplate):
 
     TEMPLATE_NAME = "Streaming Basic"
     TEMPLATE_DESCRIPTION = (
-        "Structured Streaming: file source, registered transforms, per-node checkpoints"
+        "Structured Streaming: file source, a transform per node, per-node checkpoints"
     )
     TEMPLATE_TYPE = "streaming_basic"
     ARCHITECTURE = "streaming"
@@ -62,11 +62,11 @@ class StreamingBasicTemplate(BaseTemplate):
 # yaml-language-server: $schema=.ducta/schema/project.json
 #
 # The project: its name, where data lives, engine settings, and what changes
-# per environment. Stream nodes declare their own sources and sinks, so
-# catalog.yaml is empty; the pipeline is in pipelines/events_stream.yaml.
+# per environment. The tables the stream nodes write are in catalog.yaml; the
+# pipeline is in pipelines/events_stream.yaml.
 version: 2
 project: @@PROJECT@@
-description: Structured Streaming - file source, registered transforms, per-node checkpoints
+description: Structured Streaming - file source, a transform per node, per-node checkpoints
 
 # Base directories. Reference them anywhere as ${paths.input} / ${paths.output}.
 paths: {input: data, output: data}
@@ -77,11 +77,7 @@ settings:
   fail_on_error: true
   # off | record | required | signed: what a run can prove about itself.
   evidence_level: @@EVIDENCE@@
-@@SPARK@@  # Imported before any stream starts, so the transforms are registered by the
-  # time the nodes that name them are built. Without it, every run needs
-  # --transforms-modules.
-  streaming_transform_modules: [pipelines.transforms]
-  # Upper bound on streaming pipelines running at once.
+@@SPARK@@  # Upper bound on streaming pipelines running at once.
   max_streaming_pipelines: 5
 
 # Every stream node runs like this unless it says otherwise. `trigger` is an
@@ -108,10 +104,23 @@ metadata:
         return """\
 # yaml-language-server: $schema=.ducta/schema/catalog.json
 #
-# Empty on purpose: every node in this project is a stream node, and stream
-# nodes declare their sources and sinks inline
-# (pipelines/events_stream.yaml). Batch datasets go here.
-{}
+# The tables the stream nodes write, by name. clean_events reads what
+# ingest_events writes, so Ducta starts them in that order with no `after`
+# (`ducta config graph` shows it). The watched source folder stays inline in
+# the pipeline: no other node reads it. A stream appends: no write mode.
+bronze.events.raw:
+  description: The raw events, exactly as they arrived
+  format: parquet
+  path: ${paths.output}/${env}/bronze/events
+  # A stream reading this table cannot infer its columns: say them.
+  schema: event_id STRING, category STRING, amount DOUBLE, ts TIMESTAMP
+  metadata: {owner: data-team}      # who answers for this table
+
+silver.events.clean:
+  description: Complete events with an ingest time
+  format: parquet
+  path: ${paths.output}/${env}/silver/events
+  metadata: {owner: data-team}
 """
 
     def pipeline_yamls(self) -> Dict[str, str]:
@@ -120,17 +129,17 @@ metadata:
 # yaml-language-server: $schema=../.ducta/schema/pipeline.json
 #
 # A stream node differs from a batch node in three ways:
-#   * it names a registered transform (`transform: {key: ...}`), not
-#     `run: module:function`, and the transform takes (df) or (df, params);
-#   * its input and output are inline, so Ducta cannot infer the order between
-#     nodes: say it with `after:`;
-#   * checkpoint_location is a base: each node checkpoints in
-#     <base>/<pipeline>/<node>, so every node can share one base. Keep it under
-#     ${env}: two environments sharing a checkpoint share their progress. To
-#     replay a source from the start: `ducta stream reset -p events_stream`.
+#   * its `run: module:function` takes (df) or (df, params), with `stream.params`
+#     as params: no start_date/end_date, a stream has no date range;
+#   * it reads and writes catalog tables by name, and the order between nodes is
+#     deduced from them (no `after:`);
+#   * each node checkpoints in <output>/<env>/streaming_checkpoints/<pipeline>/<node>
+#     (`ducta stream plan` shows where). To replay a source from the start:
+#     `ducta stream reset -p events_stream`.
 description: Ingest a file stream, clean it, and land it as Delta-ready Parquet
 type: streaming
 requires_dates: false        # a stream has no date range: it runs until stopped
+metadata: {owner: data-team}  # who answers for this pipeline
 
 nodes:
   ingest_events:
@@ -150,33 +159,16 @@ nodes:
           # One file per micro-batch, so the demo shows several batches instead
           # of swallowing every seed file at once.
           maxFilesPerTrigger: 1
-      output:
-        format: parquet
-        path: ${paths.output}/${env}/bronze/events
-      streaming:
-        checkpoint_location: ${paths.output}/${env}/_ckpt
+      output: bronze.events.raw
 
   clean_events:
     description: "Silver: drop incomplete events and stamp an ingest time"
     kind: stream
-    after: [ingest_events]
+    run: pipelines.transforms:clean_events
     stream:
-      # `module` is imported and its register_transforms() called before the
-      # lookup, so the node works even without streaming_transform_modules.
-      transform:
-        key: clean_events
-        module: pipelines.transforms
-        params: {min_amount: 0.0}
-      input:
-        format: file_stream
-        file_format: parquet
-        schema: event_id STRING, category STRING, amount DOUBLE, ts TIMESTAMP
-        options: {path: "${paths.output}/${env}/bronze/events"}
-      output:
-        format: parquet
-        path: ${paths.output}/${env}/silver/events
-      streaming:
-        checkpoint_location: ${paths.output}/${env}/_ckpt
+      params: {min_amount: 0.0}
+      input: bronze.events.raw       # what ingest_events writes: it starts first
+      output: silver.events.clean
 """
         }
 
@@ -204,17 +196,15 @@ DataFrame and returns one; it gets no ``start_date``/``end_date``, because a
 stream has no date range. Two shapes are accepted:
 
     def fn(df)            -> DataFrame
-    def fn(df, params)    -> DataFrame     # `params` is the node's transform.params
+    def fn(df, params)    -> DataFrame     # `params` is the node's stream.params
 
-Nodes reference a transform by the name it was registered under, not by import
-path — in pipelines/events_stream.yaml:
+The node names it in pipelines/events_stream.yaml:
 
-    transform: {key: clean_events, module: pipelines.transforms, params: {min_amount: 0.0}}
+    run: pipelines.transforms:clean_events
+    stream: {params: {min_amount: 0.0}, ...}
 
-`register_transforms` is called automatically before the node starts, because
-the transform names this module. Run
-`ducta stream run --pipeline events_stream --env dev` and drop another .json
-file into data/events/ to watch it picked up.
+Run `ducta stream run -e dev -p events_stream` and drop another .json file into
+data/events/ to watch it picked up.
 """
 from typing import Any, Dict
 
@@ -240,23 +230,17 @@ def clean_events(df: Any, params: Dict[str, Any] | None = None) -> Any:
     )
     logger.info("clean_events: filtering nulls and amounts below {}", min_amount)
     return cleaned
-
-
-def register_transforms(registry: Any) -> None:
-    """Called by Ducta before the pipeline starts.
-
-    The registry maps a name to a callable; a stream node's `transform: {key: ...}`
-    in its pipeline file is what looks it up.
-    """
-    registry.register("clean_events", clean_events)
-    logger.info("Registered streaming transforms: clean_events")
 '''
 
     def quick_start(self) -> List[str]:
         pipeline = self.DEFAULT_PIPELINE
         return [
+            "# Check it, and see what each node reads, writes and checkpoints (no Spark)",
+            "ducta check -e dev",
+            f"ducta stream plan -e dev -p {pipeline}",
+            "",
             "# Start the stream (runs until you stop it)",
-            f"ducta stream run --pipeline {pipeline} --env dev",
+            f"ducta stream run -e dev -p {pipeline}",
             "",
             "# Ctrl+C in that terminal stops it. To watch it live in the web app:",
             "pip install ducta-server && ducta-server ui",
@@ -274,13 +258,14 @@ A **Structured Streaming** pipeline built with **Ducta**.
 pip install -r requirements.txt
 
 # Start the stream (runs until you stop it)
-ducta stream run --pipeline events_stream --env dev
+ducta stream run -e dev -p events_stream
 ```
 
 The stream lives in that terminal: **Ctrl+C stops it** (the queries finish their
-current batch) and prints a closing summary. `ducta stream status` and
-`ducta stream stop` only see streams of their own process, so they are for code
-that runs a stream in-process. To watch a stream live, start it from the web app
+current batch) and prints a closing summary; SIGTERM (`docker stop`, systemd) stops it
+the same way. From another terminal, `ducta stream status -e dev -p events_stream`
+reads the run's journal: its status and the batches and rows each node read. To
+watch a stream live, start it from the web app
 (`pip install ducta-server && ducta-server ui`, then **Start stream** on the pipeline).
 
 `data/events/` ships five seed events. Two have a null `amount`, so the silver
@@ -289,25 +274,27 @@ that folder while the stream runs and watch it get picked up.
 
 ## What is different from a batch pipeline
 
-**1. A stream node names a registered transform, not `run: module:function`.**
+**1. A stream node's function takes the micro-batch, not dates.**
 
 ```yaml
 clean_events:
   kind: stream
+  run: pipelines.transforms:clean_events
   stream:
-    transform: {{key: clean_events, module: pipelines.transforms, params: {{min_amount: 0.0}}}}
+    params: {{min_amount: 0.0}}
 ```
 
-`module` is imported and its `register_transforms(registry)` registers the
-function under `key`. It is called `fn(df)` or `fn(df, params)` — no
-`start_date`/`end_date`, because a stream has no date range.
+It is called `fn(df)` or `fn(df, params)` — no `start_date`/`end_date`, because a
+stream has no date range. (`stream.transform: {{key: ...}}` still names a
+transform registered by a module's `register_transforms(registry)`.)
 
-**2. Ordering is explicit: `after: [ingest_events]`.** A stream node's input
-and output are inline paths, not catalog datasets, so Ducta cannot infer it.
+**2. The order is deduced.** `clean_events` reads `bronze.events.raw`, the
+catalog table `ingest_events` writes, so it starts after it; no `after:` needed.
+`ducta config graph` shows what waits for what.
 
-**3. `checkpoint_location` is a base.** Each node checkpoints in
-`<base>/<pipeline>/<node>`, so the nodes share one base safely; keep it under
-`${{env}}`, because two environments sharing a checkpoint share their progress.
+**3. Checkpoints need no setting.** Each node checkpoints in its own folder under
+`<output>/<env>/streaming_checkpoints`; `ducta stream plan` shows where. Set
+`streaming.checkpoint_location` only to move that base.
 To replay a source from the beginning, run `ducta stream reset -p events_stream`
 (`--node <node>` for one node): it removes the checkpoint and the sink's
 `_spark_metadata` log. Deleting only the checkpoint is not enough: Spark would take
@@ -351,9 +338,9 @@ Kafka delivers `key`/`value` as bytes, so your transform casts them:
 ```
 {self.project_name}/
 ├── ducta.yaml                    # project, paths, settings, per-environment overrides
-├── catalog.yaml                  # datasets (stream nodes declare their own I/O)
+├── catalog.yaml                  # the tables the stream nodes write
 ├── pipelines/events_stream.yaml  # the pipeline and its stream nodes
-├── pipelines/transforms.py       # your streaming transforms + register_transforms
+├── pipelines/transforms.py       # your streaming transforms
 └── data/events/                  # the watched source directory
 ```
 

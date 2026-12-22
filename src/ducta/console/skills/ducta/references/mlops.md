@@ -134,14 +134,16 @@ What each option does (`ducta start --help` keeps them to one line):
   The value read is `val_<metric>` (the validation score `train_with_search` logs), else
   the bare metric name; `test_*` metrics are never read. Each trial registers its model
   tagged `sweep_id` (staging only); the search ends naming the best version and the
-  `ducta model promote` command for it.
+  `ducta model promote` command for it, only if it beats Production ("does not beat
+  Production vN: nothing to promote" otherwise). `ducta experiment runs <p> --sweep <id>`
+  lists the trials.
   Each trial is a whole run with its values as `--hyperparams`; `train_with_search` fits
   exactly those values (it searches only what the run left free). `hyperparams_config` is a
   key in the file at `hyperparams_config_path` (or `{path, key}`), never the search itself.
   `--search-metric` overrides `objective.metric`; `--search-trials` overrides `n_trials`.
-- By default the upstream *pipelines* (`depends_on`) run once and are reused;
-  `--no-sweep-reuse` recomputes them on every trial. The nodes of the trial's own pipeline
-  run every trial: put slow feature preparation in a pipeline of its own.
+- By default the upstream *pipelines* (`depends_on`) run once and are reused, and trials 2+
+  run only the `ml_stage: training` nodes and those after them (the nodes before keep
+  trial 1's outputs); `--no-sweep-reuse` recomputes everything on every trial.
 - A sweep ends naming its best run when it has a metric (`--search-metric`, or the
   objective of `hyperparams_config`) and `objective.type`; a metric without a direction
   stops the sweep before its first run. Trials register their models, never promote them.
@@ -218,13 +220,14 @@ nodes:
 
 Without `run:` the built-in scorer adds `output_col`. One version per run: `stage` is
 resolved when the run starts. Native XGBoost/LightGBM or `spark-mllib` models load
-without `trust_artifact`. The `ml_scoring` template (`ducta template --template
-ml_scoring`) shows train → promote → score.
+without `trust_artifact`. `ducta init project --type
+ml-scoring` shows train → promote → score.
 
 ## Common problems
 
 | Symptom | Fix |
 |---|---|
+| `start` exits 2: "model '…' has no stage production in the registry" | nothing was run: train and promote it first (`train it first: ducta start -e ENV -p <retrain.run>` names the pipeline) |
 | node fails: split not applied | call `split_dataframe(df, ml_context.split, ml_context=ml_context)` in the bound node |
 | `ml_context` is None | the pipeline is not `type: ml`, or the function lacks the `ml_context` parameter |
 | experiment/model commands find nothing | pass `--env` and `--pipeline` (or `--storage-path`) |

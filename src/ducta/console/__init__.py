@@ -68,7 +68,6 @@ from ducta.console.execution import (
     get_streaming_pipeline_status_cli,
     load_context,
     run_streaming_pipeline_cli,
-    stop_streaming_pipeline_cli,
 )
 
 # ---------------------------------------------------------------------------
@@ -91,7 +90,7 @@ from ducta.console.parser import UnifiedArgumentParser
 # ---------------------------------------------------------------------------
 # Template
 # ---------------------------------------------------------------------------
-from ducta.console.template import TemplateCommand, handle_template_command
+from ducta.console.template import TemplateCommand
 from ducta.console.templates import (
     MedallionBasicTemplate,
     TemplateError,
@@ -137,14 +136,12 @@ __all__ = [
     "get_streaming_pipeline_status_cli",
     "load_context",
     "run_streaming_pipeline_cli",
-    "stop_streaming_pipeline_cli",
     "MedallionBasicTemplate",
     "TemplateCommand",
     "TemplateError",
     "TemplateFactory",
     "TemplateGenerator",
     "TemplateType",
-    "handle_template_command",
     "experiment_compare",
     "experiment_list",
     "experiment_runs",

@@ -8,7 +8,7 @@
 |---|---|
 | **Purpose** | Human/CI entry point: run pipelines, scaffold projects, inspect configs and quality |
 | **Layer** | Interface (CLI) |
-| **Depends on** | `core`, `setting`, `mlrun`, `stream`; lazily `check` (`quality`, `profile`); its own `skills/` holds the agent skill. `ducta ai`, `ducta ui` and `ducta server` only say they moved to the separate ducta-server package |
+| **Depends on** | `core`, `setting`, `mlrun`, `stream`; lazily `check` (`quality`, `profile`); its own `skills/` holds the agent skill. The AI features and the web app are the separate ducta-server package |
 | **Used by** | End users & CI (the `ducta` command) |
 | **Key entry points** | `ducta` console script → `UnifiedCLI`, subcommands (`start`, `stream`, `template`, `quality`, …) |
 | **Install** | Bundled with the core engine (`pip install ducta`) |
@@ -54,12 +54,10 @@ Invoked as `ducta <subcommand> [options]`:
 |------------|---------|
 | `list`     | Show the project's pipelines |
 | `check`    | Validate the project without running it (`--env`) |
-| `start`    | Run a batch/ML/hybrid pipeline (`--pipeline`, `--env`, `--start-date`, `--end-date`, `--node`, `--dry-run`, `--validate-only`) |
-| `stream`   | `run` / `plan` / `status` / `stop` / `reset` a streaming pipeline (`--mode sync\|async`, `--execution-id`; `reset` starts nodes from scratch) |
-| `init project` | Create a project in the recommended layout (`--name`, `--type batch|ml|streaming|hybrid`, `--format yaml|toml|json`, `--path`, `--layout split|single`) |
-| `template` | Scaffold a new project (`--template`, `--project-name`, `--output-path`, `--evidence-level`, `--format yaml|toml|json`) |
-| `config`   | `validate`, `list-pipelines`, `pipeline-info`, `schema`, `show`, `explain`, `diff`, `convert` |
-| `ai` / `ui` / `server` | Only say that these belong to ducta-server (exit code 5) |
+| `start`    | Run a batch/ML/hybrid pipeline (`--pipeline`, `--env`, `--start-date`, `--end-date`, `--node`, `--only`, `--dry-run`, `--validate-only`) |
+| `stream`   | `run` / `plan` / `status` / `reset` a streaming pipeline (`run --mode sync\|async`; `status` reads the journal, `--execution-id`; `reset` starts nodes from scratch). A stream stops with Ctrl+C or SIGTERM where it runs |
+| `init project` | Create a project in the recommended layout (`--name`, `--type batch\|ml\|ml-scoring\|streaming\|hybrid`, `--format yaml\|toml\|json`, `--path`, `--layout split\|single`) |
+| `config`   | `validate`, `list-pipelines`, `pipeline-info`, `schema`, `show`, `explain`, `graph`, `diff`, `convert` |
 | `quality`  | `list` / `run` / `report` / `trend` / `score` / `validate-config` for data quality |
 | `experiment` | `list` / `runs` / `show` / `compare` tracked experiments (`--env`, `--pipeline`, `--storage-path`) |
 | `model`    | `list` / `show` / `promote` / `gc` registered models (they read the project's `settings.mlops`; without `--env`, the base project's) |
@@ -102,7 +100,7 @@ ducta --version
 ducta --help
 
 # Scaffold a new project, then run a pipeline
-ducta template --template medallion_basic --project-name my_project
+ducta init project --name my_project
 cd my_project
 ducta start --env dev --pipeline sales_daily \
   --start-date 2026-01-01 --end-date 2026-01-31
@@ -112,9 +110,8 @@ ducta start --env dev --pipeline sales_daily --validate-only
 ducta config list-pipelines
 
 # Streaming lifecycle
-ducta stream run --pipeline events_stream --mode async
-ducta stream status --execution-id <id> --output-format table
-ducta stream stop --execution-id <id> --timeout 60
+ducta stream run --pipeline events_stream            # Ctrl+C stops it
+ducta stream status -p events_stream                 # from the journal, any process
 ducta stream reset --pipeline events_stream --node clean_events --dry-run
 
 # Data quality on a file

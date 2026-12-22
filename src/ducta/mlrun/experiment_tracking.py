@@ -719,7 +719,7 @@ class ExperimentTracker:
                 logger.warning(
                     f"Run {run_id} ended during artifact logging; artifact stored but not indexed"
                 )
-        logger.info(f"Run {run_id}: Logged artifact to {full_destination}")
+        logger.debug(f"Run {run_id}: Logged artifact to {full_destination}")
         return artifact_metadata.path
 
     def end_run(self, run_id: str, status: RunStatus = RunStatus.COMPLETED) -> Run:

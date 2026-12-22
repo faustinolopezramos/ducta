@@ -132,12 +132,6 @@ class _StreamingControlMixin(_ExecutorState):
                 snapshot.extend(self._safe_streaming(manager.list_pipelines, []))
         return snapshot
 
-    def list_streaming_pipelines(self) -> List[Dict[str, Any]]:
-        """List running streaming pipelines."""
-        return self._safe_streaming(
-            lambda: self.streaming_executor.streaming_manager.list_running_pipelines(), []
-        )
-
     def stop_streaming_pipeline(
         self, execution_id: str, graceful: bool = True, timeout_seconds: float = 30.0
     ) -> bool:

@@ -248,7 +248,9 @@ class RichLoggerManager:
             rich_handler,
             format=cls._formatter,
             level=console_level,
-            filter=redacting_filter,
+            # `console=False`: for the log file and ducta-server only (`[node_status]`).
+            filter=lambda record: record["extra"].get("console") is not False
+            and redacting_filter(record),
             colorize=False,  # Rich handles colors via markup
         )
 

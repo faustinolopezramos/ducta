@@ -153,6 +153,8 @@ def _gate(gate: Any) -> Dict[str, Any]:
 
 
 def compile_checks(block: ChecksBlock, gate_key: str) -> Dict[str, Any]:
+    """A format-2 ``quality`` block as the engine's data-quality mapping, its gate under
+    *gate_key* (``quality_gate`` on a node, ``gate`` on a catalog contract)."""
     out = _drop_empty(
         {
             "fail_fast": block.fail_fast,
@@ -220,6 +222,11 @@ def _compile_node(name: str, node: Any, catalog: Dict[str, CatalogEntry]) -> Dic
         lookups = spec.pop("lookups", None)
         if "transform" in spec:
             spec["function"] = spec.pop("transform")
+        params = spec.pop("params", None)
+        if node.run:
+            # `run: module:function` is its own key: the engine imports it when no
+            # registered transform has that name (no register_transforms needed).
+            spec["function"] = {"key": node.run, **({"params": params} if params else {})}
         if lookups:
             # Each lookup reaches the transform as params[<name>]: the engine is unchanged.
             declared = spec["function"]
@@ -371,22 +378,19 @@ def compile_project(project: Project) -> Dict[str, Dict[str, Any]]:
     nodes_config: Dict[str, Any] = {}
     pipelines_config: Dict[str, Any] = {}
     for pname, pipeline in project.pipelines.items():
-        # The batch node of this pipeline writing each dataset: a stream's lookup of
-        # one waits for it, as a transform's input does (no `after` needed).
-        batch_writers = {
-            ds: n
-            for n, other in pipeline.nodes.items()
-            if not isinstance(other, StreamNode)
-            for ds in node_writes(other)
-        }
+        # The node of this pipeline writing each dataset: a stream reading one (its
+        # named input or a lookup) waits for it, as a transform's input does, with no
+        # `after`. The stream engine orders queries by `dependencies` alone, so the
+        # edge is written here; decompiling drops it again (it is implied by the data).
+        writers = {ds: n for n, other in pipeline.nodes.items() for ds in node_writes(other)}
         for nname, node in pipeline.nodes.items():
             consumed.update(_node_inputs(node))
             consumed.update(_check_references(node))
             produced.update(node_writes(node))
             nodes_config[nname] = _compile_node(nname, node, project.catalog)
-            if isinstance(node, StreamNode) and node.stream.lookups:
+            if isinstance(node, StreamNode):
                 waits = [
-                    batch_writers[ds] for ds in node.stream.lookups.values() if ds in batch_writers
+                    writers[ds] for ds in _node_inputs(node) if writers.get(ds, nname) != nname
                 ]
                 deps = list(
                     dict.fromkeys([*(nodes_config[nname].get("dependencies") or []), *waits])

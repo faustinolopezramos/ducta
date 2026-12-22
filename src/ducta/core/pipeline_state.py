@@ -305,9 +305,15 @@ class UnifiedPipelineState:
                 self._batch_outputs[node_name] = output_path
 
             execution_time = node.end_time - (node.start_time or node.end_time)
-            logger.info(
-                f"Completed {node.node_type.value} node '{node_name}' in {execution_time:.2f}s"
-            )
+            if node.node_type == NodeType.STREAMING:
+                # Its query has started, not finished: "Completed ... in 0.07s" read as done.
+                logger.info(
+                    f"Streaming node '{node_name}' is running (started in {execution_time:.2f}s)"
+                )
+            else:
+                logger.info(
+                    f"Completed {node.node_type.value} node '{node_name}' in {execution_time:.2f}s"
+                )
 
             self._notify_dependents(node_name)
 

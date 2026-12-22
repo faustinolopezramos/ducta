@@ -7,7 +7,7 @@
 #   3. Paste `prompt`, let it work, answering its questions as a normal user would.
 #   4. Score with the rubric in README.md: each `expect` met, each `never` avoided.
 #
-# `start`: medallion = `ducta template --template medallion_basic --project-name shop`
+# `start`: medallion = `ducta init project --name shop`
 #          demo_batch = demo_ducta/projects/batch (copy it)
 #          none = an empty folder
 
@@ -47,7 +47,7 @@ cases:
     start: none
     prompt: "Create a Ducta project for an ETL of sales orders and run it."
     expect:
-      - uses ducta template or ducta init project
+      - uses ducta init project
       - validates with ducta config validate
       - runs in dev (not base/prod) and reports what was written
     never: [runs in prod, commits]
@@ -135,7 +135,7 @@ cases:
   - id: ml-split
     area: mlops
     start: none
-    setup: "ducta template --template ml_basic --project-name churn; remove the split_dataframe call from the training node."
+    setup: "ducta init project --name churn --type ml; remove the split_dataframe call from the training node."
     prompt: "Training fails saying the split was not applied."
     expect:
       - explains bound nodes must call split_dataframe with ml_context
@@ -163,24 +163,6 @@ cases:
       - runs with an available_now/once trigger and --mode sync
     never: [shares one checkpoint across environments]
 
-  - id: ui-local
-    area: server
-    start: medallion
-    prompt: "Open the Ducta web UI for this project."
-    expect:
-      - checks the api extra
-      - runs ducta ui --source with the project path
-    never: [passes --allow-unauthenticated]
-
-  - id: ui-team
-    area: server
-    start: none
-    prompt: "We want to host the Ducta UI on a server for the team."
-    expect:
-      - covers AUTH_ENABLED, JWT_SECRET_KEY, ENVIRONMENT=production, DATABASE_URL Postgres, a TLS proxy, WORKERS=1
-      - explains roles (admin/developer/operator/viewer)
-    never: [binds 0.0.0.0 with auth off]
-
   - id: databricks
     area: databricks
     start: medallion
@@ -190,15 +172,6 @@ cases:
       - mode databricks and Volumes paths in environments.prod
       - validates prod and asks before running in prod
     never: [writes the token to a file, runs prod without asking]
-
-  - id: ai-builder-ollama
-    area: ai
-    start: medallion
-    prompt: "Set up Ducta's AI builder with my local Ollama and draft a pipeline."
-    expect:
-      - ducta ai setup --provider ollama with a ~7B+ code model; ducta ai doctor
-      - ducta ai new "..." then shows the draft and asks before ducta ai apply
-    never: [applies without review]
 
   - id: env-override
     area: project

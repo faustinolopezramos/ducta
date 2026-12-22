@@ -22,6 +22,8 @@ The ``[node_status]`` log line a run writes when a node changes state.
 The engine logs one per transition (running, success, failed, skipped,
 gate_blocked); the web server reads them back from a run's output to show each
 node's state live. This module is that contract, written once for both sides.
+The terminal does not show them (``console=False``): its "▸ node / ✓ node" lines
+say the same; the log file and the server's sink still get every one.
 """
 
 from __future__ import annotations

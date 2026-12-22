@@ -760,7 +760,7 @@ logger.spark.level = fatal
 """
 
 
-#: ``DUCTA_SPARK_QUIET=known``: Spark keeps logging at WARN, except four warnings that are
+#: ``DUCTA_SPARK_QUIET=known``: Spark keeps logging at WARN, except a few warnings that are
 #: noise on a local run and say nothing the user can act on. Everything else Spark
 #: warns about, and every error, still reaches the terminal.
 _KNOWN_NOISE_LOG4J2 = """\
@@ -783,8 +783,22 @@ logger.nativehadoop.level = error
 logger.gcmetrics.name = org.apache.spark.metrics.GarbageCollectionMetrics
 logger.gcmetrics.level = error
 # "spark.sql.adaptive.enabled is not supported in streaming…": Spark disables it itself.
+# Spark 4.2 moved the class into `.runtime`; both names are listed.
 logger.adaptive.name = org.apache.spark.sql.execution.streaming.ResolveWriteToStream
 logger.adaptive.level = error
+logger.adaptive42.name = org.apache.spark.sql.execution.streaming.runtime.ResolveWriteToStream
+logger.adaptive42.level = error
+# "Truncated the string representation of a plan": Spark shortening its own debug text.
+logger.truncated.name = org.apache.spark.util.SparkStringUtils
+logger.truncated.level = error
+# "Failed to cancel job group … Cannot find active jobs": stopping a stream between
+# micro-batches. Only that message: the scheduler's other warnings still show.
+logger.dagcancel.name = org.apache.spark.scheduler.DAGScheduler
+logger.dagcancel.level = warn
+logger.dagcancel.filter.cancel.type = RegexFilter
+logger.dagcancel.filter.cancel.regex = .*Failed to cancel job group.*
+logger.dagcancel.filter.cancel.onMatch = DENY
+logger.dagcancel.filter.cancel.onMismatch = NEUTRAL
 # "scheduler pool … has not been configured": the per-node pools Ducta creates on purpose.
 logger.fairpool.name = org.apache.spark.scheduler.FairSchedulableBuilder
 logger.fairpool.level = error

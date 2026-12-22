@@ -16,7 +16,7 @@ START_OPTIONS = {
     "--log-level", "--log-file", "--verbose", "--quiet", "--model-version", "--hyperparams",
     "--sweep", "--search", "--search-metric", "--search-trials", "--no-sweep-reuse",
     "--sweep-parallel", "--max-sweep-size", "--validate-only", "--dry-run", "--sanity-only",
-    "--reuse-upstream", "--rerun-all",
+    "--reuse-upstream", "--rerun-all", "--only",
 }  # fmt: skip
 
 

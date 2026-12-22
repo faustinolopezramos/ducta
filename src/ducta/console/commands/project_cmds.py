@@ -19,8 +19,9 @@ SPDX-License-Identifier: Apache-2.0
 
 ``ducta init project`` — a new project with the recommended layout.
 
-It is ``ducta template`` with the project type spelled for people (batch, ml,
-streaming, hybrid) and the split layout as the default.
+The project type is spelled for people (batch, ml, ml-scoring, streaming, hybrid);
+each names one of the templates in ``console/templates``. The split layout is the
+default.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from __future__ import annotations
 PROJECT_TYPES = {
     "batch": "medallion_basic",
     "ml": "ml_basic",
+    "ml-scoring": "ml_scoring",
     "streaming": "streaming_basic",
     "hybrid": "hybrid_basic",
 }

@@ -94,6 +94,11 @@ def test_two_hybrids_that_share_nothing_run_side_by_side(tmp_path):
         catalog = project / "catalog" / "silver.yaml"
     with catalog.open("a") as handle:
         handle.write("\nsilver.shop.products_b:\n  description: a copy\n")
+        # The stream writes a catalog dataset: the copy writes its own.
+        handle.write(
+            "\ngold.shop.orders_b:\n  description: a copy\n  format: parquet\n"
+            "  path: ${paths.output}/${env}/gold/shop/orders_b\n"
+        )
     # The first run holds its locks while the second starts.
     _replace(
         project / "pipelines" / "orders.py",
@@ -169,3 +174,38 @@ def test_a_timed_out_node_is_in_the_certificate(tmp_path):
     nodes = [(n["name"], n["status"]) for n in certificate["nodes"]]
     assert nodes == [("extract", "failed")]
     assert certificate["evidence_complete"] is False
+
+
+def test_ctrl_c_on_a_sync_stream_certifies_the_stop_with_its_nodes(tmp_path):
+    """`--mode sync` sealed the certificate at the interrupt: "failed", no node (12-18)."""
+    project = _project(tmp_path / "c", "STREAMING_BASIC")
+    run = _start(project, "stream", "run", "-e", "dev", "-p", "events_stream", "--mode", "sync")
+    time.sleep(30)
+
+    run.send_signal(signal.SIGINT)
+    out, _ = run.communicate(timeout=300)
+
+    assert run.returncode == 0, out[-3000:]
+    certificate = _certificates(project)[-1]
+    assert certificate["status"] == "success", certificate.get("error")
+    assert sorted(n["name"] for n in certificate["nodes"]) == ["clean_events", "ingest_events"]
+
+
+def test_a_stream_stopped_by_a_failed_node_is_journaled_as_a_failure(tmp_path):
+    """fail_on_error stops the stream; its journal said a clean "stopped" (12-18)."""
+    project = _project(tmp_path / "f", "STREAMING_BASIC")
+    with open(project / "pipelines" / "transforms.py", "a") as f:
+        f.write("\n\ndef broken(df):\n    raise ValueError('broken on purpose')\n")
+    _replace(
+        project / "pipelines" / "events_stream.yaml",
+        "run: pipelines.transforms:clean_events",
+        "run: pipelines.transforms:broken",
+    )
+
+    run = _ducta(project, "stream", "run", "-e", "dev", "-p", "events_stream")
+
+    assert run.returncode == 4, run.stdout[-3000:]
+    assert _certificates(project)[-1]["status"] == "failed"
+    status = _ducta(project, "stream", "status", "-e", "dev")
+    line = next(x for x in status.stdout.splitlines() if "events_stream" in x)
+    assert line.lstrip().startswith("!") and "partial_failure" in line, status.stdout

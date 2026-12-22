@@ -445,6 +445,10 @@ configuration is not recomputed:
 
    ducta start --pipeline reporting --reuse-upstream
 
+``--only`` runs ``reporting`` without running ``daily`` at all, and ``--node``
+one node of it; both read what ``daily`` last wrote. ``--dry-run`` shows which
+pipelines a run would go through.
+
 A date window
 -------------
 

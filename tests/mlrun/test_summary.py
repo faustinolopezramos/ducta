@@ -107,6 +107,19 @@ class TestTheJoin:
 
         assert frame["model_name"].isna().tolist() == [True, False]
 
+    def test_a_version_stays_a_whole_number_next_to_a_run_without_a_model(self, stores):
+        # A list of ints and None became a float64 column: the demo's leaderboard was
+        # written with model_version 1.0 (a double) as soon as one run had no model.
+        _run(stores, metrics={"auc": 0.7})
+        _run(stores, metrics={"auc": 0.8}, model="churn-model")
+
+        frame = run_summary(stores.context, pipeline="churn").sort_values("metric_auc")
+        versions = frame["model_version"].tolist()
+
+        assert versions[0] is None
+        assert versions[1] == 1 and isinstance(versions[1], int)
+        assert frame[frame["model_name"].notna()]["model_version"].tolist() == [1]
+
     def test_metrics_of_a_run_that_logged_none_come_from_its_model(self, stores):
         # A run recorded before persist_model logged metrics to the run itself.
         _run(stores, model="churn-model")

@@ -19,9 +19,10 @@ SPDX-License-Identifier: Apache-2.0
 """
 
 import json
+import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 from loguru import logger  # type: ignore
 
@@ -117,7 +118,9 @@ def report_run_outcome(
 
     if result.skipped:
         for node_name, reason in result.skipped.items():
-            logger.warning("Node '{}' was skipped (missing dependencies): {}", node_name, reason)
+            # The reason starts "skipped: …" (see the coordinator): not twice.
+            text = str(reason).removeprefix("skipped: ")
+            logger.warning("Node '{}' was skipped: {}", node_name, text)
         logger.error(
             "Pipeline '{}' did not complete: {} node(s) skipped for missing inputs",
             name,
@@ -187,7 +190,15 @@ class ContextInitializer:
     def __init__(self, config_manager: ConfigManager):
         self.config_manager = config_manager
 
-    def initialize(self, env: str) -> Context:
+    def initialize(self, env: str, quiet: bool = False) -> Context:
+        """The project's Context for *env*. *quiet*: no banner and no "Loaded project"
+        line, for a command whose whole output is a listing (``ducta list``)."""
+        if quiet:
+            logger.disable("ducta.setting.project.loader")
+            try:
+                return self._load(env)
+            finally:
+                logger.enable("ducta.setting.project.loader")
         try:
             from ducta.console.ux import view
 
@@ -200,7 +211,9 @@ class ContextInitializer:
                 console.print()
         except Exception:  # noqa: BLE001 — ignored: the CLI reports it instead of a traceback
             pass
+        return self._load(env)
 
+    def _load(self, env: str) -> Context:
         try:
             root = self.config_manager.project_root
             if root is None:
@@ -234,18 +247,26 @@ def load_context(path: Optional[Union[str, Path]] = None, env: Optional[str] = N
 
 
 def _load_streaming_context(config: Optional[Union[str, Path]], env: str = "base") -> Context:
-    """The project for a streaming command: --config names ducta.yaml (or any file in
-    the project), or is omitted inside the project."""
-    return load_context(config, env)
+    """The project for a streaming command: --config (or --base-path) names ducta.yaml
+    (or any file in the project), or is omitted inside the project.
+
+    The project folder goes on ``sys.path``, as ``ducta start`` does, so its transform
+    modules (``pipelines.transforms``) import when the command runs from elsewhere."""
+    start = Path(config) if config else Path.cwd()
+    if start.is_file():
+        start = start.parent
+    manager = ConfigManager(str(start))
+    context = ContextInitializer(manager).initialize(env or "base")
+    root = manager.project_root
+    if root is not None and str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    return context
 
 
-#: A stream lives in the process that started it: these commands, a new process,
-#: never see one started elsewhere. Say where to look instead of only "not found".
-_OTHER_PROCESS_HINT = (
-    "A stream started with `ducta stream run` runs in that terminal: stop it there "
-    "with Ctrl+C. A stream started from the web app (`ducta-server ui`): see it with "
-    "GET /api/executions/<id>/streaming and stop it with POST /api/executions/<id>/cancel, "
-    "or from the web app."
+#: How a running stream is stopped: in the process that runs it (its queries live there).
+_STOP_HINT = (
+    "Stop a running stream with Ctrl+C in the terminal that runs it (or SIGTERM to its "
+    "pid). One started from the web app (`ducta-server ui`): stop it there."
 )
 
 #: How often a foreground stream checks whether its queries are still running.
@@ -328,6 +349,35 @@ def _stop_after_interrupt(
     return _stopped_code(executor, execution_ids, interrupt or KeyboardInterrupt(), pipeline)
 
 
+def _fail_on_error(executor: PipelineExecutor) -> bool:
+    """``settings.fail_on_error`` (default true) of the project the stream runs."""
+    gs = getattr(getattr(executor, "context", None), "global_config", None) or {}
+    value = gs.get("fail_on_error", True) if isinstance(gs, dict) else True
+    return value is not False
+
+
+def _stop_after_node_failure(
+    executor: PipelineExecutor, pipeline: str, execution_id: str, failed: Dict[str, str]
+) -> int:
+    """A node failed for good and ``fail_on_error`` is on: stop the rest, exit 4.
+
+    The other nodes used to carry on (ingesting into a bronze nobody cleaned) until
+    someone pressed Ctrl+C: under a scheduler or in a container, nobody would.
+    """
+    for node, reason in sorted(failed.items()):
+        logger.error("Streaming node '{}' failed: {}", node, reason)
+    logger.error(
+        "Stopping streaming pipeline '{}': {} node(s) failed and settings.fail_on_error is "
+        "true (set it to false to keep the other nodes running).",
+        pipeline,
+        len(failed),
+    )
+    if not executor.stop_streaming_pipeline(execution_id, graceful=True):
+        logger.error("Streaming pipeline '{}' did not stop cleanly.", pipeline)
+    _print_closing_summary(executor, execution_id)
+    return ExitCode.EXECUTION_ERROR.value
+
+
 def _stay_in_foreground(
     executor: PipelineExecutor, pipeline: str, execution_id: str, env: str = "base"
 ) -> int:
@@ -374,6 +424,9 @@ def _stay_in_foreground(
             # A node waiting out its restart backoff has no query yet: not finished.
             if int(status.get("active_queries") or 0) == 0 and not status.get("restart_pending"):
                 break
+            failed = _failed_stream_nodes(status)
+            if failed and _fail_on_error(executor):
+                return _stop_after_node_failure(executor, pipeline, execution_id, failed)
             table = reporter.tick(status)
             if table:
                 print(table)
@@ -557,8 +610,8 @@ def reset_streaming_pipeline_cli(
         running = live_runs(context, pipeline)
         if running:
             logger.error(
-                "Pipeline '{}' is running (run {}): stop it first (`ducta stream stop`), "
-                "then reset",
+                "Pipeline '{}' is running (run {}): stop it first (Ctrl+C or SIGTERM where it "
+                "runs), then reset",
                 pipeline,
                 ", ".join(running),
             )
@@ -598,71 +651,65 @@ def reset_streaming_pipeline_cli(
         return ExitCode.GENERAL_ERROR.value
 
 
+def _stream_pipeline_names(context: Context) -> List[str]:
+    """The project's streaming and hybrid pipelines."""
+    pipelines = getattr(context, "pipelines_config", None) or {}
+    names = []
+    for name, cfg in pipelines.items():
+        kind = (cfg or {}).get("type") if isinstance(cfg, dict) else getattr(cfg, "type", None)
+        if str(getattr(kind, "value", kind) or "").lower() in ("streaming", "hybrid"):
+            names.append(str(name))
+    return sorted(names)
+
+
 def get_streaming_pipeline_status_cli(
     config: Optional[Union[str, Path]],
     execution_id: Optional[str] = None,
     format_type: str = "table",
     env: str = "base",
+    pipeline: Optional[str] = None,
+    limit: int = 5,
 ) -> int:
+    """The streams of this project, read from their on-disk journal: no Spark.
+
+    A stream runs in the process that started it, so asking an engine in a new
+    process ("ducta stream status") never saw it. Every run writes
+    ``.ducta/streams/<pipeline>/<run>/run.json`` and its batches instead, and a
+    run whose process is gone reads as ``interrupted``.
+    """
     try:
+        from ducta.stream import journal
+
         context = _load_streaming_context(config, env)
-        from ducta.console.ux.formatters import PipelineStatusFormatter
-
-        executor = PipelineExecutor(context)
-
-        if execution_id:
-            status_info = executor.get_streaming_pipeline_status(execution_id)
-            if not status_info:
-                logger.error("Pipeline with execution_id '{}' not found", execution_id)
-                logger.info(_OTHER_PROCESS_HINT)
-                return ExitCode.VALIDATION_ERROR.value
-            if format_type == "json":
-                print(json.dumps(status_info, indent=2, default=str))
-            else:
-                PipelineStatusFormatter.format_single_pipeline(status_info)
+        base = journal.journal_base(context)
+        if pipeline:
+            names = [pipeline]
         else:
-            status_list = executor.list_streaming_pipelines()
-            if not status_list and format_type != "json":
-                logger.info("No streaming pipeline runs in this process. {}", _OTHER_PROCESS_HINT)
-                return ExitCode.SUCCESS.value
-            if format_type == "json":
-                print(json.dumps(status_list, indent=2, default=str))
-            else:
-                PipelineStatusFormatter.format_multiple_pipelines(status_list)
-
+            names = _stream_pipeline_names(context)
+        runs: List[Dict[str, Any]] = []
+        for name in names:
+            found = list(journal.iter_runs(base, name)) if base else []
+            if execution_id:
+                found = [
+                    r
+                    for r in found
+                    if str(r.get("execution_id") or "").startswith(execution_id)
+                    or str(r.get("run_id") or "").startswith(execution_id)
+                ]
+            for run in found[: max(1, limit)]:
+                run["node_totals"] = journal.summarize(Path(str(run["journal_dir"])))
+                runs.append(run)
+        if format_type == "json":
+            print(json.dumps(runs, indent=2, default=str))
+            return ExitCode.SUCCESS.value
+        if not runs:
+            what = f"'{pipeline}'" if pipeline else "this project"
+            logger.info("No streaming runs recorded for {} in {}.", what, env)
+            return ExitCode.SUCCESS.value
+        print(stream_view.render_journal_runs(runs))
+        if any(r.get("status") == "running" for r in runs):
+            print(f"\n{_STOP_HINT}")
         return ExitCode.SUCCESS.value
     except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
         logger.error("Error fetching status: {}", e)
-        return ExitCode.GENERAL_ERROR.value
-
-
-def stop_streaming_pipeline_cli(
-    config: Optional[Union[str, Path]],
-    execution_id: str,
-    timeout: int = 60,
-    env: str = "base",
-) -> int:
-    try:
-        context = _load_streaming_context(config, env)
-        executor = PipelineExecutor(context)
-        graceful = not (timeout > 0 and timeout < 5)
-        # --timeout used to be validated and printed but never reached the
-        # engine, which always waited its own 30 seconds.
-        if executor.stop_streaming_pipeline(
-            execution_id, graceful=graceful, timeout_seconds=float(timeout)
-        ):
-            logger.info(
-                "Pipeline '{}' stopped{}.",
-                execution_id,
-                "" if graceful else " (immediately, without waiting for the current batch)",
-            )
-            return ExitCode.SUCCESS.value
-        if not executor.get_streaming_pipeline_status(execution_id):
-            logger.error("No streaming pipeline '{}' in this process.", execution_id)
-            logger.info(_OTHER_PROCESS_HINT)
-            return ExitCode.VALIDATION_ERROR.value
-        logger.error("Pipeline '{}' did not stop within {}s.", execution_id, timeout)
-        return ExitCode.EXECUTION_ERROR.value
-    except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
-        logger.error("Error stopping pipeline: {}", e)
         return ExitCode.GENERAL_ERROR.value

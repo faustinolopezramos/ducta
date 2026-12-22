@@ -526,3 +526,95 @@ class TestSweepRanking:
             cmd._report_best_trial(scored, "val_auc", "maximize")
         assert "Best sweep run {}" in log.success.call_args[0][0]
         assert log.success.call_args[0][1] == 1
+
+
+class TestOnlyAndNode:
+    """`--only` and `--node` run the target alone; `--dry-run` shows the chain."""
+
+    @staticmethod
+    def _messages():
+        from loguru import logger
+
+        lines: list = []
+        sink = logger.add(lambda m: lines.append(m.record["message"]), level="INFO")
+        logger.enable("ducta")
+
+        def stop():
+            logger.disable("ducta")
+            logger.remove(sink)
+
+        return lines, stop
+
+    def test_only_and_reuse_upstream_are_rejected_together(self):
+        parsed_args = SimpleNamespace(only=True, reuse_upstream=True, rerun_all=False)
+
+        assert ExecutionCommands().handle_start(parsed_args) == ExitCode.VALIDATION_ERROR.value
+
+    def test_only_reaches_the_engine(self):
+        exec_obj = _executor_returning(PipelineRunResult(pipeline="my_pipeline"))
+        cmd = ExecutionCommands()
+        cmd.config = CLIConfig(env="dev", pipeline="my_pipeline", only=True)
+        cmd.config_manager = MagicMock()
+        exec_obj.validate_pipeline.return_value = True
+        with patch("ducta.core.PipelineExecutor", return_value=exec_obj):
+            cmd._execute_pipeline(MagicMock())
+
+        assert exec_obj.run_pipeline_chain.call_args.kwargs["only"] is True
+
+    def test_dry_run_shows_the_chain_and_what_it_reuses(self):
+        exec_obj = MagicMock()
+        exec_obj.plan_pipeline_chain.return_value = [
+            ("raw", "reuse"),
+            ("gold", "run"),
+            ("model", "run"),
+        ]
+        cmd = ExecutionCommands()
+        cmd.config = CLIConfig(env="dev", pipeline="model", reuse_upstream=True)
+        lines, stop = self._messages()
+        try:
+            cmd._report_dry_run_chain(exec_obj)
+        finally:
+            stop()
+
+        assert "  Would run: gold → model" in lines
+        assert "  Reused (up to date): raw" in lines
+
+    def test_dry_run_with_only_says_the_pipelines_before_are_not_run(self):
+        exec_obj = MagicMock()
+        exec_obj.plan_pipeline_chain.return_value = [("model", "run")]
+        cmd = ExecutionCommands()
+        cmd.config = CLIConfig(env="dev", pipeline="model", only=True)
+        lines, stop = self._messages()
+        try:
+            cmd._report_dry_run_chain(exec_obj)
+        finally:
+            stop()
+
+        assert any("only (--only)" in line for line in lines)
+
+    def test_a_skipped_node_says_who_writes_its_missing_input(self):
+        context = SimpleNamespace(
+            pipelines_config={
+                "gold": {"nodes": ["aggregate"]},
+                "model": {"nodes": ["features", "train"]},
+            },
+            nodes_config={
+                "aggregate": {"input": ["raw.events"], "output": ["gold.summary"]},
+                "features": {"input": ["gold.summary"], "output": ["ml.features"]},
+                "train": {"input": ["ml.features"], "output": ["ml.model"]},
+            },
+        )
+        cmd = ExecutionCommands()
+        cmd.config = CLIConfig(env="dev", pipeline="model", node="train")
+        lines, stop = self._messages()
+        try:
+            cmd._hint_missing_writers(
+                context, {"train": "Node 'train' has missing input(s): ml.features"}
+            )
+        finally:
+            stop()
+
+        assert lines == [
+            "'train' reads 'ml.features', written by node 'features' of pipeline 'model': "
+            "run `ducta start -p model -n features` first, or drop --node train."
+        ]

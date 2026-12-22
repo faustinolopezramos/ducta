@@ -57,6 +57,8 @@ _CODES = (
     ("duplicate_writer", "is written by both"),
     ("cycle", "cycle"),
     ("function_not_found", "cannot load function"),
+    ("input_not_a_parameter", "is not a parameter of"),
+    ("parameter_not_given", "which no input fills"),
     ("duplicate_definition", "already defined"),
     ("duplicate_definition", "also defined"),
     ("unknown_key", "extra inputs are not permitted"),

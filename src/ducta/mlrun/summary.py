@@ -204,8 +204,12 @@ def _normalise(frame: pd.DataFrame) -> pd.DataFrame:
         if not (numeric or boolean):
             frame[column] = frame[column].map(lambda v: None if pd.isna(v) else str(v))
     if "model_version" in frame.columns:
-        frame["model_version"] = [None if pd.isna(v) else int(v) for v in frame["model_version"]]
-        frame["model_version"] = frame["model_version"].astype(object)
+        # Built as an object Series: a plain list of ints and None becomes float64 (1.0).
+        frame["model_version"] = pd.Series(
+            [None if pd.isna(v) else int(v) for v in frame["model_version"]],
+            index=frame.index,
+            dtype=object,
+        )
     return frame
 
 

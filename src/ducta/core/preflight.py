@@ -389,14 +389,117 @@ def _check_input_names(
         )
 
 
+def _module_source(root: Path, module: str) -> Optional[Path]:
+    """The file *module* is imported from: the project root, then its ``src`` and
+    ``lib`` folders, as the node loader searches them (``FunctionLoader``)."""
+    relative = Path(*module.split("."))
+    for base in (root, root / "src", root / "lib"):
+        for candidate in (base / relative.with_suffix(".py"), base / relative / "__init__.py"):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _signature_of_def(node: Any) -> inspect.Signature:
+    """An ``inspect.Signature`` from a ``def`` in a syntax tree (defaults as ``...``)."""
+    args = node.args
+    kind = inspect.Parameter
+    positional = [(a, kind.POSITIONAL_ONLY) for a in args.posonlyargs] + [
+        (a, kind.POSITIONAL_OR_KEYWORD) for a in args.args
+    ]
+    first_default = len(positional) - len(args.defaults)
+    params = [
+        kind(a.arg, k, default=... if i >= first_default else kind.empty)
+        for i, (a, k) in enumerate(positional)
+    ]
+    if args.vararg is not None:
+        params.append(kind(args.vararg.arg, kind.VAR_POSITIONAL))
+    params += [
+        kind(a.arg, kind.KEYWORD_ONLY, default=kind.empty if d is None else ...)
+        for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True)
+    ]
+    if args.kwarg is not None:
+        params.append(kind(args.kwarg.arg, kind.VAR_KEYWORD))
+    return inspect.Signature(params)
+
+
+def _static_signature(
+    report: PreflightReport, node_name: str, node_config: Dict[str, Any], root: Optional[Path]
+) -> Optional[inspect.Signature]:
+    """The node function's signature read from its file, never importing it.
+
+    A module outside the project (an installed package) is not read: None, unchecked.
+    """
+    import ast
+    import importlib.util
+
+    module, function = node_config.get("module"), node_config.get("function")
+    if not module or not function:
+        return None
+    path = _module_source(Path(root) if root else Path.cwd(), str(module))
+    if path is None:
+        top = str(module).split(".", 1)[0]
+        try:
+            # Finding a top-level package runs none of its code.
+            installed = importlib.util.find_spec(top) is not None
+        except (ImportError, ValueError):
+            installed = False
+        if not installed:
+            report.error(f"Node '{node_name}': cannot load function — no module named '{module}'")
+        return None
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, SyntaxError) as e:
+        report.error(f"Node '{node_name}': cannot load function — {path.name}: {e}")
+        return None
+    found = None
+    for node in tree.body:  # the last definition is the one imported
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function:
+            found = node
+    if found is None:
+        if _maybe_bound_elsewhere(tree, str(function)):
+            return None  # an import or an assignment: only importing would tell
+        report.error(
+            f"Node '{node_name}': cannot load function — module '{module}' has no "
+            f"function '{function}'"
+        )
+        return None
+    return _signature_of_def(found)
+
+
+def _maybe_bound_elsewhere(tree: Any, name: str) -> bool:
+    """Whether *name* may be bound at the top of a module by an import or an assignment."""
+    import ast
+
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if any(
+                (alias.asname or alias.name.split(".")[0]) == name or alias.name == "*"
+                for alias in node.names
+            ):
+                return True
+        elif isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                return True
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == name:
+                return True
+    return False
+
+
 def _check_node_function(
     report: PreflightReport,
     loader: Any,
     node_name: str,
     node_config: Dict[str, Any],
     requires_dates: bool,
+    root: Optional[Path] = None,
 ) -> None:
-    """Import the node function and verify its signature matches the call convention."""
+    """Verify the node function's signature matches the call convention.
+
+    With a *loader* the function is imported; without one (a static preflight) its
+    signature is read from the module's syntax tree under *root*, with the same rules.
+    """
     if _is_streaming_node(node_config) or _is_ingestion_node(node_config):
         return
     if node_config.get("stages") is not None:
@@ -422,17 +525,22 @@ def _check_node_function(
                     report.error(f"Node '{node_name}': step {i + 1}: {problem}.")
         return
 
-    node_with_name = {**node_config, "name": node_name}
-    try:
-        func = loader.load(node_with_name)
-    except Exception as e:  # noqa: BLE001 — bookkeeping is best-effort
-        report.error(f"Node '{node_name}': cannot load function — {e}")
-        return
+    if loader is None:
+        sig = _static_signature(report, node_name, node_config, root)
+        if sig is None:
+            return
+    else:
+        node_with_name = {**node_config, "name": node_name}
+        try:
+            func = loader.load(node_with_name)
+        except Exception as e:  # noqa: BLE001 — bookkeeping is best-effort
+            report.error(f"Node '{node_name}': cannot load function — {e}")
+            return
 
-    try:
-        sig = inspect.signature(func)
-    except (TypeError, ValueError):
-        return
+        try:
+            sig = inspect.signature(func)
+        except (TypeError, ValueError):
+            return
 
     module = node_config.get("module")
     function = node_config.get("function")
@@ -781,7 +889,10 @@ def _check_profiles(report: PreflightReport, context: Any) -> None:
 
 
 def _check_serving_models(
-    report: PreflightReport, context: Any, node_configs: Dict[str, Dict[str, Any]]
+    report: PreflightReport,
+    context: Any,
+    node_configs: Dict[str, Dict[str, Any]],
+    missing: Optional[List[str]] = None,
 ) -> None:
     """A node's ``model:`` is well formed, and the registry can name the version it means.
 
@@ -820,6 +931,8 @@ def _check_serving_models(
             )
         except ServingError as e:
             report.warn(f"Node '{name}': {e}")
+            if missing is not None:
+                missing.append(f"Node '{name}': {e}")
         except Exception as e:  # noqa: BLE001 — an unreachable registry must not crash preflight
             report.warn(f"Node '{name}': could not check model '{ref.name or ref.uri}' — {e}")
         else:
@@ -930,6 +1043,52 @@ def _check_stream_paths_named(
                     f"  ← that is where catalog dataset '{dataset}' lives\n"
                     f"  ← write `{side}: {dataset}` in its stream block so Ducta connects it "
                     "with the nodes on the other side"
+                )
+
+
+def _project_dir(context: Any, root: Optional[Path]) -> Path:
+    """Where relative paths start: *root*, else the folder of the loaded ``ducta.*``
+    file (format 2 keeps it at the project root), else the working directory."""
+    if root:
+        return Path(root)
+    loaded = getattr(context, "_config_file_path", None)
+    return Path(loaded).parent if isinstance(loaded, str) and loaded else Path.cwd()
+
+
+def _check_source_paths(
+    report: PreflightReport, context: Any, node_configs: Dict[str, Dict[str, Any]], root: Path
+) -> None:
+    """A local source file a node reads, that no node writes and that is not there.
+
+    `ducta check` passed it, and `ducta start` then skipped the node and everything
+    after it as "missing dependencies". A warning, not an error: the data can land
+    before the run. Remote, templated and wildcard paths are not looked at."""
+    from ducta.setting.dependency_inference import dataset_writers, extract_input_keys
+
+    input_config = getattr(context, "input_config", {}) or {}
+    written = dataset_writers(
+        getattr(context, "pipelines_config", {}) or {}, getattr(context, "nodes_config", {}) or {}
+    )
+    seen: set = set()
+    for node_name, config in node_configs.items():
+        for key in extract_input_keys(config, node=node_name):
+            entry = input_config.get(key)
+            if key in seen or key in written or not isinstance(entry, dict):
+                continue
+            seen.add(key)
+            path = entry.get("filepath")
+            if not isinstance(path, str) or not path.strip():
+                continue
+            text = path.strip()
+            if "${" in text or "://" in text or any(c in text for c in "*?[{"):
+                continue
+            if len(text) > 2 and text[1] != ":" and ":" in text.split("/", 1)[0]:
+                continue  # dbfs:/…, a scheme without slashes
+            local = Path(text) if Path(text).is_absolute() else root / text
+            if not local.exists():
+                report.warn(
+                    f"Node '{node_name}' reads dataset '{key}' from {text}, which does not "
+                    "exist yet: the run will skip the node and the ones after it"
                 )
 
 
@@ -1116,8 +1275,9 @@ def validate_pipeline(
 
     With *static* only what the files say is checked: no node function is
     imported (its module's top-level code would run) and no model registry is
-    asked. Draft validation uses it on code a model wrote and nobody has
-    reviewed yet; it checks the functions from their syntax tree instead.
+    asked. Each node function is read from its module's syntax tree instead, and
+    held to the same rules (parameters, inputs) as an imported one. Draft validation
+    uses it on code a model wrote and nobody has reviewed yet.
     *root* is the project folder relative file names are read from (default:
     the working directory, where a CLI run already is).
     """
@@ -1166,8 +1326,10 @@ def validate_pipeline(
     for node_name in pipeline_nodes:
         if _is_ingestion_node(node_configs[node_name]):
             _check_ingestion_node(report, node_name, node_configs[node_name])
-        elif loader is not None:
-            _check_node_function(report, loader, node_name, node_configs[node_name], requires_dates)
+        else:
+            _check_node_function(
+                report, loader, node_name, node_configs[node_name], requires_dates, root
+            )
 
     input_config = getattr(context, "input_config", {}) or {}
     output_config = getattr(context, "output_config", {}) or {}
@@ -1189,6 +1351,7 @@ def validate_pipeline(
         )
     _check_shared_output_paths(report, context, pipeline_name, node_configs)
     _check_stream_paths_named(report, context, node_configs)
+    _check_source_paths(report, context, node_configs, _project_dir(context, root))
 
     _check_profiles(report, context)
     _check_evidence_policy(report, context)
@@ -1229,8 +1392,47 @@ def validate_pipeline(
             )
         except Exception as e:  # noqa: BLE001 — never let a checker crash the preflight
             logger.debug("Streaming requirement check skipped: {}", e)
+        if not static:
+            _check_stream_plan(report, context, pipeline_name)
 
     return report
+
+
+def _check_stream_plan(report: PreflightReport, context: Any, pipeline_name: str) -> None:
+    """What ``ducta stream plan`` finds, in ``ducta check`` too.
+
+    The plan registers the transforms and checks each node the way starting the
+    stream would (an unregistered transform key, a stateful node without
+    shuffle partitions, ...). ``check`` is the one command that promises to
+    validate the project, and it passed what ``stream plan`` rejected.
+    Imports the transform modules (as ``check`` imports node functions).
+    """
+    try:
+        from ducta.stream.plan import ERROR as PLAN_ERROR
+        from ducta.stream.plan import plan_pipeline
+
+        plan = plan_pipeline(context, pipeline_name)
+    except Exception as e:  # noqa: BLE001 — never let a checker crash the preflight
+        logger.debug("Stream plan check skipped for '{}': {}", pipeline_name, e)
+        return
+    known = report.errors + report.warnings
+    issues = [(i.level, f"Pipeline '{pipeline_name}': {i.text}", i.text) for i in plan.issues]
+    for node in plan.nodes:
+        issues += [(i.level, f"Node '{node.name}': {i.text}", i.text) for i in node.issues]
+    for level, worded, detail in issues:
+        if any(detail in existing for existing in known):
+            continue  # already reported by the checks above
+        (report.error if level == PLAN_ERROR else report.warn)(worded)
+
+
+def missing_serving_models(context: Any, node_names: List[str]) -> List[str]:
+    """The nodes among *node_names* whose ``model:`` the registry cannot resolve now."""
+    nodes_config: Dict[str, Any] = getattr(context, "nodes_config", {}) or {}
+    configs = {n: (nodes_config.get(n) or {}) for n in node_names}
+    missing: List[str] = []
+    if any(cfg.get("model") for cfg in configs.values()):
+        _check_serving_models(PreflightReport(pipeline_name="?"), context, configs, missing)
+    return missing
 
 
 def validate_all_pipelines(

@@ -154,12 +154,16 @@ class CLIConfig:
     execution_mode: str = "async"
     reuse_upstream: bool = False
     rerun_all: bool = False
+    only: bool = False
 
 
 VALID_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")
 
 
 class SecurityValidator:
+    """Checks a path before the CLI uses it: inside its base folder, not a system or
+    hidden folder, and with safe permissions (looser in permissive mode)."""
+
     SENSITIVE_DIRS: Tuple[Path, ...]
 
     if os.name == "posix":
@@ -277,6 +281,8 @@ class SecurityValidator:
 
 
 class LoggerManager:
+    """Sets up the CLI's logging: console verbosity and the optional log file."""
+
     @staticmethod
     def setup(
         level: str = "INFO",

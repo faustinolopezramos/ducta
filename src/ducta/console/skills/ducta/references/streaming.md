@@ -2,8 +2,8 @@
 
 A pipeline with `type: streaming` (or `hybrid`, mixing batch and stream nodes) whose
 nodes are `kind: stream`. `type` may be left out: it is deduced from the nodes. Start
-from `ducta template --template streaming_basic` (a file stream that runs locally) or
-`hybrid_basic`.
+from `ducta init project --type streaming` (a file stream that runs locally) or
+`--type hybrid`.
 
 `stream.input` / `stream.output` take either an inline source/sink (below) or a
 **catalog dataset's name** — prefer the name whenever a batch node reads what the
@@ -21,7 +21,10 @@ A named sink takes its options and partitioning from the catalog (`write.options
 `write.partition`), not from `defaults.stream.output`. A batch pipeline reading the
 stream's dataset does not wait for it; inside a `hybrid`
 pipeline the batch nodes run first, so they cannot read a stream of the same pipeline.
-`ducta check` warns when an inline `path` is a catalog dataset's location.
+A stream whose `input` (or a `lookup`) names what another node writes starts after it —
+no `after`; a pipeline whose stream looks up another pipeline's tables runs that one first.
+`ducta check` warns when an inline `path` is a catalog dataset's location, or another
+stream's inline sink (name the table in the catalog instead).
 
 ```yaml
 # pipelines/events.yaml
@@ -30,16 +33,14 @@ requires_dates: false
 nodes:
   clean_events:
     kind: stream
+    run: pipelines.transforms:clean_events  # fn(df) or fn(df, params)
     stream:
       input:
         format: kafka                       # kafka | kinesis | delta_stream | file_stream | rate | socket
         options:
           kafka.bootstrap.servers: broker:9092
           subscribe: events
-      transform:
-        key: clean_events                   # a registered transform
-        module: pipelines.transforms        # imported so it can register itself
-        params: {min_amount: 0.0}
+      params: {min_amount: 0.0}             # handed to the node's run function
       output:
         format: delta
         path: ${paths.output}/${env}/silver/events
@@ -121,14 +122,15 @@ from pyspark.sql import DataFrame, functions as F
 
 def clean_events(df: DataFrame, params: dict) -> DataFrame:
     return df.filter(F.col("amount") >= params.get("min_amount", 0))
-
-def register_transforms(registry) -> None:
-    registry.register("clean_events", clean_events)
 ```
 
-Only registered transforms run. Modules are imported from the transform's `module`,
-from `settings.streaming_transform_modules`, or `ducta stream run --transforms-module`.
-Omit `transform` to copy the stream as-is; add `model:` (as in [mlops](mlops.md)) to
+The node's `run: module:function` is imported when the query starts: nothing to
+register, and `ducta check` / `stream plan` report one that cannot be imported. It is
+called `fn(df)` or `fn(df, params)` with `stream.params` (and lookups), never with dates.
+`stream.transform: {key, module, params}` (not both) still names a registered transform:
+modules are imported from its `module`, `settings.streaming_transform_modules` or
+`ducta stream run --transforms-module`, and their `register_transforms(registry)` runs.
+Omit both to copy the stream as-is; add `model:` (as in [mlops](mlops.md)) to
 score each micro-batch.
 
 ## Aggregations and joins
@@ -143,7 +145,7 @@ score each micro-batch.
 - Joins go in the transform. Stream-static: name the static side in
   `stream.lookups: {customers: silver.crm.customers}` and read it with
   `ducta.stream.read_lookup(df.sparkSession, params["customers"])` (a catalog name, so
-  `ducta check` connects it; never a hand-written path in `params`). Stream-stream:
+  Ducta connects it and orders the two; never a hand-written path in `params`). Stream-stream:
   `df.sparkSession.readStream` with its own `withWatermark` and a time bound in the join
   condition (stream-stream). The node still declares one `input`; its `sources` in the
   status list both.
@@ -161,8 +163,8 @@ ducta stream run --pipeline events --env dev   # runs until the queries end, or 
 The queries live in the command's process, so it keeps running while they do (also while
 a node waits to be restarted); Ctrl+C stops them gracefully. `ducta start --pipeline events`
 behaves the same. Stopping ends a stream normally: Ctrl+C exits 0, SIGTERM 143, and the
-certificate says `success` — unless a node had failed for good (exit 4, certificate
-`failed`). A stream holds the run lock on its sinks until it ends: running the same stream
+certificate says `success` with its nodes (`--mode sync` too) — unless a node had failed
+for good (exit 4, certificate `failed`, status `partial_failure`, `!` in `stream status`). A stream holds the run lock on its sinks until it ends: running the same stream
 twice exits 7.
 While it runs, `stream run` prints a small table (node, state, rows/s, batch) every 30 s
 (`DUCTA_STREAM_REPORT_SECONDS`) and when a node changes state, and a summary when it ends; `idle` is a quiet source, `stalled` a query reporting nothing, `restarting` a query that
@@ -173,8 +175,11 @@ not restarted: "failed (not restarted: …)" plus what to do.
 `ducta stream reset -p events [--node n] [--dry-run] [--yes]` removes the checkpoints
 (and a parquet/json/csv sink's `_spark_metadata`) so nodes start from scratch; it keeps data,
 quarantine and journal, and refuses while the pipeline runs.
-`ducta stream status` / `stop` only see streams of their own process. A stream that
-must outlive a terminal is started from the web server of ducta-server (`ducta-server ui`, or
+`ducta stream status [-p events]` lists the latest runs from the journal (no Spark, any
+process): running with its pid, stopped, failed or interrupted, batches and rows per node.
+A CLI stream stops with Ctrl+C or SIGTERM where it runs (`stream stop` was removed). With
+`settings.fail_on_error: true` (default) a node that fails for good stops the whole stream,
+exit 4; `false` keeps the other nodes running. A stream that must outlive a terminal is started from the web server of ducta-server (`ducta-server ui`, or
 `POST .../pipelines/{name}/execute`): `GET /api/executions/{id}/streaming` shows it,
 `POST /api/executions/{id}/cancel` stops it.
 
@@ -191,6 +196,8 @@ environments:
 
 | Symptom | Fix |
 |---|---|
+| `check`/`stream plan`: "run 'm:f' could not be imported" | the node's `run` names a module or function that does not exist: fix the path (a module is imported from the project root) |
+| stream exits 4 while other nodes were fine | a node failed for good and `settings.fail_on_error` is true: fix that node, or set `fail_on_error: false` to keep the others running |
 | "checkpoint already in use" | another *running* query uses that checkpoint: give each node (and environment) its own |
 | node `failed` with "gave up after N restart(s): ValueError: …" | the same input fails every time (a record the transform cannot handle): make the transform handle it (`quarantine.reject_when` runs after the transform, so it cannot catch it); the next run resumes from the checkpoint |
 | `stream plan`: "sink does not support output_mode" | see "Aggregations and joins": use merge into delta for `update` |
@@ -200,7 +207,7 @@ environments:
 | node `failed (not restarted …)` with `StateSchemaNotCompatible` | the node's stateful logic changed: `ducta stream reset -p <pipeline> --node <node>`, then run again |
 | "`…/_spark_metadata` is left from Spark's own sink" at start | the node now writes per micro-batch (quarantine, quality, merge, Kafka `on_malformed: quarantine`): `ducta stream reset -p <p> --node <n>` (data stays) |
 | sink rows with all-NULL fields from Kafka | old behaviour (`on_malformed: keep`); default `quarantine` sends them to the quarantine |
-| `ducta stream status` lists nothing | it only sees its own process: check the terminal running `ducta stream run`, or the server's `GET /api/executions/{id}/streaming` |
+| `ducta stream status` lists nothing | no run of that pipeline wrote a journal in this env (`-e`): check `-p` and `-e`; a server-run stream: `GET /api/executions/{id}/streaming` |
 | scoring a stream fails on Java 21 | streaming model scoring needs Arrow: use JDK 17 |
 | a batch fails with "appear more than once in the incoming batch" | merge keys repeat within a batch: add `merge.dedupe_order_by` |
 | rows missing from the sink | look in the quarantine table: `_ducta_reason` says which rule or gate set them aside |

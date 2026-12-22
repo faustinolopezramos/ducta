@@ -39,6 +39,63 @@ from ducta.core.ledger import ledger_for
 from ducta.core.settings import CoreSettings
 
 
+class PreflightVerdict:
+    """A contract the preflight already checked and passed, in this run.
+
+    The node reading the dataset reuses it: the source used to be checked twice,
+    printing the same table twice. Recorded for the certificate when the node
+    reaches it, as a contract checked by the node is.
+    """
+
+    def __init__(self, report: QualityReport) -> None:
+        self.report = report
+
+
+def contract_cache(context: Any) -> Dict[str, Any]:
+    """The run's dataset-contract verdicts (``{dataset: report | error | PreflightVerdict}``)."""
+    run_id = getattr(ledger_for(context), "run_id", None) or "no-run"
+    store = getattr(context, "_ducta_contract_results", None)
+    if not isinstance(store, dict) or store.get("run_id") != run_id:
+        store = {"run_id": run_id, "results": {}}
+        try:
+            context._ducta_contract_results = store
+        except (AttributeError, TypeError):
+            pass
+    return cast(Dict[str, Any], store["results"])
+
+
+def seed_preflight_verdicts(context: Any, reports: Dict[str, Any]) -> None:
+    """Keep the contracts the preflight passed, so the nodes do not check them again.
+
+    Only passed verdicts: a failed one is left for the node, which enforces it.
+    """
+    try:
+        cache = contract_cache(context)
+        for report in reports.values():
+            for dataset, single in (getattr(report, "contract_reports", None) or {}).items():
+                if getattr(single, "passed", False) and dataset not in cache:
+                    cache[dataset] = PreflightVerdict(single)
+    except Exception as e:  # noqa: BLE001 — an optimisation: the nodes check again without it
+        logger.debug("Could not keep the preflight verdicts: {}", e)
+
+
+def render_blocked_report(error: BaseException) -> None:
+    """Print the report a blocking verdict carries, as a passing run prints its own.
+
+    A gate that blocked (or checks that failed with no gate) used to show only a
+    count ("1 ERROR failure(s) exceed max_errors 0"): which check failed, and
+    why, was only in the stored report. Display only: never changes the outcome.
+    """
+    report = getattr(error, "report", None)
+    if report is None or getattr(error, "_ducta_report_shown", False):
+        return
+    try:
+        QualityReporter().render_report(report)
+        setattr(error, "_ducta_report_shown", True)
+    except Exception as e:  # noqa: BLE001 — display only
+        logger.debug("Could not render the blocking quality report: {}", e)
+
+
 class QualityCheckExecutor:
     """Runs pre- and post-execution quality checks for a node."""
 
@@ -196,6 +253,11 @@ class QualityCheckExecutor:
                 outcome = cache[dataset]
                 if isinstance(outcome, BaseException):
                     raise outcome
+                if isinstance(outcome, PreflightVerdict):
+                    # Checked before the run started: recorded once, not shown again.
+                    outcome = outcome.report
+                    self._deposit_quality_summary(node_name, "contract", outcome, dataset)
+                    cache[dataset] = outcome
                 reports.append(outcome)
                 continue
             single = {k: v for k, v in block.items() if k != "gate"}
@@ -222,15 +284,7 @@ class QualityCheckExecutor:
 
     def _contract_cache(self) -> Dict[str, Any]:
         """Per-run verdicts of dataset contracts, keyed by dataset."""
-        run_id = getattr(self._ledger, "run_id", None) or "no-run"
-        store = getattr(self.context, "_ducta_contract_results", None)
-        if not isinstance(store, dict) or store.get("run_id") != run_id:
-            store = {"run_id": run_id, "results": {}}
-            try:
-                self.context._ducta_contract_results = store
-            except (AttributeError, TypeError):
-                pass
-        return cast(Dict[str, Any], store["results"])
+        return contract_cache(self.context)
 
     def _run_single_sanity(
         self,
@@ -261,7 +315,11 @@ class QualityCheckExecutor:
             fail_fast=sanity_config.get("fail_fast", True), profiles=profiles
         )
         run_kwargs = {"pipeline_name": pipeline_name} if pipeline_name else {}
-        report = runner.run_node_checks(dfs, node_config, node_name, **run_kwargs)
+        try:
+            report = runner.run_node_checks(dfs, node_config, node_name, **run_kwargs)
+        except Exception as e:
+            render_blocked_report(e)
+            raise
 
         QualityReporter().render_report(report)
 
@@ -356,6 +414,7 @@ class QualityCheckExecutor:
             from ducta.check.core import QualityConfigError, QualityEngineError, QualityGateBlocked
 
             if isinstance(e, (QualityGateBlocked, QualityChecksFailed)):
+                render_blocked_report(e)
                 self._deposit_quality_abort(node_name, "data_quality", e)
                 raise
             # A wrong config (`severity: warnig`, a broken gate, an unknown profile) or

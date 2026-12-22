@@ -65,7 +65,7 @@ Install Ducta with the Spark extra, which pipelines run on:
 
    pip install "ducta[spark]"
 
-``pip install ducta`` alone installs the core: ``ducta template``, ``ducta config``
+``pip install ducta`` alone installs the core: ``ducta init``, ``ducta config``
 and ``ducta certify`` work, but running a pipeline needs ``spark``.
 
 Verified Installation

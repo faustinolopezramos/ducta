@@ -31,7 +31,8 @@ HELP_PIPELINE_NAME = "Pipeline name"
 HELP_PIPELINE_NAME_TO_EXECUTE = "Pipeline name to execute"
 HELP_CONFIG_FILE = (
     "ducta.yaml, or any file or directory inside the project "
-    "(default: the project containing the current directory)"
+    "(default: the project containing the current directory); --base-path, as in "
+    "the other commands, is the same option"
 )
 
 
@@ -87,16 +88,13 @@ COMMAND_GROUPS = (
         (
             ("list", "Show the project's pipelines"),
             ("check", "Validate the project without running it"),
-            ("start", "Run a batch, ML or hybrid pipeline"),
+            ("start", "Run a pipeline (batch, ML, hybrid or streaming)"),
             ("stream", "Run, inspect and stop a streaming pipeline"),
         ),
     ),
     (
         "Get started",
-        (
-            ("init", "Create a project (init project) or a database connection"),
-            ("template", "Create a project from a named template"),
-        ),
+        (("init", "Create a project or a database connection"),),
     ),
     (
         "Inspect",
@@ -118,14 +116,6 @@ COMMAND_GROUPS = (
         "AI assistants",
         (("skill", "Install Ducta's skill for AI assistants"),),
     ),
-    (
-        "Moved to ducta-server",
-        (
-            ("ai", "Drafting with a model: ducta-server (pip install ducta-server)"),
-            ("ui", "The web app: ducta-server ui"),
-            ("server", "The API server: ducta-server server"),
-        ),
-    ),
 )
 
 #: The simplest thing each group does in ``ducta --help``: one command, or a tuple of
@@ -137,7 +127,6 @@ GROUP_EXAMPLES = {
     "Inspect": "ducta config show -e dev",
     "MLOps": "ducta experiment list -e dev",
     "AI assistants": "ducta skill install",
-    "Moved to ducta-server": "ducta ui",
 }
 
 
@@ -178,23 +167,8 @@ def _add_short_aliases(parser: argparse.ArgumentParser) -> None:
                 parser._option_string_actions[short] = action
 
 
-#: Commands that moved to ducta-server (0.4.0): they take anything and say where they went.
-MOVED_SUBCOMMANDS = ("ai", "ui", "server")
-
-
 class _DuctaParser(_SuggestingParser):
     """The top-level parser: its help lists the commands by group."""
-
-    def parse_args(self, args=None, namespace=None):  # type: ignore[override]
-        """A moved command keeps whatever follows it unparsed (``ducta ui --port 9``):
-        argparse cannot hand arguments starting with ``-`` to a catch-all positional."""
-        argv = list(sys.argv[1:] if args is None else args)
-        first = next((k for k, a in enumerate(argv) if not a.startswith("-")), None)
-        if first is not None and argv[first] in MOVED_SUBCOMMANDS:
-            parsed = super().parse_args(argv[: first + 1], namespace)
-            parsed.moved_args = argv[first + 1 :]
-            return parsed
-        return super().parse_args(args, namespace)
 
     def format_help(self) -> str:
         if self.prog != "ducta":
@@ -284,14 +258,12 @@ class UnifiedArgumentParser:
         UnifiedArgumentParser._add_check_subcommand(subparsers)
         UnifiedArgumentParser._add_start_subcommand(subparsers)
         UnifiedArgumentParser._add_stream_subcommand(subparsers)
-        UnifiedArgumentParser._add_template_subcommand(subparsers)
         UnifiedArgumentParser._add_config_subcommand(subparsers)
         UnifiedArgumentParser._add_quality_subcommand(subparsers)
         UnifiedArgumentParser._add_experiment_subcommand(subparsers)
         UnifiedArgumentParser._add_model_subcommand(subparsers)
         UnifiedArgumentParser._add_init_subcommand(subparsers)
         UnifiedArgumentParser._add_certify_subcommand(subparsers)
-        UnifiedArgumentParser._add_moved_subcommands(subparsers)
         UnifiedArgumentParser._add_skill_subcommand(subparsers)
 
         summaries = {name: text for _, cmds in COMMAND_GROUPS for name, text in cmds}
@@ -441,6 +413,12 @@ class UnifiedArgumentParser:
             "already materialized (reads them from disk instead of recomputing)",
         )
         reruns.add_argument(
+            "--only",
+            action="store_true",
+            help="Run this pipeline only: the pipelines it depends on are not run, "
+            "their outputs are read as they are (--node does the same for one node)",
+        )
+        reruns.add_argument(
             "--rerun-all",
             action="store_true",
             help="Re-run the whole depends_on chain, ignoring chain reuse",
@@ -548,7 +526,9 @@ class UnifiedArgumentParser:
             "their current batch and prints a closing summary. `ducta stream plan` shows "
             "what would start without starting it.",
         )
-        run_parser.add_argument("--config", "-c", help=HELP_CONFIG_FILE)
+        run_parser.add_argument(
+            "--config", "-c", "--base-path", dest="config", help=HELP_CONFIG_FILE
+        )
         run_parser.add_argument("--pipeline", "-p", required=True, help="Pipeline name to execute")
         run_parser.add_argument(
             "--env",
@@ -587,7 +567,9 @@ class UnifiedArgumentParser:
             "exist, two nodes sharing a checkpoint, an invalid node. Starts no Spark; exits "
             "non-zero when there are errors.",
         )
-        plan_parser.add_argument("--config", "-c", help=HELP_CONFIG_FILE)
+        plan_parser.add_argument(
+            "--config", "-c", "--base-path", dest="config", help=HELP_CONFIG_FILE
+        )
         plan_parser.add_argument("--pipeline", "-p", required=True, help="Pipeline name to plan")
         plan_parser.add_argument(
             "--env", "-e", default="base", help="Execution environment (base, dev, prod, …)"
@@ -617,7 +599,9 @@ class UnifiedArgumentParser:
             "stream journal are kept. Shows what it removes and asks first; refuses while a "
             "run of the pipeline is alive. Cloud paths are listed, not deleted.",
         )
-        reset_parser.add_argument("--config", "-c", help=HELP_CONFIG_FILE)
+        reset_parser.add_argument(
+            "--config", "-c", "--base-path", dest="config", help=HELP_CONFIG_FILE
+        )
         reset_parser.add_argument("--pipeline", "-p", required=True, help="Pipeline to reset")
         reset_parser.add_argument(
             "--env", "-e", default="base", help="Execution environment (base, dev, prod, …)"
@@ -640,11 +624,31 @@ class UnifiedArgumentParser:
         )
 
         status_parser = stream_subparsers.add_parser(
-            "status", help="Check streaming pipeline status"
+            "status",
+            help="Show this project's streams: running, stopped, interrupted",
+            description="Show the latest runs of this project's streaming and hybrid "
+            "pipelines from their on-disk journal (no Spark): status, start time and the "
+            "batches and rows each node read. A run whose process is gone shows as "
+            "interrupted. To stop a running stream, press Ctrl+C in the terminal that runs it.",
         )
-        status_parser.add_argument("--config", "-c", help=HELP_CONFIG_FILE)
+        status_parser.add_argument(
+            "--config", "-c", "--base-path", dest="config", help=HELP_CONFIG_FILE
+        )
         status_parser.add_argument("--env", "-e", default="base", help="Execution environment")
-        status_parser.add_argument("--execution-id", "-i", help="Specific execution ID to check")
+        status_parser.add_argument(
+            "--pipeline", "-p", help="Only this pipeline (default: every streaming pipeline)"
+        )
+        status_parser.add_argument(
+            "--execution-id",
+            "-i",
+            help="Only the run with this execution or run ID (a prefix is enough)",
+        )
+        status_parser.add_argument(
+            "--limit",
+            type=int,
+            default=5,
+            help="Runs to show per pipeline, newest first (default: 5)",
+        )
         status_parser.add_argument(
             "--output-format",
             "-f",
@@ -652,65 +656,6 @@ class UnifiedArgumentParser:
             default="table",
             choices=["table", "json"],
             help="Output format",
-        )
-
-        stop_parser = stream_subparsers.add_parser("stop", help="Stop streaming pipeline")
-        stop_parser.add_argument("--config", "-c", help=HELP_CONFIG_FILE)
-        stop_parser.add_argument("--env", "-e", default="base", help="Execution environment")
-        stop_parser.add_argument("--execution-id", "-i", required=True, help="Execution ID to stop")
-        stop_parser.add_argument(
-            "--timeout",
-            "-t",
-            type=int,
-            default=60,
-            help="Seconds to wait for each query to stop gracefully (default: 60); "
-            "under 5 stops them at once",
-        )
-
-    @staticmethod
-    def _add_template_subcommand(subparsers):
-        template_parser = subparsers.add_parser(
-            "template",
-            help="Generate project templates",
-            description="Generate Ducta project templates and boilerplate code",
-        )
-        template_parser.add_argument("--template", help="Template type to generate")
-        template_parser.add_argument("--project-name", help="Project name for template")
-        template_parser.add_argument("--output-path", help="Output path for generated files")
-        template_parser.add_argument(
-            "--sandbox-developers",
-            nargs="*",
-            help="List of developer names for sandbox environments",
-        )
-        template_parser.add_argument(
-            "--format",
-            dest="config_format",
-            choices=["yaml", "toml", "json"],
-            default="yaml",
-            help=(
-                "Format of ducta, catalog and pipeline files (default: yaml, which keeps "
-                "the explanatory comments; toml and json are the same project without them)"
-            ),
-        )
-        template_parser.add_argument(
-            "--no-sample-code",
-            action="store_true",
-            help="Do not include sample code in generated template",
-        )
-        template_parser.add_argument(
-            "--list-templates", action="store_true", help="List available templates"
-        )
-        template_parser.add_argument(
-            "--evidence-level",
-            choices=["off", "record", "required", "signed"],
-            default="record",
-            help=(
-                "How much evidence each run must leave (written to global_config): "
-                "off = no certificate; record = certificate, a write failure only warns "
-                "(default); required = a run without its certificate fails; signed = "
-                "required + a signature, preflight fails without DUCTA_CERTIFICATE_KEY "
-                "or DUCTA_CERTIFICATE_PRIVATE_KEY"
-            ),
         )
 
     @staticmethod
@@ -806,6 +751,26 @@ class UnifiedArgumentParser:
         )
         diff_parser.add_argument("env_a", help="First environment (use 'base' for none)")
         diff_parser.add_argument("env_b", help="Second environment")
+
+        graph_parser = config_subparsers.add_parser(
+            "graph",
+            help="Show what waits for what: pipelines, nodes, and why",
+            description=(
+                "The dependencies between pipelines and between the nodes of each one: "
+                "declared (after, depends_on), deduced from the datasets they read and "
+                "write, or both. With --pipeline, also what `ducta start` runs first."
+            ),
+        )
+        graph_parser.add_argument(
+            "--pipeline", default=None, help="Only this pipeline, and the chain it runs"
+        )
+        graph_parser.add_argument("--env", help="Environment to resolve (default: base)")
+        graph_parser.add_argument(
+            "--output-format",
+            choices=["rich", "json"],
+            default="rich",
+            help="Output format (default: rich)",
+        )
 
         convert_parser = config_subparsers.add_parser(
             "convert",
@@ -921,7 +886,11 @@ class UnifiedArgumentParser:
             "report", help="Show stored quality reports for a dataset"
         )
         report_qp.add_argument(
-            "--dataset", "-d", required=True, help="Dataset name whose reports to display"
+            "--dataset",
+            "-d",
+            required=True,
+            help="The dataset whose reports to display: with --env, the dataset a node "
+            "writes (silver.etl.clean_data) or the node that checked it (transform)",
         )
         report_qp.add_argument(
             "--workspace",
@@ -952,11 +921,8 @@ class UnifiedArgumentParser:
         report_qp.add_argument(
             "--pipeline",
             "-p",
-            help="Pipeline name the report was recorded under (as named in "
-            "config/pipelines, e.g. 'golden.transformation'). A report saved "
-            "by a real pipeline run is scoped under its pipeline name, not "
-            "the standalone default — omitting this when --env is a real "
-            "project looks in the wrong place and reports no reports found.",
+            help="Only the reports recorded by this pipeline (default with --env: "
+            "every pipeline of the project)",
         )
         report_qp.add_argument("--base-path", help=HELP_BASE_PATH)
 
@@ -1189,17 +1155,17 @@ class UnifiedArgumentParser:
             description=(
                 "Create a new Ducta project: ducta.<ext>, catalog/<layer>.<ext>, "
                 "quality/profiles.<ext>, pipelines/<pipeline>.<ext> (one file per pipeline), "
-                "the Python the nodes run, and the editor schemas. `ducta template` writes the same "
-                "projects with every dataset in one catalog file (--layout single here)."
+                "the Python the nodes run, and the editor schemas."
             ),
         )
         project_parser.add_argument("--name", required=True, help="Project name")
         project_parser.add_argument(
             "--type",
             dest="project_type",
-            choices=["batch", "ml", "streaming", "hybrid"],
+            choices=["batch", "ml", "ml-scoring", "streaming", "hybrid"],
             default="batch",
-            help="What the project does (default: batch, a bronze/silver/gold ETL)",
+            help="What the project does (default: batch, a bronze/silver/gold ETL; "
+            "ml-scoring: train and promote a model, then score new data with it)",
         )
         project_parser.add_argument(
             "--format",
@@ -1334,20 +1300,6 @@ class UnifiedArgumentParser:
         # Like every command that works on a project: from outside it, name it.
         for sub in (list_parser, show_parser, verify_parser, diff_parser):
             UnifiedArgumentParser._add_discovery_args(sub)
-
-    @staticmethod
-    def _add_moved_subcommands(subparsers):
-        """``ducta ai``, ``ducta ui`` and ``ducta server`` moved to ducta-server (0.4.0): each
-        takes any arguments and says where it went."""
-        for name in ("ai", "ui", "server"):
-            moved = subparsers.add_parser(
-                name,
-                add_help=False,
-                help=f"Moved to ducta-server: ducta-server {name}",
-                description=f"`ducta {name}` moved to ducta-server: pip install ducta-server, then "
-                f"`ducta-server {name if name != 'ai' else '<command>'}`.",
-            )
-            moved.set_defaults(moved_args=[])
 
     @staticmethod
     def _add_skill_subcommand(subparsers):

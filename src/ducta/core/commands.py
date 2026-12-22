@@ -191,9 +191,13 @@ class NodeCommand(Command):
 
     def execute(self) -> Any:
         """Execute the node function with the specified parameters."""
-        logger.info(
-            f"Executing node '{self.node_name}' with date range: {self.start_date} to {self.end_date}"
-        )
+        if self.start_date or self.end_date:
+            logger.info(
+                f"Executing node '{self.node_name}' with date range: "
+                f"{self.start_date} to {self.end_date}"
+            )
+        else:  # "with date range: None to None" for a pipeline without dates
+            logger.debug(f"Executing node '{self.node_name}'")
 
         node_config = self.node_config
         is_vectorized = node_config.get("execution_mode") == "vectorized"
@@ -317,7 +321,7 @@ class MLNodeCommand(NodeCommand):
                     hyperparams_str = json.dumps(self.merged_hyperparams, indent=2, default=str)
                 except (TypeError, ValueError):
                     hyperparams_str = str(self.merged_hyperparams)
-                logger.info(f"Using merged hyperparameters: {hyperparams_str}")
+                logger.debug(f"Using merged hyperparameters: {hyperparams_str}")
 
             if self.metrics:
                 logger.info(f"Expected metrics: {', '.join(self.metrics)}")

@@ -176,9 +176,12 @@ class TestHybridBasic:
                 for line in text.splitlines():
                     assert json.loads(line)["product_id"] in ids
 
-    def test_the_transform_is_registered_automatically(self, tmp_path):
-        g = _docs(_generate(tmp_path, TemplateType.HYBRID_BASIC))["global_config"]
-        assert "pipelines.orders" in g["streaming_transform_modules"]
+    def test_the_stream_runs_its_function_with_the_lookup(self, tmp_path):
+        docs = _docs(_generate(tmp_path, TemplateType.HYBRID_BASIC))
+        function = docs["nodes_config"]["enrich_orders"]["function"]
+        assert function["key"] == "pipelines.orders:enrich_orders"
+        assert function["params"]["products"]["dataset"] == "silver.shop.products"
+        assert "streaming_transform_modules" not in docs["global_config"]
 
 
 @pytest.mark.parametrize("kind", [TemplateType.ML_BASIC, TemplateType.HYBRID_BASIC])

@@ -169,7 +169,7 @@ Each run writes `<paths.output>/<env>/quality/<pipeline>/<node>/` (`reports/`,
 `gate_results/`, `history.json`, `baseline.json`). Read them with:
 
 ```bash
-ducta quality report --dataset silver.sales.orders --env dev --pipeline etl   # --all lists run ids
+ducta quality report --dataset silver.sales.orders --env dev   # dataset or node; -p narrows; --all lists run ids
 ducta quality trend --dataset silver.sales.orders --env dev --pipeline etl --last 20
 ducta quality score --run-id ID --env dev
 ```

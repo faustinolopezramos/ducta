@@ -271,6 +271,54 @@ def render_final_summary(snapshot: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_journal_runs(runs: List[Dict[str, Any]]) -> str:
+    """``ducta stream status``: each run from its journal, newest first per pipeline."""
+    dot = _glyph("·", "-")
+    lines: List[str] = []
+    for run in runs:
+        status = str(run.get("status") or "unknown")
+        mark = (
+            _glyph("●", "*")
+            if status == "running"
+            else ("!" if status in ("failed", "error", "partial_failure", "interrupted") else " ")
+        )
+        started = str(run.get("started_at") or "-")[:19].replace("T", " ")
+        ended = str(run.get("ended_at") or "")[:19].replace("T", " ")
+        where = (
+            f"pid {run.get('pid')} on {run.get('host')}"
+            if status == "running"
+            else (f"ended {ended} UTC" if ended else "")
+        )
+        if lines:
+            lines.append("")
+        lines.append(
+            f"{mark} {run.get('pipeline')} {dot} {status} {dot} run "
+            f"{str(run.get('run_id') or '')[:8]} {dot} started {started} UTC"
+            + (f" {dot} {where}" if where else "")
+        )
+        if run.get("error"):
+            lines.append(f"  ! {run['error']}")
+        outcome = run.get("outcome") or {}
+        totals = run.get("node_totals") or {}
+        rows = []
+        for node in run.get("nodes") or sorted(totals):
+            t = totals.get(node) or {}
+            state = (outcome.get(node) or {}).get("state") or (
+                "running" if status == "running" else "-"
+            )
+            rows.append(
+                [
+                    str(node),
+                    f"{int(t.get('batches') or 0):,}",
+                    f"{int(t.get('rows_in') or 0):,}",
+                    str(state),
+                ]
+            )
+        if rows:
+            lines += _table(["NODE", "BATCHES", "ROWS IN", "STATE"], rows, right=(1, 2))
+    return "\n".join(lines)
+
+
 def report_interval() -> float:
     raw = os.environ.get(REPORT_SECONDS_ENV)
     try:

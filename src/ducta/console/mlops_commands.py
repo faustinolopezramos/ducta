@@ -487,6 +487,30 @@ def search_winner(
     return pick(found, key=lambda item: item[2])
 
 
+def production_score(
+    name: str,
+    metric: str,
+    env: Optional[str] = None,
+    pipeline_name: Optional[str] = None,
+) -> Optional[Tuple[int, float]]:
+    """``(version, score)`` of *name*'s version in Production, or None (none, or no score)."""
+    from ducta.mlrun.search import validation_metric_name
+
+    try:
+        registry = _build_registry(_build_storage(_resolve_storage_path(None, env, pipeline_name)))
+        for v in registry.list_model_versions_lite(name):
+            if str(v.get("stage") or "").lower() != "production":
+                continue
+            metrics = registry.get_model_version(name, int(v["version"])).metadata.metrics or {}
+            for key in (validation_metric_name(metric), metric):
+                if isinstance(metrics.get(key), (int, float)):
+                    return int(v["version"]), float(metrics[key])
+            return None
+    except Exception:  # noqa: BLE001 — a courtesy: the search's outcome stands without it
+        return None
+    return None
+
+
 def model_list(
     storage_path: Optional[str],
     env: Optional[str] = None,

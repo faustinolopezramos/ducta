@@ -432,7 +432,9 @@ class GlobalConfigSchema(BaseModel):
     )
     fail_on_error: Optional[bool] = Field(
         default=None,
-        description="Whether a failed dataset write aborts the node (default true).",
+        description="Whether a failed dataset write aborts the node, and a stream node that "
+        "failed for good stops the whole stream (exit 4) instead of leaving the other nodes "
+        "running (default true).",
     )
     metadata: Optional[Dict[str, Any]] = Field(
         default=None,

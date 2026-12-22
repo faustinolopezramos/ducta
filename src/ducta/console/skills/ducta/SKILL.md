@@ -1,6 +1,6 @@
 ---
 name: ducta
-description: Install, configure, run and troubleshoot Ducta, the configuration-as-code data-pipeline framework (batch, streaming, ML and hybrid pipelines on Spark or pandas). Use when the project has a ducta.yaml (or ducta.toml / ducta.json), a catalog file or catalog/, or pipelines/*.yaml, when the user mentions Ducta or the ducta CLI, or wants to create or fix medallion (bronze/silver/gold) pipelines, catalog datasets, ingestion sources, data quality checks and gates, MLOps training and model serving, streaming jobs, run certificates, or the Ducta web UI and server.
+description: Install, configure, run and troubleshoot Ducta, the configuration-as-code data-pipeline framework (batch, streaming, ML and hybrid pipelines on Spark or pandas). Use when the project has a ducta.yaml (or ducta.toml / ducta.json), a catalog file or catalog/, or pipelines/*.yaml, when the user mentions Ducta or the ducta CLI, or wants to create or fix medallion (bronze/silver/gold) pipelines, catalog datasets, ingestion sources, data quality checks and gates, MLOps training and model serving, streaming jobs, or run certificates.
 license: Apache-2.0
 compatibility: Requires the ducta CLI (pip install ducta; Python 3.11-3.15). Works with any agent that can read files and run shell commands.
 metadata:
@@ -110,10 +110,8 @@ profile, environments) to copy patterns from.
 
 ### Create a project
 
-1. Pick a starting point: `ducta template --list-templates` (runnable examples:
-   `medallion_basic`, `streaming_basic`, `ml_basic`, `ml_scoring`, `hybrid_basic`)
-   or `ducta init project --name NAME --type batch|ml|streaming|hybrid` (the layout a
-   larger project grows into).
+1. Pick a starting point: `ducta init project --name NAME --type
+   batch|ml|ml-scoring|streaming|hybrid` (each runs as generated).
 2. `cd` into it and run `ducta config validate --env dev --output-format json`.
 3. Run the sample: `ducta start --env dev --pipeline etl` (template) and show the user
    what was written.

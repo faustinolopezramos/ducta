@@ -31,7 +31,7 @@ mistake with its file and line.
    * - ``pipelines/<name>.yaml``
      - One pipeline — the file name is the pipeline name — and its nodes.
 
-``ducta init project --name my_project`` (or ``ducta template``) generates a
+``ducta init project --name my_project`` generates a
 complete project; the sections below explain each file. A large project splits
 its catalog by layer (``catalog/bronze.yaml``, ``catalog/silver.yaml``, …) and
 keeps its quality profiles in ``quality/profiles.yaml`` and, when a pipeline's checks
@@ -61,7 +61,8 @@ Ducta accepts more than most projects need. Start here, and reach for the rest
    ``quality/pipelines/<pipeline>.yaml`` once they outgrow it (one place per node).
 5. **Keep differences in** ``environments``, as dotted overrides of what changes.
 6. **Check before running**: ``ducta check``, then ``ducta config show`` (``--ml``,
-   ``--quality``) and ``ducta config explain`` to see what will happen and why.
+   ``--quality``), ``ducta config explain`` and ``ducta config graph`` to see what will
+   happen and why.
 
 Advanced, and fine to ignore at first: TOML/JSON files, ``templates``/``extends``,
 ``defaults`` by glob, node templates, the settings under **Advanced**, and
@@ -222,12 +223,7 @@ ducta.yaml
        ``defaults.catalog`` (``{glob: dataset keys}``), ``defaults.node``,
        ``defaults.stream``. Precedence: project < pipeline < node < environment.
    * - ``governance``
-     - ``protected_environments`` (default ``[prod, production]``): the platform
-       decides who may run there (in ducta-server, the ``pipeline.execute.protected``
-       permission). It adds to the
-       server's ``DUCTA_PROTECTED_ENVIRONMENTS`` (default ``prod,production``),
-       which a project cannot lower. A name is compared as the configuration reads
-       it: ``PROD`` and ``Production`` are ``prod``. ``warnings`` (each on by
+     - ``warnings`` (each on by
        default; ``ducta check`` sums them up per kind and the web app's Problems panel
        lists each, neither fails on them): ``missing_owner`` — pipelines, and datasets that leave their
        pipeline (read by another one, or by none in the project), without
@@ -236,22 +232,36 @@ ducta.yaml
        state (its ``schema`` or its contract's ``expected_columns``; a misspelt name
        masks nothing), and a dataset built from personal data that lists no ``pii``
        of its own (``pii: []`` says it keeps none).
-   * - ``alerts``, ``sentinel``, ``ai``
-     - The platform's sections — see :ref:`alerts`. Ducta keeps them in the file and
+   * - ``server``
+     - The platform's settings — see :ref:`alerts`. Ducta keeps them in the file and
        does not read them.
    * - ``description``, ``metadata``
      - Documentation for people; the project's ``metadata`` is free-form.
 
 .. _alerts:
 
-The platform's sections: ``alerts``, ``sentinel``, ``ai``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The platform's settings: ``server``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Who hears about a run (``alerts``), what Ducta Sentinel may do on its own
-(``sentinel``) and what the AI features may do with the project (``ai``) are decided
-by the platform that runs Ducta, ducta-server, which validates and documents them
-(ducta-server's ``docs/project_sections.md``). Ducta keeps the three sections as written
-and never reads them: ``ducta start`` sends no alert and calls no model.
+Who hears about a run (``server.alerts``), what Ducta Sentinel may do on its own
+(``server.sentinel``), what the AI features may do with the project (``server.ai``)
+and which environments only some users may run (``server.protected_environments``)
+are decided by the platform that runs Ducta, ducta-server, which validates and
+documents them (ducta-server's ``docs/project_sections.md``). Ducta keeps the
+``server`` block as written and never reads it: ``ducta start`` sends no alert, calls
+no model and runs in whatever environment it is given.
+
+.. code-block:: yaml
+
+   server:
+     protected_environments: [prod, staging]
+     alerts:
+       - when: [failure]
+         channels: [{type: slack, webhook_env: SLACK_WEBHOOK_URL}]
+
+Before 0.4.0 these were root keys (``alerts``, ``sentinel``, ``ai``) and
+``governance.protected_environments``; written there, the project does not load and
+the error says where each one moved.
 
 Settings
 ~~~~~~~~
@@ -302,7 +312,9 @@ Settings
    * - ``fail_on_error``
      - ``true`` (default): a dataset the node could not write fails the node.
        ``false``: the error is logged, the node carries on, and the certificate
-       records an evidence gap for each output that was not written.
+       records an evidence gap for each output that was not written. In a stream,
+       ``true`` also stops every query when one node fails for good (exit 4, certificate
+       ``failed``); ``false`` keeps the other nodes running until Ctrl+C.
 
 **Advanced** — leave them out until a project needs them; the defaults are meant to be right:
 
@@ -999,7 +1011,9 @@ Pipeline keys
      - ``true`` (default): runs need ``--start-date``/``--end-date``. Set
        ``false`` for pipelines that always process everything.
    * - ``depends_on``
-     - Pipelines to run before this one, as a chain. With
+     - Pipelines to run before this one, as a chain. Rarely needed: a pipeline that
+       reads a dataset another pipeline writes runs it first without it (see
+       `What waits for what`_); declare one only for an order no dataset shows. With
        ``reuse_if_materialized: true`` an upstream whose outputs already exist
        for the same inputs is skipped. A chain checks every pipeline's
        ``requires_dates`` before the first one runs: without dates it stops at
@@ -1034,7 +1048,8 @@ Node keys
        datasets, the same result is written to each (e.g. a Delta table and a
        CSV extract).
    * - ``after``
-     - Nodes to run first when no dataset connects them.
+     - Nodes to run first when no dataset connects them (a node reading what another
+       writes runs after it without it).
    * - ``quality``
      - Checks on the node's output and the gate that judges them.
    * - ``input_checks``
@@ -1181,6 +1196,7 @@ the node reads everything.
 
          [nodes.clean_events]
          kind = "stream"
+         run = "pipelines.transforms:clean_events"
 
          [nodes.clean_events.stream.input]
          format = "file_stream"
@@ -1190,11 +1206,7 @@ the node reads everything.
          [nodes.clean_events.stream.input.options]
          path = "${paths.input}/events"
 
-         [nodes.clean_events.stream.transform]
-         key = "clean_events"
-         module = "pipelines.transforms"
-
-         [nodes.clean_events.stream.transform.params]
+         [nodes.clean_events.stream.params]
          min_amount = 0.0
 
          [nodes.clean_events.stream.output]
@@ -1217,16 +1229,14 @@ the node reads everything.
          nodes:
            clean_events:
              kind: stream                          # Structured Streaming
+             run: pipelines.transforms:clean_events  # fn(df) or fn(df, params)
              stream:
                input:
                  format: file_stream
                  file_format: json
                  options: {path: "${paths.input}/events"}
                  schema: event_id STRING, amount DOUBLE, ts TIMESTAMP
-               transform:                          # a registered transform, with parameters
-                 key: clean_events
-                 module: pipelines.transforms
-                 params: {min_amount: 0.0}
+               params: {min_amount: 0.0}           # the function's params
                output:
                  format: parquet
                  path: ${paths.output}/${env}/silver/events
@@ -1246,6 +1256,7 @@ the node reads everything.
            "nodes": {
              "clean_events": {
                "kind": "stream",
+               "run": "pipelines.transforms:clean_events",
                "stream": {
                  "input": {
                    "format": "file_stream",
@@ -1255,12 +1266,8 @@ the node reads everything.
                    },
                    "schema": "event_id STRING, amount DOUBLE, ts TIMESTAMP"
                  },
-                 "transform": {
-                   "key": "clean_events",
-                   "module": "pipelines.transforms",
-                   "params": {
-                     "min_amount": 0.0
-                   }
+                 "params": {
+                   "min_amount": 0.0
                  },
                  "output": {
                    "format": "parquet",
@@ -1277,7 +1284,8 @@ the node reads everything.
          }
 
 Each kind accepts only its own keys: an ``ingest`` node with ``run:`` is an
-error. A stream node is closed too: how it runs (``checkpoint_location``,
+error. A stream node's ``run`` (or a registered ``stream.transform: {key, module,
+params}``, not both) is applied to each micro-batch. A stream node is closed too: how it runs (``checkpoint_location``,
 ``trigger``, ``output_mode``, ``query_name``, ``watermark``) goes in its
 ``streaming:`` block, and the same key placed beside ``input`` or inside
 ``output`` is an error that says so — the engine never read it there.
@@ -1442,6 +1450,51 @@ Each says what is at the other end of the connection::
 
 A stream node writes through ``stream.output``: ``outputs:`` on a stream node is
 an error.
+
+What waits for what
+^^^^^^^^^^^^^^^^^^^
+
+Ducta deduces the order from the datasets, so ``after`` and ``depends_on`` are for
+an order no dataset shows:
+
+* **Nodes of one pipeline**: a node that reads a dataset another node of its pipeline
+  writes runs after it. For a stream that means its named ``input`` and its
+  ``lookups``: it starts once the node writing them has (a batch node of a ``hybrid``
+  pipeline, or another stream).
+* **Pipelines**: a pipeline that reads a dataset another pipeline writes waits for it,
+  so ``ducta start --pipeline`` runs that pipeline first — a stream's ``lookups``
+  included: the pipeline building its dimensions runs before it.
+* **Except what a stream writes**: a stream never completes, so a pipeline reading what
+  a stream of another pipeline writes does not run it first; it reads what has landed.
+* **Paths connect nothing**: two streams sharing a path (one writes it, the other reads
+  it, each by a ``path`` of its own) are not connected. Name the dataset in the catalog
+  and write and read it by that name.
+
+``ducta config graph`` prints every edge and why it is there, declared, deduced from
+datasets, or both; with ``--pipeline`` also what ``ducta start`` runs, in order
+(``--output-format json`` for tools):
+
+.. code-block:: text
+
+   orders.realtime_stream
+     runs after  silver.dimensions  (deduced from silver.dimensions.customers, silver.dimensions.products)
+     · bronze_ingest_orders_stream
+     · silver_orders_enriched
+         after bronze_ingest_orders_stream  (deduced from bronze.orders.stream)
+
+   `ducta start --pipeline orders.realtime_stream` runs: bronze.dimensions → silver.dimensions → orders.realtime_stream
+
+``ducta check`` says what the files need not say, and what they say that the data does
+not back (``Dependencies:`` lines; ``source: graph`` in ``--output-format json``):
+
+* an ``after`` or ``depends_on`` the data already implies — a note: it can go;
+* a ``depends_on`` with no dataset behind it — a warning: keep it if the order is meant;
+* a pipeline reading what a stream of another pipeline writes — a note: it is not run first;
+* a stream reading the path another stream writes by a path of its own — a warning:
+  name the dataset.
+
+Pipelines that wait for each other in a loop, through ``depends_on`` or through the
+datasets they read and write, are an error when the project loads.
 
 .. _defaults-templates:
 
@@ -2502,8 +2555,8 @@ The project file follows the same rule:
 
 What changes from one to the next is only syntax:
 
-* **Comments** exist in YAML and TOML (``#``), not in JSON. ``ducta template
-  --format toml|json`` and ``ducta config convert`` write no comments, so a
+* **Comments** exist in YAML and TOML (``#``), not in JSON. ``ducta init
+  project --format toml|json`` and ``ducta config convert`` write no comments, so a
   project that is explained in its comments is best kept in YAML.
 * **Editor schema.** YAML names it in a ``# yaml-language-server: $schema=``
   comment, TOML in a ``#:schema`` comment, JSON in a top-level ``"$schema"`` key.
@@ -2524,7 +2577,7 @@ from one to another:
    cp -r pipelines/*.py ../orders-toml/pipelines/        # your Python and data are not copied
    cd ../orders-toml && ducta config validate
 
-``ducta template --format toml|json`` writes a template in that format, and
+``ducta init project --format toml|json`` writes a new project in that format, and
 ``ducta config convert`` rewrites an existing project (see below). Converted
 files carry no comments.
 
@@ -2549,6 +2602,11 @@ function** — ``inputs: {raw_dat: …}`` for ``def clean(raw_data, …)`` — w
 otherwise fail only when the node runs, after the nodes before it had already
 written their output.
 
+It also warns, without failing, about what the run would trip on: a local source
+file a node reads that no node writes and that is not there yet (the run would skip
+that node and the ones after it), and a project that runs on Spark where PySpark is
+not installed (``ducta start`` then stops before running anything).
+
 To see what a project resolves to, and why:
 
 .. code-block:: bash
@@ -2558,6 +2616,7 @@ To see what a project resolves to, and why:
    ducta config show --engine --format json      # the five documents the engine reads
    ducta config explain settings.max_parallel_nodes --env prod
    ducta config diff dev prod                    # every value that differs
+   ducta config graph --pipeline etl             # what waits for what, and why
    ducta config convert --to toml --out ../proj-toml
 
 ``explain`` follows one value through the file, the template it extends,

@@ -248,21 +248,6 @@ class ConnectionManager:
         """List all configured sources."""
         return list(self.sources.keys())
 
-    def get_source_info(self, source_name: str) -> Dict[str, Any]:
-        """Get information about a source (without credentials)."""
-        if source_name not in self.sources:
-            raise ValueError(f"Source '{source_name}' not found")
-
-        source_config = self.sources[source_name]
-        return {
-            "name": source_name,
-            "type": source_config.get("type"),
-            "host": source_config.get("host"),
-            "port": source_config.get("port"),
-            "database": source_config.get("database"),
-            "description": source_config.get("description", ""),
-        }
-
 
 class Connection:
     """Wrapper for a JDBC connection with Spark-ready properties."""

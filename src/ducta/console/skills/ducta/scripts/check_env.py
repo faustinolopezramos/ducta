@@ -169,7 +169,7 @@ PROJECT_SUFFIXES = (".yaml", ".yml", ".toml", ".json")
 def _project(start: Path) -> Optional[str]:
     """The nearest folder at or above *start* with a ``ducta.*`` project file.
 
-    Only ``ducta.yaml`` was looked for: a project made with ``ducta init --format toml``
+    Only ``ducta.yaml`` was looked for: a project made with ``ducta init project --format toml``
     (or ``json``) had no ``project_root``.
     """
     for folder in (start, *start.parents):

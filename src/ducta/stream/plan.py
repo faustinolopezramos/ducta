@@ -40,9 +40,9 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from ducta.stream.checkpoints import CheckpointManager
 from ducta.stream.constants import DEFAULT_STREAMING_CONFIG
-from ducta.stream.context_utils import get_context_value
+from ducta.stream.context_utils import configured_transform_modules, get_context_value
 from ducta.stream.exceptions import StreamingError
-from ducta.stream.query_manager import TransformationRegistry, single_spec
+from ducta.stream.query_manager import TransformationRegistry, register_entry_point, single_spec
 from ducta.stream.readers import file_stream_schema_problem
 from ducta.stream.validators import StreamingValidator
 
@@ -388,9 +388,7 @@ def plan_pipeline(
     # Transforms: global modules, then each node's own, into one scratch registry.
     registry = TransformationRegistry()
     global_config = get_context_value(context, "global_config", {}) or {}
-    modules = list(extra_transform_modules)
-    configured = global_config.get("streaming_transform_modules") or []
-    modules += [configured] if isinstance(configured, str) else list(configured)
+    modules = list(extra_transform_modules) + configured_transform_modules(context)
     for cfg in node_configs:
         function = cfg.get("function")
         if isinstance(function, dict) and function.get("module"):
@@ -420,13 +418,23 @@ def plan_pipeline(
             node.issues.append(Issue(ERROR, e.message))
 
         if node.transform and node.transform not in registered:
+            problem = register_entry_point(registry, node.transform)
+            if problem:
+                module_problems[node.transform] = problem
+            registered = set(registry.list_transformations())
+        if node.transform and node.transform not in registered:
             module = (
                 (cfg.get("function") or {}).get("module")
                 if isinstance(cfg.get("function"), dict)
                 else None
             )
             why = f" ({module} {module_problems[module]})" if module in module_problems else ""
-            node.issues.append(Issue(ERROR, f"transform '{node.transform}' is not registered{why}"))
+            if node.transform in module_problems:  # `run: module:function`
+                node.issues.append(Issue(ERROR, module_problems[node.transform]))
+            else:
+                node.issues.append(
+                    Issue(ERROR, f"transform '{node.transform}' is not registered{why}")
+                )
 
         streaming = cfg.get("streaming") or {}
         stateful = bool(streaming.get("watermark")) or str(

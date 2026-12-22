@@ -270,7 +270,7 @@ class TestLoadProject:
         import ducta
         from ducta.setting.exceptions import ConfigurationError
 
-        with pytest.raises(ConfigurationError, match="ducta template"):
+        with pytest.raises(ConfigurationError, match="ducta init project"):
             ducta.load_project(tmp_path)
 
 

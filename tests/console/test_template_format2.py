@@ -151,12 +151,15 @@ def test_run_output_is_not_committed(tmp_path):
 
 
 @pytest.mark.parametrize("kind", _KINDS)
-def test_no_marker_is_left_and_arrow_is_off_for_jdk_21(tmp_path, kind):
+def test_no_marker_is_left_and_arrow_stays_on(tmp_path, kind):
+    """Arrow is on (PySpark 4 runs it on JDK 21); the comment says when to turn it off,
+    and `runtime_check` warns on PySpark 3.5 with Java 21 (UX/DX review 2026-12-17)."""
     root = _generate(tmp_path, kind)
     for path in list(root.glob("*.yaml")) + list((root / "pipelines").glob("*.yaml")):
         assert "@@" not in path.read_text(), path.name
+    assert "arrow.pyspark.enabled" in (root / "ducta.yaml").read_text()  # the comment
     spark = compile_project(validate_project(root, "dev"))["global_config"]["spark_config"]
-    assert spark["spark.sql.execution.arrow.pyspark.enabled"] == "false"
+    assert "spark.sql.execution.arrow.pyspark.enabled" not in spark
     # Same results on every machine: the time-zone warning does not fire on a new project.
     assert spark["spark.sql.session.timeZone"] == "UTC"
 

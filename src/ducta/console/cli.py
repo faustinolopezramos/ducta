@@ -20,7 +20,6 @@ SPDX-License-Identifier: Apache-2.0
 
 import argparse
 import os
-import re
 import signal
 import sys
 import threading
@@ -30,7 +29,7 @@ from typing import Any, List, Optional
 
 from loguru import logger
 
-from ducta.console import execution, template
+from ducta.console import execution
 from ducta.console.commands import ExecutionCommands, QualityCommands, handle_config
 from ducta.console.core import (
     ExitCode,
@@ -64,11 +63,6 @@ def validate_stream_status_arguments(args: argparse.Namespace) -> None:
         validate_enum_field(fmt, ["table", "json"], "format")
 
 
-def validate_stream_stop_arguments(args: argparse.Namespace) -> None:
-    timeout = getattr(args, "timeout", 60)
-    validate_positive_number(timeout, max_val=3600, field_name="Timeout")
-
-
 def validate_start_arguments(args: argparse.Namespace) -> None:
     validate_required_field(args.env, "env")
     if not args.pipeline:
@@ -90,23 +84,6 @@ def validate_start_arguments(args: argparse.Namespace) -> None:
 
 
 validate_run_arguments = validate_start_arguments
-
-
-def validate_template_arguments(args: argparse.Namespace) -> None:
-    if getattr(args, "list_templates", False):
-        return
-    if not getattr(args, "template", None):
-        raise ValidationError("--template is required for template generation")
-    if not getattr(args, "project_name", None):
-        raise ValidationError("--project-name is required for template generation")
-    if not re.match(r"^[a-zA-Z0-9_-]+$", args.project_name):
-        raise ValidationError(
-            "Project name must contain only alphanumeric characters, underscores, or hyphens"
-        )
-    if getattr(args, "output_path", None):
-        output = Path(args.output_path)
-        if output.exists() and any(output.iterdir()):
-            raise ValidationError(f"Output path '{output}' already exists and is not empty")
 
 
 def validate_config_arguments(args: argparse.Namespace) -> None:
@@ -155,13 +132,12 @@ def validate_init_arguments(args: argparse.Namespace) -> None:
         raise ValidationError("An init subcommand is required (e.g., project, ingestion)")
 
 
-#: Subcommands that keep no log file: ``template`` runs before its project
-#: exists; ``skill`` records nothing; ``ai``/``ui``/``server`` only say they moved.
-_PROJECTLESS_SUBCOMMANDS = frozenset({"template", "skill", "ai", "ui", "server"})
+#: Subcommands that keep no log file: ``skill`` records nothing.
+_PROJECTLESS_SUBCOMMANDS = frozenset({"skill"})
 
 
 def _is_projectless(parsed_args: argparse.Namespace) -> bool:
-    """``template`` and ``init project`` run before the project they create exists."""
+    """``init project`` runs before the project it creates exists."""
     if parsed_args.subcommand in _PROJECTLESS_SUBCOMMANDS:
         return True
     return (
@@ -376,20 +352,16 @@ class UnifiedCLI:
         return {
             "start": (validate_start_arguments, lambda a: ExecutionCommands().handle_start(a)),
             "stream": (None, self._handle_stream_command),
-            "template": (validate_template_arguments, self._handle_template_command),
             "config": (validate_config_arguments, lambda a: handle_config(a)),
             # Shortcuts: their parser sets `config_command`, so they are the config commands.
             "list": (None, lambda a: handle_config(a)),
             "check": (None, lambda a: handle_config(a)),
-            "ui": (None, self._handle_moved_command),
-            "server": (None, self._handle_moved_command),
             "quality": (validate_quality_arguments, lambda a: QualityCommands.handle(a)),
             "experiment": (validate_experiment_arguments, self._handle_experiment_command),
             "model": (validate_model_arguments, self._handle_model_command),
             "init": (validate_init_arguments, self._handle_init_command),
             "certify": (None, self._handle_certify_command),
             "profile": (validate_profile_arguments, self._handle_profile_command),
-            "ai": (None, self._handle_moved_command),
             "skill": (None, self._handle_skill_command),
         }
 
@@ -553,14 +525,8 @@ class UnifiedCLI:
                     execution_id=getattr(parsed_args, "execution_id", None),
                     format_type=getattr(parsed_args, "format", "table"),
                     env=getattr(parsed_args, "env", "base") or "base",
-                )
-            elif stream_cmd == "stop":
-                validate_stream_stop_arguments(parsed_args)
-                return execution.stop_streaming_pipeline_cli(
-                    config=getattr(parsed_args, "config", None),
-                    execution_id=parsed_args.execution_id,
-                    timeout=getattr(parsed_args, "timeout", 60),
-                    env=getattr(parsed_args, "env", "base") or "base",
+                    pipeline=getattr(parsed_args, "pipeline", None),
+                    limit=int(getattr(parsed_args, "limit", 5) or 5),
                 )
             else:
                 logger.error("Unknown stream command: {}", stream_cmd)
@@ -571,21 +537,6 @@ class UnifiedCLI:
         except Exception as e:  # noqa: BLE001 — logged: the CLI reports it instead of a traceback
             logger.error("Unexpected error in streaming logic: {}", e)
             return ExitCode.GENERAL_ERROR.value
-
-    def _handle_moved_command(self, parsed_args: argparse.Namespace) -> int:
-        """``ducta ai``, ``ducta ui`` and ``ducta server`` moved to ducta-server in 0.4.0."""
-        name = parsed_args.subcommand
-        rest = " ".join(getattr(parsed_args, "moved_args", None) or [])
-        command = f"ducta-server {rest}" if name == "ai" else f"ducta-server {name} {rest}"
-        logger.error(
-            "`ducta {}` moved to ducta-server, a separate package: pip install ducta-server, then {}",
-            name,
-            command.strip(),
-        )
-        return ExitCode.DEPENDENCY_ERROR.value
-
-    def _handle_template_command(self, parsed_args: argparse.Namespace) -> int:
-        return template.handle_template_command(parsed_args)
 
     def _handle_init_command(self, parsed_args: argparse.Namespace) -> int:
         from ducta.console.commands.ingestion_cmds import InitCommands

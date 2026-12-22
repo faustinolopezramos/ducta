@@ -18,9 +18,9 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 
 Governance advice ``ducta check`` lists: missing owners and contracts, and PII that
-protects nothing. ``governance.protected_environments`` is validated with the project but
-enforced by the platform (ducta-server's ``engine/protection.py``): the engine runs
-wherever its caller says.
+protects nothing. Which environments are protected is the platform's
+(``server.protected_environments``, read by ducta-server): the engine runs wherever its
+caller says.
 """
 
 from __future__ import annotations

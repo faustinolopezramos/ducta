@@ -76,7 +76,7 @@ Set under `settings:` in `ducta.yaml` (compiled into `global_config`):
 
 ### Datasets
 *   **Reading**: `format` (CSV, Parquet, Delta, JSON, XML, ORC, Avro, Query, …), `path`, `options`, `schema` (DDL), `read: {version | timestamp}` (Delta time travel), and `incremental: {column: <date column>}` — read only rows with that column between the run's `start_date` and `end_date` (pushed down to the source) and fingerprint only that window.
-*   **Writing**: `write: {mode, merge, partition, options, overwrite_strategy, …}`, with `mode` one of overwrite, append, ignore, error, merge. A dataset named `schema.sub_folder.table_name` without a `path` is written to `<paths.output>/<env>/<schema>/<sub_folder>/<table_name>`.
+*   **Writing**: `write: {mode, merge, partition, options, overwrite_strategy, …}`, with `mode` one of overwrite, append, ignore, error, merge. A dataset named `schema.sub_folder.table_name` without a `path` is written to `<paths.output>/<env>/<schema>/<sub_folder>/<table_name>`. `dataset_location(context, name, env)` (`output/paths.py`) returns the `(path, format)` a run in that environment reads or writes for a catalog name — the declared path, or that conventional one; the path is None for a table.
 
 ```yaml
 # catalog.yaml

@@ -51,7 +51,7 @@ class HybridBasicTemplate(BaseTemplate):
         pipeline = self.DEFAULT_PIPELINE
         return [
             "# Run the batch phase, then the stream, to completion",
-            f"ducta start -e dev -p {pipeline} --mode sync",
+            f"ducta start -e dev -p {pipeline}",
             "",
             "# Check the project without running it (no Spark)",
             "ducta check -e dev",
@@ -78,10 +78,7 @@ settings:
   fail_on_error: true
   # off | record | required | signed: what a run can prove about itself.
   evidence_level: @@EVIDENCE@@
-@@SPARK@@  # Imported before any stream starts, so the transform is registered by the
-  # time the node that names it is built.
-  streaming_transform_modules: [pipelines.orders]
-  max_streaming_pipelines: 5
+@@SPARK@@  max_streaming_pipelines: 5
 
 # Values a dataset or node gets unless it sets its own.
 defaults:
@@ -105,8 +102,8 @@ metadata:
         return """\
 # yaml-language-server: $schema=.ducta/schema/catalog.json
 #
-# The batch side's datasets. The stream node's source and sink are inline in
-# pipelines/orders.yaml; its output is not a catalog dataset.
+# The batch side's datasets and the table the stream writes. The watched order
+# folder stays inline in pipelines/orders.yaml: no other node reads it.
 
 products:
   description: Product dimension (reference data, updated by batch)
@@ -121,6 +118,13 @@ products:
 
 silver.shop.products:
   description: Clean product dimension, the static side of the stream join
+  metadata: {owner: data-team}      # who answers for this table
+
+gold.shop.orders_enriched:
+  description: Each order with its product and revenue (written by the stream)
+  format: parquet
+  path: ${paths.output}/${env}/gold/shop/orders_enriched
+  metadata: {owner: data-team}
 """
 
     def pipeline_yamls(self) -> Dict[str, str]:
@@ -129,12 +133,13 @@ silver.shop.products:
 # yaml-language-server: $schema=../.ducta/schema/pipeline.json
 #
 # `type: hybrid`: the batch node runs to the end first, then the query starts.
-# If the batch phase fails or a gate blocks it, no query starts. A stream node
-# says what it waits for with `after:` (its input is inline, so Ducta cannot
-# infer the order from a dataset).
+# If the batch phase fails or a gate blocks it, no query starts. The stream
+# reads silver.shop.products through `lookups`, so Ducta knows it needs
+# build_products first (`ducta config graph` shows it).
 description: "Hybrid: build the product dimension (batch), then enrich orders (stream)"
 type: hybrid
 requires_dates: false
+metadata: {owner: data-team}  # who answers for this pipeline
 
 nodes:
   # -- batch phase ----------------------------------------------------------
@@ -154,6 +159,7 @@ nodes:
   enrich_orders:
     description: "Join each order with its product and compute the revenue"
     kind: stream
+    run: pipelines.orders:enrich_orders
     stream:
       input:
         format: file_stream
@@ -168,12 +174,8 @@ nodes:
       # params.products ({dataset, format, path}) and reads it with read_lookup.
       lookups:
         products: silver.shop.products
-      transform: {key: enrich_orders, module: pipelines.orders}
-      output:
-        format: parquet
-        path: ${paths.output}/${env}/gold/shop/orders_enriched
+      output: gold.shop.orders_enriched
       streaming:
-        checkpoint_location: ${paths.output}/${env}/_ckpt
         output_mode: append
         # Processes what is there and stops, so the whole pipeline finishes and
         # can run in CI. Use `10s` to keep the query running instead.
@@ -217,8 +219,6 @@ from loguru import logger
 
 def build_products(
     products_raw: Any,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
 ) -> Any:
     """Drop repeated products so the join below matches each order exactly once."""
     cleaned = products_raw.dropDuplicates(["product_id"])
@@ -247,12 +247,6 @@ def enrich_orders(df: Any, params: Optional[Dict[str, Any]] = None) -> Any:
         .withColumn("revenue", F.round(F.col("quantity") * F.col("unit_price"), 2))
         .select("order_id", "product_id", "category", "quantity", "revenue", "ts")
     )
-
-
-def register_transforms(registry: Any) -> None:
-    """Called by Ducta before the pipeline starts: maps the name a node uses to the function."""
-    registry.register("enrich_orders", enrich_orders)
-    logger.info("Registered streaming transforms: enrich_orders")
 '''
 
     def readme(self) -> str:
@@ -266,7 +260,7 @@ in one execution.
 
 ```bash
 pip install -r requirements.txt
-ducta start --env dev --pipeline orders --mode sync
+ducta start -e dev -p orders
 ```
 
 `type: hybrid` runs the batch phase to the end first (with its quality gate),
@@ -297,7 +291,7 @@ completes. Inside a `type: hybrid` pipeline, a stream can depend on batch nodes.
 ## Keep the query running
 
 Replace `trigger: available_now` with `trigger: 10s` in `pipelines/orders.yaml`,
-start it with `ducta stream run --pipeline orders --env dev`, and drop another
+start it with `ducta start -e dev -p orders`, and drop another
 `.json` file into `data/orders/` to watch it picked up.
 
 ## Switching the source to Kafka

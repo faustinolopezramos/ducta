@@ -781,7 +781,7 @@ class ModelRegistry:
                     f"(superseded by v{version} promotion)"
                 )
 
-            logger.info(f"Model {name} v{version} promoted to {stage.value}")
+            logger.debug(f"Model {name} v{version} promoted to {stage.value}")
 
             audit_details: Dict[str, Any] = {
                 "old_stage": old_stage.value,

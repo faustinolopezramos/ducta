@@ -18,7 +18,7 @@ under the License.
 SPDX-License-Identifier: Apache-2.0
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger  # type: ignore
 
@@ -115,15 +115,54 @@ def _is_inline_connector_config(keys: Dict[Any, Any]) -> bool:
     return "format" in markers and len(markers) > 1
 
 
+def is_streaming_node(node_config: Dict[str, Any]) -> bool:
+    """Whether a compiled node is a stream (``kind: stream``)."""
+    return str((node_config or {}).get("type") or "").lower() == "streaming"
+
+
+def _named_dataset(spec: Any) -> Optional[str]:
+    """The catalog dataset an inline source or sink stands for.
+
+    The loader compiles a stream's ``input: silver.x`` (and ``output``) to the
+    connector config the engine reads, keeping the name under ``dataset``."""
+    if isinstance(spec, dict) and "format" in spec:
+        named = spec.get("dataset")
+        if isinstance(named, str) and named.strip():
+            return named.strip()
+    return None
+
+
+def stream_lookups(node_config: Dict[str, Any]) -> List[str]:
+    """The datasets a stream joins with (``stream.lookups``), which the loader puts in
+    its transform's params with their names."""
+    if not is_streaming_node(node_config):
+        return []
+    function = (node_config or {}).get("function")
+    params = function.get("params") if isinstance(function, dict) else None
+    if not isinstance(params, dict):
+        return []
+    return [name for name in (_named_dataset(v) for v in params.values()) if name]
+
+
 def extract_input_keys(node_config: Dict[str, Any], *, node: str = "?") -> List[str]:
-    """Return the dataset keys a node consumes."""
+    """Return the dataset keys a node consumes: its inputs, or a stream's named
+    input and lookups."""
     keys = (node_config or {}).get("input")
-    return _normalize_dataset_keys(keys, node=node, field="input")
+    named = _named_dataset(keys)
+    if named is not None:
+        found = [named]
+    else:
+        found = _normalize_dataset_keys(keys, node=node, field="input")
+    return list(dict.fromkeys([*found, *stream_lookups(node_config)]))
 
 
 def extract_output_keys(node_config: Dict[str, Any], *, node: str = "?") -> List[str]:
-    """Return the dataset keys a node produces (``output``), pure and non-raising."""
+    """Return the dataset keys a node produces (``output``, or a stream's named
+    sink), pure and non-raising."""
     keys = (node_config or {}).get("output")
+    named = _named_dataset(keys)
+    if named is not None:
+        return [named]
     return _normalize_dataset_keys(keys, node=node, field="output")
 
 
@@ -256,40 +295,70 @@ def _warn_on_mismatch(node: str, explicit: List[str], inferred: List[str]) -> No
         )
 
 
+def infer_pipeline_edges(
+    pipelines_config: Dict[str, Any],
+    nodes_config: Dict[str, Dict[str, Any]],
+) -> Dict[str, List[Tuple[str, str, bool]]]:
+    """Every dataset that crosses from one pipeline to another, per reading pipeline:
+    ``(producer pipeline, dataset, live)``.
+
+    ``live`` is true when a stream writes the dataset: a stream never completes, so
+    a pipeline reading what it writes does not wait for it (it is no chain step)."""
+    # dataset key → {pipeline producing it: whether a stream writes it there}
+    producers: Dict[str, Dict[str, bool]] = {}
+    produced_in: Dict[str, set] = {}
+    consumed_in: Dict[str, List[str]] = {}
+    for pname, pcfg in pipelines_config.items():
+        nodes = extract_pipeline_nodes(pcfg if isinstance(pcfg, dict) else {"nodes": []})
+        produced: set = set()
+        consumed: List[str] = []
+        for node in nodes:
+            cfg = nodes_config.get(node, {}) or {}
+            for key in extract_output_keys(cfg, node=node):
+                produced.add(key)
+                live = producers.setdefault(key, {}).get(pname, True)
+                producers[key][pname] = live and is_streaming_node(cfg)
+            consumed += [k for k in extract_input_keys(cfg, node=node) if k not in consumed]
+        produced_in[pname] = produced
+        consumed_in[pname] = consumed
+
+    edges: Dict[str, List[Tuple[str, str, bool]]] = {}
+    for pname in pipelines_config:
+        found: List[Tuple[str, str, bool]] = []
+        for key in consumed_in[pname]:
+            if key in produced_in[pname]:
+                continue
+            for producer, live in sorted(producers.get(key, {}).items()):
+                if producer != pname:
+                    found.append((producer, key, live))
+        edges[pname] = found
+    return edges
+
+
+def dataset_writers(
+    pipelines_config: Dict[str, Any],
+    nodes_config: Dict[str, Dict[str, Any]],
+) -> Dict[str, List[Tuple[str, str]]]:
+    """Each dataset key → the ``(pipeline, node)`` pairs that write it."""
+    writers: Dict[str, List[Tuple[str, str]]] = {}
+    for pname, pcfg in pipelines_config.items():
+        for node in extract_pipeline_nodes(pcfg if isinstance(pcfg, dict) else {"nodes": []}):
+            for key in extract_output_keys(nodes_config.get(node, {}) or {}, node=node):
+                pair = (pname, node)
+                if pair not in writers.setdefault(key, []):
+                    writers[key].append(pair)
+    return writers
+
+
 def infer_pipeline_depends_on(
     pipelines_config: Dict[str, Any],
     nodes_config: Dict[str, Dict[str, Any]],
 ) -> Dict[str, List[str]]:
-    """Infer inter-pipeline ``depends_on`` from cross-pipeline dataset flow."""
-    # dataset key → set of pipelines producing it
-    producers_by_pipeline: Dict[str, set] = {}
-    pipeline_nodes: Dict[str, List[str]] = {}
-    pipeline_produced: Dict[str, set] = {}
-    pipeline_consumed: Dict[str, set] = {}
-
-    for pname, pcfg in pipelines_config.items():
-        nodes = extract_pipeline_nodes(pcfg if isinstance(pcfg, dict) else {"nodes": []})
-        pipeline_nodes[pname] = nodes
-        produced: set = set()
-        consumed: set = set()
-        for node in nodes:
-            cfg = nodes_config.get(node, {}) or {}
-            produced.update(extract_output_keys(cfg, node=node))
-            consumed.update(extract_input_keys(cfg, node=node))
-        pipeline_produced[pname] = produced
-        pipeline_consumed[pname] = consumed
-        for key in produced:
-            producers_by_pipeline.setdefault(key, set()).add(pname)
-
+    """Infer inter-pipeline ``depends_on`` from cross-pipeline dataset flow (not from
+    what a stream writes: see :func:`infer_pipeline_edges`)."""
     inferred: Dict[str, List[str]] = {}
-    for pname in pipelines_config:
-        deps: List[str] = []
-        externally_consumed = pipeline_consumed[pname] - pipeline_produced[pname]
-        for key in externally_consumed:
-            for producer_pipeline in sorted(producers_by_pipeline.get(key, set())):
-                if producer_pipeline != pname and producer_pipeline not in deps:
-                    deps.append(producer_pipeline)
-        inferred[pname] = deps
+    for pname, edges in infer_pipeline_edges(pipelines_config, nodes_config).items():
+        inferred[pname] = list(dict.fromkeys(p for p, _ds, live in edges if not live))
     return inferred
 
 

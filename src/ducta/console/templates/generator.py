@@ -219,7 +219,7 @@ cleaned the data. Break `transform` and the quality gate blocks the run before
 anything is written -- that is the point of the demo, and you can try it:
 comment out the dropna() below and re-run.
 """
-from typing import Any, Optional
+from typing import Any
 
 from loguru import logger
 
@@ -235,8 +235,6 @@ def _row_count(df: Any) -> int:
 
 def extract(
     source_data: Any,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
 ) -> Any:
     """Bronze: land the source exactly as it arrived.
 
@@ -257,8 +255,6 @@ def extract(
 
 def transform(
     raw_data: Any,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
 ) -> Any:
     """Silver: make the data trustworthy.
 
@@ -271,7 +267,7 @@ def transform(
       3. drop rows where ``VALUE_COLUMN`` is negative, if that column exists --
          a refund or entry error, not a value `dropna()` would ever catch
 
-    The ``data_quality`` checks on this node assert the result: null_rate 0, no
+    The ``quality`` checks on this node assert the result: null_rate 0, no
     duplicate order_id, and no negative amount. They are not decoration -- they
     fail if this function stops doing its job, and the gate stops the run
     before gold is written.
@@ -317,8 +313,6 @@ def transform(
 
 def load(
     clean_data: Any,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
 ) -> Any:
     """Gold: aggregate into something a consumer would actually query.
 

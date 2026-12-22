@@ -258,7 +258,7 @@ class SecureModuleImporter:
             try:
                 module = importlib.import_module(module_path)
                 self._cache_module(module_path, module)
-                logger.info("Successfully imported '{}' using fallback paths", module_path)
+                logger.debug("Successfully imported '{}' using fallback paths", module_path)
                 return module
 
             except ImportError as e:

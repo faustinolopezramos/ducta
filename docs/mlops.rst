@@ -676,9 +676,14 @@ hyperparameters), is not registered again: ``persist_model`` returns the version
 already holds it (``unchanged: True``) and the log says "unchanged: same artifact as
 vN". Each trial of a ``--search`` or ``--sweep`` is registered with the tag
 ``sweep_id``, stays in staging, and ``ducta model list`` marks it ``trial``. When the
-search ends it names the best version and the command that promotes it::
+search ends it names the best version and, when it beats the version in Production
+(by the objective's direction), the command that promotes it::
 
    Best model: churn-model v6 (val_auc=0.9411) · promote it with: ducta model promote churn-model 6 production -e dev
+
+When it does not, it says so instead: ``Best trial: churn-model v6 (val_auc=0.9411)
+does not beat Production v2 (0.9556): nothing to promote``. The runs of a sweep are
+listed with ``ducta experiment runs <pipeline> --sweep <sweep_id> -e <env>``.
 
 At the end of every run, after the execution summary, one line per model the run
 registered says where the version went and its validation score::
@@ -907,7 +912,7 @@ in the execution log, and the training run has its own certificate.
 Continuous Integration
 ----------------------
 
-``ducta template --template ml_basic`` (and ``ml_scoring``) write
+``ducta init project --type ml`` (and ``--type ml-scoring``) write
 ``.github/workflows/ml.yml`` and a ``staging`` environment. A pull request runs
 ``ducta check -e staging`` and the node tests (``pytest tests`` when there are any) —
 never the training, so an unreviewed branch cannot promote its model. A push to
@@ -1028,6 +1033,12 @@ Spark 3 with Java 21+, where Arrow cannot run, a slower row-based path). With
 **One version per run.** ``stage: production`` is resolved when the run starts, and
 every node naming it in that run gets that version, even if a promotion lands
 mid-run. The next run resolves it again.
+
+**No model yet.** When no version holds the stage, ``ducta start`` stops before Spark
+starts (exit 2) with the same message as ``ducta check``, and, when the pipeline
+has a ``retrain.run``, the command that trains it: ``train it first: ducta start
+-e dev -p train``. Not when a pipeline that runs first in the same chain may
+register it.
 
 **Output type.** In batch the scorer infers the prediction's Spark type from one
 row; ``output_type: double | long | string | boolean`` sets it instead.
