@@ -35,7 +35,7 @@ EXTRAS: Dict[str, List[str]] = {
     "local": ["pyarrow"],
     "excel": ["python_calamine"],
     "mlops": ["mlflow", "sklearn", "optuna"],
-    "boost": ["xgboost", "lightgbm"],
+    "boost": ["xgboost"],
     "delta": ["delta"],
     "databricks": ["databricks.connect"],
     "steps": ["duckdb"],

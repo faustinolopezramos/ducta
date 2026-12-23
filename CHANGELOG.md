@@ -14,7 +14,7 @@ engine, declarative steps, streams wired by catalog name and stricter configurat
 
 ### Upgrade notes
 
-- **Packages:** `ducta ai`, `ui`, `server` and the platform APIs moved to `ducta-server`. Extras: `ai` and `monitoring` removed, `query` → `steps`, `land` → `ingest`.
+- **Packages:** `ducta ai`, `ui`, `server` and the platform APIs moved to `ducta-server`. Extras: `ai` and `monitoring` removed, `query` → `steps`, `land` → `ingest`; `boost` and `all` no longer install LightGBM (CVE-2026-92786, no fix yet): `pip install lightgbm` if you use it.
 - **Commands:** `ducta template` → `ducta init project --type …`; `ducta stream stop` → Ctrl+C or SIGTERM; `start --node` runs only that node.
 - **Exit codes:** Ctrl+C `130`, bad `--env` `3`, stream on a batch pipeline `2`; streams: stopped `0`/`143`, failed node `4`, already running `7`.
 - **Configuration:** unknown keys, invalid values and pipelines that wait for each other are errors; `alerts`, `sentinel`, `ai` and `governance.protected_environments` move under `server:`.

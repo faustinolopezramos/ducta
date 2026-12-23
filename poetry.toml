@@ -1,0 +1,9 @@
+# Project settings for Poetry, read by every `poetry install` in this repository
+# (CI and contributors; pip users are not affected).
+#
+# re-resolve: poetry.lock holds two versions of some packages (numpy, scipy, pyspark…),
+# and Poetry 2.4 writes markers that overlap. With its default (false) the installer
+# puts both in the same folder: Spark does not start and `import pandas` fails.
+# Re-resolving against the lock picks exactly one per Python.
+[installer]
+re-resolve = true

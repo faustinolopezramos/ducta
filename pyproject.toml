@@ -110,7 +110,8 @@ optuna = { version = ">=3.4.0,<6.0.0", optional = true }
 
 # --- Gradient boosting (extra: boost) — models the registry and the serving node
 xgboost = { version = ">=2.0.0,<4.0.0", optional = true }
-lightgbm = { version = "^4.0.0", optional = true }
+# LightGBM works too but no extra installs it: every release up to 4.7.0 has
+# CVE-2026-92786 and there is no fixed one. Add it back when there is.
 
 # --- Delta Lake (extra: delta) — the Python API for write_mode: merge. pip picks the
 # release for the installed PySpark; `ducta check` warns when the pair does not import.
@@ -146,13 +147,13 @@ mysql = ["sqlalchemy", "pymysql"]
 sqlserver = ["sqlalchemy", "pymssql"]
 databricks-sql = ["sqlalchemy", "databricks-sqlalchemy"]
 mlops = ["mlflow", "scikit-learn", "numpy", "scipy", "optuna"]
-boost = ["xgboost", "lightgbm"]
+boost = ["xgboost"]
 databricks = ["databricks-connect"]
 delta = ["delta-spark"]
 all = [
     "pyspark", "pyarrow", "setuptools", "delta-spark",
     "mlflow", "scikit-learn", "numpy", "scipy", "optuna",
-    "xgboost", "lightgbm",
+    "xgboost",
     "python-calamine", "duckdb", "sqlalchemy", "psycopg2-binary",
 ]
 

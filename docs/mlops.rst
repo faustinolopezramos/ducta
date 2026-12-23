@@ -1136,7 +1136,8 @@ engines a row with no time (``temporal``) or no class (``stratified``: a null
 Register a ``pyspark.ml`` model with ``framework="spark-mllib"`` (the directory
 ``model.save`` wrote); the registry checks its layout without loading it, and the
 serving node scores with it on Spark. For gradient boosting,
-``pip install "ducta[boost]"`` adds XGBoost and LightGBM, whose native formats
+``pip install "ducta[boost]"`` adds XGBoost; LightGBM is installed apart
+(``pip install lightgbm``, see :doc:`installation`). Their native formats
 (``.json``/``.ubj``, ``.txt``) load without trusting a pickle.
 
 Lineage & Reproducibility

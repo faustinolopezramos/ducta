@@ -109,8 +109,10 @@ Ducta follows a "pay-for-what-you-use" approach with its dependencies. You can i
      - MLflow, scikit-learn, NumPy, SciPy and Optuna: tracking, the model
        registry and hyperparameter search.
    * - ``ducta[boost]``
-     - XGBoost and LightGBM. On macOS both need the OpenMP runtime, which pip
-       cannot install: ``brew install libomp`` (without it ``import xgboost``
+     - XGBoost. LightGBM models work too, but no extra installs it while it has no
+       release without CVE-2026-92786: ``pip install lightgbm`` if you accept that,
+       and load only models you trust. On macOS both need the OpenMP runtime, which
+       pip cannot install: ``brew install libomp`` (without it ``import xgboost``
        fails with ``Library not loaded: @rpath/libomp.dylib``). scikit-learn
        bundles a libomp of its own: a process that trains with both (with
        several threads, sklearn first) has been seen to crash on macOS with a

@@ -33,7 +33,7 @@ else is an extra — install only what the project needs:
 | `excel` | python-calamine | reading `.xlsx`/`.xls` on the pandas engine |
 | `delta` | delta-spark | `format: delta`, merge writes, time travel |
 | `mlops` | mlflow, scikit-learn, numpy, scipy, optuna | ML pipelines, `ducta experiment`, `ducta model` |
-| `boost` | xgboost, lightgbm | gradient-boosting models, native model formats |
+| `boost` | xgboost | gradient-boosting models, native model format (LightGBM: `pip install lightgbm` apart, see CVE-2026-92786) |
 | `databricks` | databricks-connect | `mode: databricks` |
 | `all` | every extra above except `databricks` | |
 

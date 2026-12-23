@@ -64,10 +64,10 @@ run cli-has-no-ducta-server "$V/python" -c \
 run all-install "$V/pip" install -q ${FL[@]+"${FL[@]}"} "${ALL_SPEC[@]}"
 run all-imports "$V/python" -c "
 import ducta, pyspark, pyarrow, numpy, pandas, mlflow, sklearn, scipy
-import delta, optuna, xgboost, lightgbm
+import delta, optuna, xgboost
 print('numpy', numpy.__version__, 'pyarrow', pyarrow.__version__, 'pyspark', pyspark.__version__)"
 grep -q "libomp" "$W/all-imports.log" 2>/dev/null &&
-  echo "       hint: XGBoost/LightGBM need OpenMP on macOS — brew install libomp (docs/installation.rst)"
+  echo "       hint: XGBoost needs OpenMP on macOS — brew install libomp (docs/installation.rst)"
 run all-pip-check "$V/pip" check
 run all-start "$V/ducta" start --env dev --pipeline etl
 

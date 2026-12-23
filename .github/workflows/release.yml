@@ -22,8 +22,26 @@ env:
   POETRY_VERSION: "2.4.1"
 
 jobs:
+  guard:
+    name: PyPI only from a version tag
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse to publish a branch to PyPI
+        if: github.event.inputs.target != 'testpypi' && !startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "::error::PyPI is published from a v* tag; ${GITHUB_REF_NAME} is not one"
+          exit 1
+
+  # The whole CI on the exact commit to publish. 0.4.0 once reached TestPyPI from a
+  # commit whose tests had never run: a build that fails here is not published anywhere.
+  ci:
+    name: CI
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: Build distributions
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +63,14 @@ jobs:
             exit 1
           fi
           echo "tag and ducta agree on $engine"
+
+      # An index never takes the same version twice, so a trial must not use up the real
+      # number: TestPyPI gets X.Y.Z.devN (N = this run) and pyproject.toml stays as it is.
+      - name: Number a TestPyPI trial
+        if: github.event.inputs.target == 'testpypi'
+        run: |
+          poetry version "$(poetry version --short).dev${GITHUB_RUN_NUMBER}"
+          echo "TestPyPI trial: \`ducta==$(poetry version --short)\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build the sdist and the wheel
         run: poetry build -o dist
@@ -127,7 +153,7 @@ jobs:
   github-release:
     name: Attach constraints to the GitHub release
     needs: publish
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && github.event.inputs.target != 'testpypi'
     runs-on: ubuntu-latest
     permissions:
       contents: write

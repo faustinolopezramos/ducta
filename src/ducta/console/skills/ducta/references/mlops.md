@@ -1,6 +1,6 @@
 # MLOps: training, tracking, registry, serving
 
-Needs `pip install "ducta[spark,mlops]"` (`boost` for XGBoost/LightGBM).
+Needs `pip install "ducta[spark,mlops]"` (`boost` for XGBoost; LightGBM is installed apart).
 
 ## Contents
 - [An ML pipeline](#an-ml-pipeline)

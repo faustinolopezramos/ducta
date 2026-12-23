@@ -5,9 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml runs this whole workflow first: nothing is published unless it passes.
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # `ci-` keeps this apart from a group of the caller, whose name github.workflow is.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -100,12 +103,11 @@ jobs:
 
   # Contributors work on Windows and macOS too. One Python, no Spark: native Windows
   # needs winutils for Spark (contributors use WSL2 or Docker for it), so the Spark
-  # tests skip and everything else runs. Advisory until it has been green for a while:
-  # then drop `continue-on-error`.
+  # tests skip and everything else runs. Blocking, like every job here: release.yml
+  # publishes nothing while one of them fails.
   test-os:
     name: Tests (${{ matrix.os }}, py3.13, no Spark)
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -200,18 +202,23 @@ jobs:
           /tmp/cli/bin/ducta init project --name shop --path /tmp/shop
           (cd /tmp/shop && /tmp/cli/bin/ducta config validate && /tmp/cli/bin/ducta list)
           /tmp/cli/bin/python - <<'PY'
-          import importlib.util, sys
+          import importlib.util, re, sys
+          from importlib.metadata import requires
           import ducta, ducta.core.certificate, ducta.core.stages
           from ducta.core.executors import PipelineExecutor
           from ducta.stream.query_manager import StreamingQueryManager
-          for name in ("fastapi", "uvicorn", "sqlalchemy", "ducta_server", "anthropic"):
-              if importlib.util.find_spec(name) is not None:
-                  sys.exit(f"the CLI install brought {name} in")
+          if importlib.util.find_spec("ducta_server") is not None:
+              sys.exit("the CLI install brought ducta_server in")
+          # What ducta declares, not what is installed: mlflow brings fastapi and uvicorn.
+          declared = {re.split(r"[\s;<>=!~\[(]", r, maxsplit=1)[0].lower() for r in requires("ducta") or []}
+          leaked = declared & {"fastapi", "uvicorn", "anthropic", "ducta-server"}
+          if leaked:
+              sys.exit(f"ducta declares the server's or the AI's dependencies: {sorted(leaked)}")
           print("CLI OK", ducta.__version__)
           PY
-          # `ducta ui` moved to ducta-server: says what to install, exit 5 (dependency).
+          # `ducta ui` is ducta-server's: not a ducta command (exit 2, usage).
           set +e; /tmp/cli/bin/ducta ui --no-browser; code=$?; set -e
-          test "$code" = 5
+          test "$code" = 2
 
       # The checks above import modules; this one runs what a user runs: the README
       # Quick Start on Spark, `certify verify`, and an import of every extra. `[all]` on py3.11 once installed cleanly, passed
