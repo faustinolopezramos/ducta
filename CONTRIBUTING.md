@@ -223,8 +223,8 @@ tests.
 | What | Who | When |
 |---|---|---|
 | A new minor or patch release, inside a range | Dependabot (`.github/dependabot.yml`) | One PR a week that refreshes `poetry.lock`. Merge it when CI is green. |
-| What users install today | `compat.yml`, *Latest in range* (blocking) | Every Monday and on every PR that touches `pyproject.toml`. Red means a user is already broken: fix it, or cap the dependency that broke it. |
-| A new major release, past a cap | `compat.yml`, *Next majors* (advisory) | Every Monday. A red leg is a forecast, not a broken build. |
+| What users install today | `compat.yml`, *Latest in range* (blocking) | Every Monday, on every push to a `release/**` branch and on every PR that touches `pyproject.toml`. Red means a user is already broken: fix it, or cap the dependency that broke it. |
+| A new major release, past a cap | `compat.yml`, *Next majors* (advisory) | At the same times. A red leg is a forecast, not a broken build. |
 
 The rules for changing a range:
 

@@ -2,9 +2,10 @@ name: Release
 
 # Publishes `ducta` (engine + CLI). The web app, its API and the AI layer are the
 # separate ducta-server package, released from its own repository.
+#
+# By hand only (Actions → Release → Run workflow): pushing a tag publishes nothing.
+# TestPyPI from any branch; PyPI with the v* tag chosen under "Use workflow from".
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       target:
@@ -120,7 +121,7 @@ jobs:
     name: Publish to ${{ github.event.inputs.target || 'pypi' }}
     needs: build
     runs-on: ubuntu-latest
-    # Gate publication behind a GitHub Environment so a tag push cannot ship on
+    # Gate publication behind a GitHub Environment so a run cannot ship on
     # its own — configure it with required reviewers under
     # Settings → Environments. Trusted publishing (OIDC) means no API token is
     # stored anywhere; register the publisher on PyPI for this repo/workflow —
@@ -149,7 +150,7 @@ jobs:
 
   # Attach the constraints files to the GitHub release of the tag, so
   #   pip install "ducta[all]==X.Y.Z" -c https://github.com/faustinolopezramos/ducta/releases/download/vX.Y.Z/constraints-py3.13.txt
-  # installs what was tested. Only for tag pushes, after PyPI accepted the release.
+  # installs what was tested. Only for a v* tag, after PyPI accepted the release.
   github-release:
     name: Attach constraints to the GitHub release
     needs: publish

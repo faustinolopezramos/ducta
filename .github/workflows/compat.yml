@@ -8,6 +8,8 @@ on:
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
   workflow_dispatch:
+  push:
+    branches: ["release/**"]
   pull_request:
     paths:
       - pyproject.toml
@@ -70,11 +72,11 @@ jobs:
 
   # The published releases, installed the way the README says, on a clean runner:
   # catches a dependency release that breaks what is already on PyPI, which the
-  # jobs above (built from this checkout) cannot see. Not on pull requests: a PR
-  # cannot change what PyPI serves.
+  # jobs above (built from this checkout) cannot see. Not on pushes or pull requests:
+  # they cannot change what PyPI serves.
   published:
     name: Published release (py${{ matrix.python-version }})
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
